@@ -21,6 +21,21 @@ PRICE = ("Original contract prices from the linked auction or draft, never base 
          "Performance is the tournament's MVP points for batting and bowling, for the team that signed the player.")
 
 
+def _ratios(price, ls):
+    """What a run, wicket or award cost, from the matches the page's filters leave."""
+    out = {}
+    if price is None or len(ls) < investment.MIN_MATCHES:
+        return out
+    runs, wickets, awards = sum(l.r for l in ls), sum(l.w for l in ls), sum(bool(l.potm) for l in ls)
+    if runs and sum(l.b for l in ls) >= investment.MIN_BAT_BALLS:
+        out["run"] = price / runs
+    if wickets and sum(l.bb for l in ls) >= investment.MIN_BOWL_BALLS:
+        out["wicket"] = price / wickets
+    if awards and all(l.potm is not None for l in ls):
+        out["potm"] = price / awards
+    return out
+
+
 def money(c):
     """Contract rows with what each player then did, or ``None`` without a link."""
     kept = getattr(c, "_money", None)
@@ -37,14 +52,14 @@ def money(c):
             continue
         found, currency = True, data["currency"]
         purses += [dict(p, season=data["season"]) for p in data["purses"]]
-        wanted = next((d.book.teams[c.team]["name"] for d in c.data if d.book.id == tour.id and c.team in d.book.teams), None) if c.team else None
         for r in data["rows"]:
-            if c.team and norm(wanted or "") != r["squad"]:
+            if c.team is not None and norm(c.squad) != r["squad"]:
                 continue
             ls = held.get((tour.id, r["squad"], r["pid"]), []) if r["alone"] else []
             price = None if r["moved"] or r["mismatch"] else r["price"]
             # Every pick is one kind of signing; its number is shown with the draft.
             kind = "Trade" if r["moved"] else "Draft pick" if r["overall"] else r["acquisition"]
+            r = dict(r, ratios=_ratios(price, ls))
             rows.append(dict(r, kind=kind, lines=ls, matches=len(ls), points=sum(points(l) for l in ls), runs=sum(l.r for l in ls), wickets=sum(l.w for l in ls),
                              potm=sum(bool(l.potm) for l in ls), fair=price, tour=tour.id, cell=player(ls[-1]) if ls else r["name"]))
     ranked = [r for r in rows if r["fair"] is not None and r["matches"] >= FEW]
@@ -298,7 +313,7 @@ def _injuries(c):
     from models import TournamentInjury
     known = c.session.query(TournamentInjury).filter(TournamentInjury.tournament_id.in_([t.id for t in c.tours])).order_by(TournamentInjury.id).all()
     if c.team is not None:
-        known = [i for i in known if i.tournament_team_id == c.team]
+        known = [i for i in known if i.tournament_team_id in c.squads]
     teams = {(d.book.id, i): t["name"] for d in c.data for i, t in d.book.teams.items()}
     games = {(s.book.id, s.match.id): s for s in c.sides}
     apps = Counter((l.side.book.id, l.side.team["id"], norm(l.name)) for l in c.lines)

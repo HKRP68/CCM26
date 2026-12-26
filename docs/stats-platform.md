@@ -39,6 +39,8 @@ There is one calculation of each figure, used by the bot, the Mini App and the C
 
 With 90 matches (22,000 balls) in a test database, reading everything once took about 0.8 seconds, a Statsguru question 10 to 60 ms and the slowest report 0.3 seconds.
 
+Deliveries are kept packed in memory, and only the latest 100 matches read are unpacked. In the same test, the first season took about 100 MB and each further one 3 to 24 MB, on top of roughly 150 MB for the program itself.
+
 ### What counts
 
 | Case | Rule |

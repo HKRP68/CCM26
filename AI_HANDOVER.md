@@ -16,7 +16,13 @@
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file on its own (needs `pytest-asyncio<1`). 127 related files: 2,748 passed, 20 failed; the same 20 fail on a clean worktree of `main`, so they are pre-existing. New: `test_stats_platform.py` (39), `test_stats_reports_bot.py` (10).
 Phone-size Chromium (360 and 390 px, light and dark): all 106 reports drawn, no script errors, nothing wider than the screen; Statsguru, conditions, comparison, copy ID and Back clicked through. Seed data only. **Not tried:** real Telegram, the production database, Render.
 
-**Known bugs:** none new known. Pre-existing failures are listed in the next section.
+**After the first review of #702 (all confirmed, fixed, tests in `ReviewedTests`, which fail on the code before):** a chosen team is followed by name into earlier seasons (`Ctx.squads`); a page's stage filter no longer replaces a report's own stage; cost for each run, wicket and award follows the stage filter (`_ratios`); Player of the Match awards count without fielding records; a win counts once however many of its players are in a group; an innings recorded only in part gives no dot %, first six balls or win % added. Memory: `book.Balls` keeps deliveries packed and the raw copy in the scorecard lines is dropped after the build. Six seasons of 93 matches: 586 MB before, 404 MB after (3 to 24 MB for each further season, was 52). After this: 10 Stats HQ suites plus `test_tournament_intelligence.py` and the studio templates, 230 passed.
+
+**Known bugs, all older than this branch and not fixed here:**
+- `league_season_service.TOURNAMENT_RULE_FIELDS` misses 13 `Tournament` columns, so a new season silently starts with defaults: `special_graphics_enabled/type`, `season_number`, `workload_injuries_enabled`, `strict_daily_enabled`, `mid_match_injury_chance`, `dynamics_enabled`, `league_match_target`, `fixture_release_mode`, `fixture_batch_hours` are rules; the other three look like run state. `test_the_rule_list_covers_the_model` says so.
+- `t20_championship_stats.aggregate` calls `_apply_line` without `hattricks`: a `TypeError` once a championship has a scorecard, on its stats commands and admin Stats tab. `event_studio_stats.py` shows the right call.
+- `CareerStats.add` turns the all-season POTM count into "—" when one season's is unknown. `handlers/tournament.py` can already print `5+` from `recorded_counts`, but nothing fills it. PR #624 does.
+- `test_player_gender`: only the test is out of date; the CSV now has *Is Active* before *Gender*. `test_super_over`: its fake database lacks methods the code now calls, so recording a Super Over result is currently not covered by a working test.
 
 **Exact next step:** owner reviews the pull request and tries it against real data. After merging deploy the main bot, then Stats HQ. Then, if wanted: a *Champion* figure in saved forecasts, fitness on the scorecard, questions in other languages through CMU GPT.
 

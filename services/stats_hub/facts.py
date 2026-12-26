@@ -279,6 +279,13 @@ def _balls(out, match, sides, earlier):
                 line.wpa_bowl = line.press_w = None
             if not estimated:
                 line.wpa_field = None
+    for n, side in ((1, next((s for s in sides if s.first), sides[0])), (2, next((s for s in sides if not s.first), sides[1]))):
+        if whole(n) or state.get(n, (0, 0, 0)) == (num(side.r), num(side.w), num(side.b)):
+            continue
+        for line in side.lines:  # only part of the innings was recorded: its totals aren't known
+            line.dots = line.six = line.to30 = line.press_r = line.press_b = line.wpa_bat = None
+        for line in side.other.lines:
+            line.wdots = line.c4 = line.c6 = line.extras = line.maidens = line.press_w = line.wpa_bowl = None
     return estimated
 
 

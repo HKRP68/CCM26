@@ -216,7 +216,8 @@ def ask(session, tour, question):
                     values.append(value)
                 if not keep:
                     continue
-                used.add((one.id, side.match.id))
+                # An award stands without fielding records; catches don't.
+                (unknown if kind == "field" and line.ct is None and q["sort"] != "potm" else used).add((one.id, side.match.id))
                 _put(groups, q, kind, one, side, line, ball, values, many, balls)
     rows = [_finish(kind, g, balls) for g in groups.values()]
     return _ranked(q, kind, rows, tour, dict(matches=eligible, used=len(used), unknown=len(unknown - used), partly=len(unknown & used), recorded=recorded, balls=balls, seasons=len(tours)))
@@ -239,7 +240,7 @@ def _rows(data, kind, balls):
     if kind == "team":
         yield from ((side, None, (None,)) for side in data.sides)
     elif kind == "field":
-        yield from ((line.side, line, (None,)) for line in data.lines if line.ct is not None)
+        yield from ((line.side, line, (None,)) for line in data.lines)
     elif not balls:
         yield from ((line.side, line, (None,)) for line in data.lines if (line.batted if kind == "bat" else line.bowled))
     else:
@@ -290,7 +291,7 @@ def _put(groups, q, kind, tour, side, line, ball, values, many, balls):
         who = (*who, unit)
     group = groups.get(who)
     if group is None:
-        group = groups[who] = dict(names=shown, links=[None] * len(shown), units={}, single=q["single"])
+        group = groups[who] = dict(names=shown, links=[None] * len(shown), units={}, single=q["single"], awards=q["sort"] == "potm")
         for i, name in enumerate(q["by"]):
             if name == "player":
                 group["links"][i] = dict(p=line.key, t=tour.id)
@@ -337,6 +338,7 @@ def _finish(kind, group, balls):
     """One group's figures from its players' matches."""
     t = dict(ZERO[kind], m=0)
     best, matches, innings, last = None, set(), 0, None
+    wins, fielded = set(), set()  # a match is won once, however many of its players are here
     for unit, cell in group["units"].items():
         side, line = cell["side"], cell["line"]
         matches.add(unit[:3] if kind == "team" else unit[:2])
@@ -376,6 +378,8 @@ def _finish(kind, group, balls):
             better, shown = (w, -rc, b), (w * 1000 - rc, f"{w}/{rc}")
         elif kind == "field":  # every appearance, batted or not
             t["potm"] += bool(line.potm)
+            if line.ct is not None:
+                fielded.add(unit[:2])
             for k, v in (("ct", line.ct), ("st", line.st), ("ro", line.ro)):
                 t[k] += v or 0
             if line.drops is not None:
@@ -394,8 +398,8 @@ def _finish(kind, group, balls):
             better = shown = None
             if side.r is not None:
                 t.setdefault("scores", []).append(side.r)
-        if kind != "team":
-            t["won"] += won
+        if kind != "team" and won:
+            wins.add(unit[:2])
         if kind in BALLS:
             t["potm"] += bool(line.potm)
             t["known"] += est
@@ -403,6 +407,10 @@ def _finish(kind, group, balls):
             if best is None or better > best[0]:
                 best = (better, shown, side)
     t["m"], t["i"] = len(matches), innings
+    if kind == "field" and not group["awards"]:
+        t["m"], wins = len(fielded), wins & fielded
+    if kind != "team":
+        t["won"] = len(wins)
     row = dict(names=list(group["names"]), links=group["links"], value={})
     v = row["value"]
     if kind == "bat":
@@ -416,7 +424,8 @@ def _finish(kind, group, balls):
                  mdn=None if balls or not seen else t["mdn"], c4=t["c4"] if seen else None, c6=t["c6"] if seen else None, cb=t["c4"] + t["c6"] if seen else None,
                  ex=t["ex"] if seen else None, wpa=round(100 * t["wpa"], 1) if t["known"] else None)
     elif kind == "field":
-        v.update(m=t["m"], ct=t["ct"], st=t["st"], ro=t["ro"], dis=t["ct"] + t["st"] + t["ro"], drop=t["drop"] if t["known"] else None, chances=t["chances"],
+        seen = bool(fielded)
+        v.update(m=t["m"], ct=t["ct"] if seen else None, st=t["st"] if seen else None, ro=t["ro"] if seen else None, dis=t["ct"] + t["st"] + t["ro"] if seen else None, drop=t["drop"] if t["known"] else None, chances=t["chances"],
                  cp=rate(t["caught"], t["chances"], 100, 1), won=t["won"], potm=t["potm"])
     else:
         scores = t.get("scores") or []

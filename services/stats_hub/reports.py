@@ -34,13 +34,16 @@ class Ctx:
         self.tours = G.seasons_of(session, tour, span)
         self.many = len(self.tours) > 1
         self.data = [F.read(session, t) for t in self.tours]
+        # Every season has its own row for a franchise, so it is followed by name.
+        self.squad = next((d.book.teams[team]["name"] for d in self.data if team in d.book.teams), "") if team is not None else None
+        self.squads = {i for d in self.data for i, t in d.book.teams.items() if self.squad and F.norm(t["name"]) == F.norm(self.squad)}
         self.sides = [s for d in self.data for s in d.sides if self._keeps(s)]
         self.lines = [l for s in self.sides for l in s.lines]
         self.finished = sum(d.total for d in self.data)
 
     def _keeps(self, side):
         late = F.KNOCKOUT(side.match.stage)
-        return ((not self.stage or late == (self.stage == "knockouts")) and (self.team is None or side.team["id"] == self.team))
+        return ((not self.stage or late == (self.stage == "knockouts")) and (self.team is None or side.team["id"] in self.squads))
 
     @property
     def balls(self):
@@ -62,13 +65,16 @@ class Ctx:
         given = {k: str(v) for k, v in given.items()}
         if self.many:
             given["span"] = "all"
-        if self.stage:
-            given["stage"] = "knockouts" if self.stage == "knockouts" else "leaguestage"
-        if self.team is not None and "team" not in given:
-            name = next((d.book.teams[self.team]["name"] for d in self.data if self.team in d.book.teams), None)
-            if name:
-                given["team"] = F.slug(name)
-        return given, G.ask(self.session, self.tour, G.parse(given))
+        stage = {"": None, "knockouts": "knockouts"}.get(self.stage, "leaguestage")
+        clash = stage and given.get("stage", stage) != stage
+        if stage and not clash:
+            given["stage"] = stage
+        if self.team is not None and "team" not in given and self.squad:
+            given["team"] = F.slug(self.squad)
+        question = G.parse(given)
+        if clash:  # knockout figures inside the league stage: there are none
+            question["want"]["stage"] = set()
+        return given, G.ask(self.session, self.tour, question)
 
 
 # ── Cells and parts ──────────────────────────────────────────────────

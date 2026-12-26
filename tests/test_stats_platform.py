@@ -262,6 +262,109 @@ class ReportTests(PlatformCase):
         self.assertEqual("'=1+1,'@name,'-5 runs,-5,", out)
 
 
+class ReviewedTests(PlatformCase):
+    """Figures that were once wrong."""
+
+    def table(self, key, title, **given):
+        return next(p for p in R.run(self.session, self.tour, key, **given)["parts"] if p["title"] == title)
+
+    def test_a_team_is_followed_into_earlier_seasons(self):
+        from models import TournamentMatch, TournamentTeam
+        name = "Mumbai Masters"
+        ids = {t.id for t in self.session.query(TournamentTeam).filter_by(name=name)}
+        self.assertEqual(2, len(ids))
+        here = next(t.id for t in self.session.query(TournamentTeam).filter_by(name=name, tournament_id=self.tid))
+        old = [g for g in self.session.query(TournamentMatch).filter_by(tournament_id=self.old) if {g.team1_id, g.team2_id} & ids]
+        now = [n for n in USED if {self.games[n].team1_id, self.games[n].team2_id} & ids]
+        self.assertTrue(old)
+        c = R.Ctx(self.session, self.tour, "all", "", here)
+        self.assertEqual(len(old) + len(now), len(c.sides))
+        self.assertEqual({name}, {s.team["name"] for s in c.sides})
+
+    def test_a_stage_never_replaces_the_reports_own(self):
+        self.assertTrue(self.table("batknockouts", "Most knockout runs")["rows"])
+        self.assertTrue(self.table("batknockouts", "Most knockout runs", stage="knockouts")["rows"])
+        self.assertEqual([], self.table("batknockouts", "Most knockout runs", stage="league")["rows"])
+
+    def test_costs_follow_the_stage(self):
+        """Nobody has three knockout matches here, so nobody has a knockout price for a run."""
+        self.assertTrue(self.table("prices", "Lowest cost for each run")["rows"])
+        for title in ("Lowest cost for each run", "Lowest cost for each wicket", "Lowest cost for each Player of the Match award"):
+            self.assertEqual([], self.table("prices", title, stage="knockouts")["rows"])
+        part = self.table("prices", "Lowest cost for each run", stage="league")
+        for row in part["rows"]:
+            name, (price, runs, each) = plain(row[0]), row[-3:]
+            self.assertEqual(sum(l["bat_runs"] for n in USED[:-1] for l in self.raw[n] if l["name"] == name), runs)
+            self.assertEqual(round(price / runs, 2), each)
+
+    def test_one_win_is_one_win_however_many_players(self):
+        won = defaultdict(set)
+        for n in USED:
+            team = next(l["team_name"] for l in self.raw[n] if self.winner(n) == l["team_name"])
+            won[team].add(n)
+        for kind in ("bat", "bowl", "field"):
+            got = {r["names"][0]: r["value"]["won"] for r in self.guru(kind=kind, by="team", sort="m")["all"]}
+            self.assertEqual({t: len(won[t]) for t in got}, got, kind)
+
+    def winner(self, n):
+        from models import TournamentTeam
+        return self.session.get(TournamentTeam, self.games[n].winner_team_id).name
+
+    def built(self, change):
+        """The facts of one saved match after ``change(lines)``."""
+        import copy
+        from types import SimpleNamespace
+        lines = copy.deepcopy(self.raw[3])
+        change(lines)
+        game = self.games[3]
+        teams = B.read(self.session, self.tour).teams
+        fixture = SimpleNamespace(**{c.key: getattr(game, c.key) for c in game.__mapper__.column_attrs}, __mapper__=game.__mapper__)
+        fixture.scorecard_json = json.dumps(lines)
+        book = SimpleNamespace(**{**vars(B.read(self.session, self.tour)), "matches": [B._match(fixture, teams)]})
+        return F.build(self.session, book)
+
+    def test_an_award_counts_without_a_delivery_record(self):
+        def bare(lines):
+            for l in lines:
+                l.pop("record_detail", None)
+        facts = self.built(bare)
+        hero = next(l["match_potm"]["name"] for l in self.raw[3] if l.get("match_potm"))
+        self.assertEqual([hero], [l.name for l in facts.lines if l.potm])
+        self.assertIsNone(facts.lines[0].ct)
+        with patch.object(F, "read", return_value=facts):
+            self.assertEqual({hero: 1}, self.by("potm", kind="field", sort="potm"))
+            self.assertEqual({}, self.by("ct", kind="field", sort="ct"))  # not recorded is not nought
+
+    def test_half_an_innings_gives_no_whole_innings_figures(self):
+        def late(lines):
+            for l in lines:
+                detail = l.get("record_detail")
+                if detail and detail.get("deliveries"):
+                    first = [b for b in detail["deliveries"] if b["innings"] == 1]
+                    detail["deliveries"] = first[60:] + [b for b in detail["deliveries"] if b["innings"] == 2]
+                    detail["innings_starts"]["1"]["complete"] = False
+        facts = self.built(late)
+        self.assertTrue(facts.balls)
+        first, second = (next(s for s in facts.sides if s.first is want) for want in (True, False))
+        self.assertEqual({None}, {l.dots for l in first.lines if l.batted} | {l.six for l in first.lines if l.batted} | {l.wdots for l in second.lines if l.bowled})
+        self.assertTrue(all(l.dots is not None for l in second.lines if l.batted))
+        self.assertTrue(all(l.wdots is not None for l in first.lines if l.bowled))
+
+    def test_deliveries_are_kept_once_and_packed(self):
+        book = B.build(self.session, self.tour)
+        kept = [m for m in book.matches if m.balls]
+        self.assertTrue(kept)
+        for match in kept:
+            self.assertIsInstance(match.balls, B.Balls)
+            self.assertEqual(len(match.balls), len(list(match.balls)))
+            self.assertFalse(any("deliveries" in (l.get("record_detail") or {}) for l in match.lines))
+        B.Balls._open.clear()
+        with patch.object(B.Balls, "OPEN", 1):
+            again = [list(m.balls) for m in kept for _ in "ab"]
+            self.assertEqual(1, len(B.Balls._open))
+        self.assertEqual([list(m.balls) for m in kept for _ in "ab"], again)
+
+
 class FairPlayTests(PlatformCase):
     def setUp(self):
         from models import TournamentIntelligenceSettings as T
