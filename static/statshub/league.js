@@ -121,6 +121,7 @@
     draw();
     const last = ctx.d.seasons.find((x) => x.t), need = m.needs === "bat" ? `Minimum ${ctx.bat} balls faced. ` : m.needs === "bowl" ? `Minimum ${ctx.bowl} balls bowled. ` : "";
     return [h("div", { class: "filters" }, select("Stat", STATS.map(([group, items]) => ({ group, items: items.map(([k, t]) => [k, t]) })), m.key, (v) => HQ.go(ctx.L("stats/" + v), { same: true }))),
+      (ctx.one ? ctx.one.t : last) && h("div", { class: "actions evidence-entry" }, link(`/t/${ctx.one ? ctx.one.t : last.t}/stats/evidence`, { class: "btn soft" }, ctx.one ? "Advanced Stats" : `Advanced Stats · ${label(last)}`)),
       h("div", { class: "block-head" }, h("h1", null, m.label), h("small", { class: "muted" }, ctx.one ? label(ctx.one) : "All seasons")), need && note(need),
       rows.length ? list : empty("Nobody on this list yet", need || "It fills up as matches are played."),
       (ctx.one ? ctx.one.t : last) && h("div", { class: "actions" }, link(ctx.one ? `/t/${ctx.one.t}/stats/filter` : `/t/${last.t}/stats/filter/span.all`, { class: "btn soft" }, "Filter by result, pitch, phase and more"))];

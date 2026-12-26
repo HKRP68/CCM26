@@ -151,12 +151,22 @@ class CommandTests(BotCase):
             self.assertIn("https://t.me/MainBot", str(sent[0][1]["reply_markup"].to_dict()))
         self.assertIn("main bot", self.words(await self.say("cb:lpt_play_1")))
 
+    async def test_tournament_evidence_is_available_in_stats_hq(self):
+        sent = await self.say(f"/tourevidence #{self.tour_id} coverage")
+        self.assertIn("Evidence:", self.words(sent))
+        self.assertIn("Batting Positions", self.words(sent))
+        button = sent[-1][1]["reply_markup"].inline_keyboard[0][0]
+        self.assertIn(f"/t/{self.tour_id}/stats/evidence/coverage", button.web_app.url)
+        group = await self.say(f"/tourevidence@HQBot #{self.tour_id} overs", GROUP)
+        self.assertIn(f"t{self.tour_id}-stats-evidence-overs", group[-1][1]["reply_markup"].inline_keyboard[0][0].url)
+        self.assertIn("qualification forecast", self.words(await self.say("/tourevidence")).lower())
+
     async def test_nothing_is_ever_saved(self):
         writes = []
         engine = self.session.get_bind()
         event.listen(engine, "commit", lambda _c: writes.append("commit"))
         before = self.session.query(models.TournamentPlayerStats).count()
-        for text in ("/seasons", "/tnrr", "/ctfitness", "/statstour", "/cttable", "/tteam"):
+        for text in ("/seasons", "/tnrr", "/ctfitness", "/statstour", "/cttable", "/tteam", "/tourevidence coverage", "/tourevidence qualmin"):
             await self.say(text)
         self.assertEqual([], writes)
         db = database.SessionLocal()

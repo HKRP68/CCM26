@@ -106,7 +106,7 @@ Draft and cancelled seasons are left out here, also from the files.
 
 These work here with the same words, filters and buttons, for the running tournament or a finished one:
 
-- **Stats**: `/statstour`, `/tournamentstats`, `/fieldingstats`, `/mvp`, `/tpotm`, `/tteam`, `/teamtourstats`
+- **Stats**: `/statstour`, `/tournamentstats`, `/fieldingstats`, `/tourevidence`, `/mvp`, `/tpotm`, `/tteam`, `/teamtourstats`
 - **Seasons**: `/seasons`, `/svs`, `/frivalry`
 - **Duels**: `/tvs`, `/th2h`
 - **Challenge Leagues**: `/ctour`, `/cttable`, `/ctfixtures`, `/ctteams`, `/clsd`, `/clsquad`, `/ctinjuries`, `/ctqual`, `/tnrr`, `/tbracket`, and each league's own commands
@@ -119,7 +119,9 @@ Commands that play a match, run a draft or change a tournament stay in the main 
 
 ### Pictures
 
-Answers with figures come with a picture, except `/statstour` and `/seasons`, which are sent as text at once. It uses the tournament's own special graphics if it has them (Spacial, Type 2, Captain Broadcast or CMU Season 7), and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
+The Mini App has **Stats → Advanced** (or **Advanced Stats** from a league season's Stats page): fifteen match-evidence reports plus catches, drops and costliest chances. Choose a rating limit, forecast model/fixture, or team/players/run threshold on the relevant report. See [the evidence guide](tournament-evidence.md). `/tourevidence #ID category` includes an Open in Stats HQ link to the report.
+
+Answers with figures come with a picture, except `/statstour`, `/seasons` and `/tourevidence`, which are sent as text at once. It uses the tournament's own special graphics if it has them (Spacial, Type 2, Captain Broadcast or CMU Season 7), and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
 
 ## The Mini App
 

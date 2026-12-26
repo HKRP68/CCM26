@@ -71,6 +71,7 @@ PLAYER_SECTIONS = (
          "Team of the Tournament — the best XI so far, as cards"),
         ("/statstour", "",
          "Player stats by result, pitch or phase: /statstour Virat | Loss | Green | Powerplay"),
+        ("/tourevidence", "", "Impact players, batting positions, qualification history, Fair Play evidence"),
         ("/tvs", "", "Batter vs bowler: /tvs [#ID] Batter | Bowler"),
         ("/svs", "", "Batter vs bowler across current + linked seasons: /svs [#ID] Batter | Bowler"),
         ("/handover", "/transfermatch", "Pass match control to your team's owner/co-owner; receiver accepts"),

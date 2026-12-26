@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "archive", "league", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "archive", "league", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -274,6 +274,38 @@ def create_app(token=None, health=None, bot=None):
         if not KEY.fullmatch(key):
             abort(404)
         return scoped(tid, lambda s, t: views.player(s, t, key))
+
+    @app.get("/api/t/<int:tid>/evidence")
+    def evidence_report(tid):
+        from services.stats_hub import evidence
+        from services.tournament_stats_evidence import _key
+        args = request.args
+        category = args.get("category", "positions")
+        if category not in evidence.CATEGORIES:
+            return reply(dict(error="invalid_filter", message="Unknown evidence category."), 400)
+        try:
+            def integer(name, default, low, high):
+                raw = args.get(name)
+                if raw is None:
+                    return default
+                if not re.fullmatch(r"[0-9]{1,10}", raw) or not low <= int(raw) <= high:
+                    raise ValueError(f"{name.title()} must be between {low} and {high}.")
+                return int(raw)
+            rating_limit = integer("rating", 85, 1, 100)
+            threshold = integer("threshold", 30, 0, 999)
+            team = integer("team", None, 1, 2147483647)
+            fixture = integer("fixture", None, 1, 2147483647)
+            model = args.get("model", "neutral")
+            if model not in ("neutral", "strength"):
+                raise ValueError("Choose the neutral or strength model.")
+            players = [name.strip() for name in args.getlist("player")]
+            if len(players) > 11 or any(not name or len(name) > 150 for name in players) or len({_key(n) for n in players}) != len(players):
+                raise ValueError("Choose up to 11 distinct players.")
+            return scoped(tid, lambda s, t: evidence.report(s, t, category, rating_limit=rating_limit,
+                                                            model=model, fixture=fixture, team=team,
+                                                            players=players, threshold=threshold))
+        except ValueError as exc:
+            return reply(dict(error="invalid_filter", message=str(exc)), 400)
 
     @app.get("/api/t/<int:tid>/explore")
     def explore(tid):

@@ -572,6 +572,7 @@ def cp_to_player_dict(cp):
         "card_bat_rating": bat_rating,
         "card_bowl_rating": bowl_rating,
         "category": category,
+        "gender": _g("gender"),
         # Read by the Impact Player check that keeps the XI within the league's
         # overseas limits (services.impact_player.cipl_swap_error).
         "is_overseas": _is_overseas(cp),
@@ -839,6 +840,8 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         # of reach by the time an over is bowled. See services/impact_player.py.
         "bat_bench": list(bat_bench or []), "bowl_bench": list(bowl_bench or []),
         "batting_order": list(bat_xi),
+        "record_sledges": [],
+        "record_evidence_version": 1,
         "current_over": 1, "current_ball": 0,
         "total_runs": 0, "total_wickets": 0, "extras_total": 0,
         "striker_idx": 0, "non_striker_idx": 1, "next_batsman_idx": 2,
@@ -1669,6 +1672,14 @@ def _after_ball_sledge(state, drama, oc, striker, bowler, batter_adapted,
             ball_no=balls_bowled(state))
         if event:
             drama["sledges"].append(event)
+            # Retain actual engine-generated exchanges, not commentary guesses.
+            state.setdefault("record_sledges", []).append({
+                **event, "innings": innings, "over": state.get("current_over"),
+                "legal_ball": balls_bowled(state), "delivery_seq": len(state.get("record_deliveries") or []),
+                "batting_team": state.get("bat_team_name"), "bowling_team": state.get("bowl_team_name"),
+                "batter_rid": striker.get("roster_id"), "batter_id": striker.get("player_id"),
+                "bowler_rid": bowler.get("roster_id"), "bowler_id": bowler.get("player_id"),
+            })
             _push_card(state, {"type": "sledge", "name": striker.get("name", ""),
                                "text": "🗣️ " + " ".join(event["lines"])})
     except Exception:

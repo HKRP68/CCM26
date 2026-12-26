@@ -19,6 +19,34 @@ def phase(state):
     return 'powerplay' if unit <= pp else 'death' if unit > total-death else 'middle'
 
 
+def card_facts(player):
+    """Match-local card metadata, never a lookup against today's ratings."""
+    return dict(rating=player.get("card_rating", player.get("rating")),
+                bat_rating=player.get("card_bat_rating", player.get("bat_rating")),
+                bowl_rating=player.get("card_bowl_rating", player.get("bowl_rating")),
+                bat_hand=player.get("bat_hand"), bowl_hand=player.get("bowl_hand"),
+                gender=player.get("gender"), role=player.get("category") or player.get("role"))
+
+
+def register_arrivals(state, players):
+    """Record first entry in batting order; do not guess on a partial resume."""
+    innings = str(state.get("innings") or 1)
+    all_positions = state.setdefault("record_batting_positions", {})
+    positions = all_positions.get(innings)
+    if positions is None:
+        # Without the whole prefix, a new batter has an unknown absolute position.
+        prior = (state.get("record_innings_starts") or {}).get(innings)
+        if prior or state.get("total_runs") or state.get("total_wickets") or any(
+                st.get("balls") for st in (state.get("bowl_stats") or {}).values()):
+            return {}
+        positions = all_positions[innings] = {}
+    for p in players:
+        rid = p.get("roster_id")
+        if rid is not None:
+            positions.setdefault(str(rid), len(positions) + 1)
+    return positions
+
+
 def snapshot(state, striker, bowler):
     rid, bid = str(striker['roster_id']), str(bowler['roster_id'])
     bat = (state.get('bat_stats') or {}).get(rid, {})
@@ -28,6 +56,11 @@ def snapshot(state, striker, bowler):
     idx = state.get('non_striker_idx')
     if idx is not None and 0 <= idx < len(order):
         pair.append(order[idx])
+    # When the openers are first observed, prefer their selected order, not
+    # who happened to face first. Subsequent entrants retain their first slot
+    # even when strike rotates or a temporarily retired batter returns.
+    pair_ids = {str(p.get("roster_id")) for p in pair}
+    positions = register_arrivals(state, [p for p in order if str(p.get("roster_id")) in pair_ids] or pair)
     return dict(innings=int(state.get('innings') or 1),phase=phase(state),
                 team=state.get('bat_team_name'),opponent=state.get('bowl_team_name'),
                 runs=int(state.get('total_runs') or 0),wickets=int(state.get('total_wickets') or 0),
@@ -37,7 +70,13 @@ def snapshot(state, striker, bowler):
                 batter=striker.get('name'),batter_id=striker.get('player_id'),rid=rid,
                 bowler=bowler.get('name'),bowler_id=bowler.get('player_id'),bid=bid,
                 bowler_style=bowler.get('bowl_style'),
-                pair=[dict(name=p.get('name'),rid=p.get('roster_id')) for p in pair])
+                batter_hand=striker.get("bat_hand"), bowler_hand=bowler.get("bowl_hand"),
+                batter_rating=card_facts(striker)["rating"], bowler_rating=card_facts(bowler)["rating"],
+                batting_position=positions.get(rid),
+                over=state.get("current_over"), legal_before=sum(int(s.get('balls') or 0) for s in (state.get('bowl_stats') or {}).values()),
+                bowler_balls_before=int(bowl.get("balls") or 0),
+                pair=[dict(name=p.get('name'),rid=p.get('roster_id'),
+                           position=positions.get(str(p.get("roster_id")))) for p in pair])
 
 
 def capture(state, before, outcome, *, dismissed=None):
@@ -70,7 +109,9 @@ def capture(state, before, outcome, *, dismissed=None):
     starts.setdefault(str(before['innings']),dict(complete=before['runs']==0 and before['wickets']==0 and before['legal']==0,
                                                   legal=before['legal'],runs=before['runs']))
     row = {k:before[k] for k in ('innings','phase','team','opponent','batter','batter_id','rid','bowler','bowler_id','bid','pair')}
-    row['bowler_style'] = before.get('bowler_style')
+    for field in ("bowler_style", "batter_hand", "bowler_hand", "batter_rating",
+                  "bowler_rating", "batting_position", "over", "legal_before", "bowler_balls_before"):
+        row[field] = before.get(field)
     if illegal:
         row['extra_type'] = kind
     row.update(seq=len(stream)+1,legal=not illegal,
@@ -100,6 +141,23 @@ def capture(state, before, outcome, *, dismissed=None):
         # Carry the roster id too, so reconciliation can credit the out by id
         # even when two players share a display name.
         row['dismissed_rid'] = dismissed_rid
+    # Six-ball formats: a bowler's spell continues if they bowl again within
+    # their next ordinary bowling turn (two overs apart). A gap greater than
+    # two overs starts a new spell. Do not apply this to The Hundred's sets.
+    over = before.get("over")
+    if (state.get("record_evidence_version") == 1 and state.get("ball_format") != "The100"
+            and starts[str(before["innings"])]["complete"] and isinstance(over, int)):
+        by_innings = state.setdefault("record_bowling_spells", {}).setdefault(str(before["innings"]), {})
+        spell = by_innings.get(before["bid"])
+        if spell is None or over > spell["last_over"] + 2:
+            spell = {"number": 1 if spell is None else spell["number"] + 1,
+                     "last_over": over, "had_legal": False}
+            by_innings[before["bid"]] = spell
+        spell["last_over"] = over
+        row["bowling_spell"] = spell["number"]
+        row["spell_first_legal_ball"] = bool(row["legal"] and not spell["had_legal"])
+        if row["legal"]:
+            spell["had_legal"] = True
     stream.append(row)
 
 
@@ -119,7 +177,8 @@ def detail(state):
         return None
     return dict(version=1,deliveries=state['record_deliveries'],
                 innings_starts=state.get('record_innings_starts') or {},
-                ball_format=state.get('ball_format') or 'T20',overs=state.get('overs') or 20)
+                ball_format=state.get('ball_format') or 'T20',overs=state.get('overs') or 20,
+                batting_positions=state.get("record_batting_positions") or {})
 
 
 def analyse(detail, lines=None):

@@ -902,15 +902,18 @@ def _collect_player_lines(state, *, event=False):
     if bowl_uid is not None:
         name_by_user[bowl_uid if event else int(bowl_uid)] = state.get("bowl_team_name")
 
+    from services.record_telemetry import card_facts
+    positions = state.get("record_batting_positions") or {}
     appearances = {}
     if event:
         from services.record_telemetry import batting_appearances
         appearances = batting_appearances(state)
+    current_innings = int(state.get("innings") or 2)
     feeds = [
         (state.get("inn1_bat_xi"), state.get("inn1_bat_stats"), state.get("inn1_bat_team_id"), "bat", 1),
         (state.get("inn1_bowl_xi"), state.get("inn1_bowl_stats"), state.get("inn1_bowl_team_id"), "bowl", 1),
-        (state.get("bat_xi"), state.get("bat_stats"), state.get("bat_team_id"), "bat", 2),
-        (state.get("bowl_xi"), state.get("bowl_stats"), state.get("bowl_team_id"), "bowl", 2),
+        (state.get("bat_xi"), state.get("bat_stats"), state.get("bat_team_id"), "bat", current_innings),
+        (state.get("bowl_xi"), state.get("bowl_stats"), state.get("bowl_team_id"), "bowl", current_innings),
     ]
 
     agg = {}  # key -> entry
@@ -934,9 +937,16 @@ def _collect_player_lines(state, *, event=False):
                 "hattricks": 0, "bowled": False,
             })
             st = stats.get(str(rid), {}) or {}
+            if not event:
+                entry.update({k: v for k, v in card_facts(p).items() if v is not None})
+                if p.get("impact_replacement"):
+                    entry["impact_player"] = True
             if event:
                 entry.update(team_id=uid, version=p.get("version"), role=p.get("category"))
             if kind == "bat":
+                position = positions.get(str(innings), {}).get(str(rid))
+                if not event and position is not None:
+                    entry["batting_position"] = position
                 entry["bat_runs"] += int(st.get("runs", 0) or 0)
                 entry["bat_balls"] += int(st.get("balls", 0) or 0)
                 entry["bat_fours"] += int(st.get("fours", 0) or 0)
@@ -947,7 +957,7 @@ def _collect_player_lines(state, *, event=False):
                     if balls is not None:
                         entry[f"balls_to_{threshold}"] = balls
                 entry["bat_out"] = entry["bat_out"] or bool(st.get("out"))
-                if (st.get("balls") or st.get("out") or event and (
+                if (st.get("balls") or st.get("out") or position is not None or st.get("batted") or st.get("runs") or event and (
                         st.get("batted") or st.get("runs") or str(rid) in appearances.get(innings, {}))):
                     entry["batted"] = True
             else:
@@ -988,6 +998,9 @@ def _collect_player_lines(state, *, event=False):
         # Keep the player-row array compatible with existing aggregation. Match
         # context is embedded once on a real row, never as a fabricated player.
         lines[0]["record_detail"] = telemetry
+    if lines:
+        from services.tournament_stats_evidence import match_context
+        lines[0]["match_evidence"] = match_context(state)
     if lines and state.get('tournament_duels'):
         lines[0]['player_duels'] = state['tournament_duels']
     if lines and state.get('concussion_substitutions'):
@@ -1672,6 +1685,9 @@ def record_manual_result(session, fixture_id, *,
     else:
         recompute_standings(session, tm.tournament_id)
 
+    from services.qualification_history import capture
+    capture(session, tour, tm)
+
     # Manual knockout results still need the bracket advanced (recompute_standings
     # ignores non-league stages, so the winner would otherwise never move on).
     try:
@@ -2088,11 +2104,25 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     # Standings + per-player stats are rebuilt from the recorded matches below.
     lines = _collect_player_lines(state)
     if lines:
+        # Use the saved toss, not the batting order (it cannot identify who won
+        # the toss). Team and manager IDs remain those who actually played.
+        from models import Match
+        original = session.get(Match, match_id) if match_id else None
+        context = lines[0]["match_evidence"]
+        if original:
+            context.update(toss_winner_user_id=original.toss_winner_id,
+                           toss_decision=original.toss_decision)
+        context["team_by_user"] = {str(uid): team.id for uid, team in
+                                   ((inn1_bat_uid, t_inn1), (inn2_bat_uid, t_inn2)) if team}
+        for line in lines:
+            team_id = context["team_by_user"].get(str(line.get("user_id")))
+            if team_id is not None:
+                line["team_id"] = team_id
         try:
             from handlers.cipl_play import _cipl_potm_select
             selected = _cipl_potm_select(state, win_team.name if win_team else None)
             if selected:
-                lines[0]['match_potm'] = {'name': selected['name'], 'team': selected['team']}
+                lines[0]['match_potm'] = {'name': selected['name'], 'team': selected['team'], 'roster_id': selected.get('rid')}
         except Exception:
             logger.exception('Could not snapshot tournament POTM')
 
@@ -2196,6 +2226,9 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
                          defer_publications=defer_publications and not replacing_simulation)
     from services.competition_sources import capture_challenge
     capture_challenge(session, tour, tm, state)
+
+    from services.qualification_history import capture
+    capture(session, tour, tm)
 
     # ── Injuries ──
     # Count one match off everyone already sidelined, then roll for new knocks.

@@ -27,6 +27,7 @@ VIEWS = (
     ("tournamentstats", "tournament:tournamentstats_handler", ANY),
     ("tpotm", "tournament:tpotm_handler", ANY),
     ("fieldingstats", "tournament:fieldingstats_handler", ANY),
+    ("tourevidence", "tournament_evidence:tourevidence_handler", ANY),
     ("mvp tourmvp ctmvp", "tournament_mvp:mvp_handler", ANY),
     ("tteam tott teamoftournament", "tournament_admin:tteam_handler", ANY),
     ("tbracket bracket", "tournament_admin:tbracket_handler", ANY),
@@ -85,6 +86,7 @@ NAMES = frozenset(name for names, _path, _about in VIEWS for name in names.split
 # Every card once, under its best-known name; ``slash_menu`` adds the aliases.
 MENU = (
     ("statstour", "Any player's stats, with filters"), ("tournamentstats", "Every leaderboard"), ("fieldingstats", "Catches, drops and lives"),
+    ("tourevidence", "Match evidence and qualification history"),
     ("mvp", "Most valuable players"), ("tpotm", "Player of the Match awards"), ("seasons", "League Seasons: champions, awards, records"),
     ("tvs", "Batter v bowler"), ("svs", "Batter v bowler, all seasons"), ("frivalry", "Two teams across seasons"), ("th2h", "Captain v captain"),
     ("ctour", "Tournament front page"), ("cttable", "League points table"), ("ctfixtures", "This round's fixtures"),
@@ -99,8 +101,8 @@ MENU = (
 )
 # Where "Open in Stats HQ" goes under a card, when a page matches it.
 #: Long, foldable answers people page through: sent as text at once, no picture.
-PLAIN = {"statstour", "seasons"}
-PAGES = {"statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
+PLAIN = {"statstour", "seasons", "tourevidence"}
+PAGES = {"tourevidence": "stats/evidence", "fieldingstats": "stats/evidence/fielding", "statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
          "ctfixtures": "matches", "lptfixtures": "matches", "ctteams": "stats/teams", "lptteams": "stats/teams", "tteam": "media/xi"}
 def slash_menu():
     """All the names this bot answers, for Telegram's "/" menu (at most 100)."""
@@ -233,7 +235,13 @@ def _command(path, about):
             context.args = args[1:]  # these handlers take the tournament from ``viewing``
         if about == LETSPLAY and number is not None:
             context.chat_data["tournament"] = number  # its buttons don't carry the number
-        await _run(_load(path), update, context, about, number, _page(path), _name(path) not in PLAIN)
+        page = _page(path)
+        if _name(path) == "tourevidence":
+            from services.stats_hub.evidence import CATEGORIES
+            words = args[1:] if number else args
+            if words and words[0].lower() in CATEGORIES:
+                page += "/" + words[0].lower()
+        await _run(_load(path), update, context, about, number, page, _name(path) not in PLAIN)
     return handler
 
 

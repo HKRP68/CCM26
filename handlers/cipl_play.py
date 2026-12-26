@@ -2273,6 +2273,20 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         else:
             bat_bench = build_bench_from_draft(session, draft, bat_side)
             bowl_bench = build_bench_from_draft(session, draft, bowl_side)
+        # Snapshot explicitly catalogued gender at match launch (including the
+        # Impact benches). Never infer it from a player's name.
+        if tournament_id is not None:
+            try:
+                from models import Player
+                participants = [*bat_xi, *bowl_xi, *bat_bench, *bowl_bench]
+                ids = {p["player_id"] for p in participants if p.get("player_id") is not None}
+                with session.begin_nested():
+                    genders = dict(session.query(Player.id, Player.gender).filter(Player.id.in_(ids)).all()) if ids else {}
+                for p in participants:
+                    if not p.get("gender") and p.get("player_id") in genders:
+                        p["gender"] = genders[p["player_id"]]
+            except Exception:
+                logger.exception("Could not snapshot tournament card gender; leaving it unknown")
         if len(bat_xi) < 2 or len(bowl_xi) < 2:
             await _fail("Playing XI missing — restart the challenge.")
             return
