@@ -1,4 +1,4 @@
-## 2026-12-26 — Statistics platform for every tournament (complete on the branch; pull request requested)
+## 2026-12-26 — Statistics platform for every tournament (pull request #702, open)
 
 **Asked for:** a 24-section brief written for S7, to work for **all future tournaments**. Nothing may name a season (a test checks). Stats commands stay in Stats HQ, not the main bot. No merge, deploy or production data change without the owner.
 
@@ -20,7 +20,7 @@ Phone-size Chromium (360 and 390 px, light and dark): all 106 reports drawn, no 
 
 **Exact next step:** owner reviews the pull request and tries it against real data. After merging deploy the main bot, then Stats HQ. Then, if wanted: a *Champion* figure in saved forecasts, fitness on the scorecard, questions in other languages through CMU GPT.
 
-## 2026-12-26 — Stats HQ always replies, and tournament stats leave the main bot (on the branch, no pull request yet)
+## 2026-12-26 — Stats HQ always replies, and tournament stats leave the main bot (in pull request #702)
 
 **Asked for:** Stats HQ sometimes gives no reply to `/statstour`; the main bot should not answer tournament stats commands when Stats HQ exists.
 
