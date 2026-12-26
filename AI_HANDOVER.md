@@ -1,4 +1,19 @@
-## 2026-12-26 — Statistics platform for every tournament (pull request #702, open)
+## 2026-12-26 — Stats HQ pages with a team chosen (follow-up to #702)
+
+**Asked for:** fix the four findings of the last review of #702, which finished after the merge, in a new pull request. #702 and #703 are merged; #624 is closed (its commits came in with #703).
+
+**Completed**
+- The four findings: `guru._finish` counts a team's total once in "% of team runs"; the knockout timeline keeps matches the chosen team chased in; `money(c)` ranks a signing among the whole season's and then narrows to the team; final-over runs conceded and economy leave out byes.
+- Every report was then compared with no team and with each team. Also wrong and fixed in `reports_people.py` / `reports_play.py`: the expected-points line used only the chosen team's players; a team without match days was given a Fair Play score (`fairplay` now returns only teams that can be judged); punctuality, qualification chances, budgets and costly drops listed other teams.
+- `reports.Ctx.whole` (same filters, every team) and `Ctx.mine(name)` are the way to do this in new reports. `test_choosing_a_team_only_narrows_a_report` checks every report; `WHOLE` lists the tables that are meant to stay whole (champions, awards given, rivalries' other side).
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_platform.py` 61 passed; its five new tests fail on `main` before this. The other 14 Stats HQ and tournament stats files pass, each run alone.
+
+**Known bugs (pre-existing, same on a clean `main`):** `test_stats_fairness.py` (1), `test_league_seasons_command.py` (4: the command now asks for an auction admin first), and those listed further down.
+
+**Pending / exact next step:** the owner reviews and merges, then deploys Stats HQ only (the main bot does not use these files). Not tried in real Telegram or on the production database.
+
+## 2026-12-26 — Statistics platform for every tournament (pull request #702, merged)
 
 **Asked for:** a 24-section brief written for S7, to work for **all future tournaments**. Nothing may name a season (a test checks). Stats commands stay in Stats HQ, not the main bot. No merge, deploy or production data change without the owner.
 

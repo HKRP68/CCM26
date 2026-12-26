@@ -342,7 +342,7 @@ def _finish(kind, group, balls):
     """One group's figures from its players' matches."""
     t = dict(ZERO[kind], m=0)
     best, matches, innings, last = None, set(), 0, None
-    wins, fielded = set(), set()  # a match is won once, however many of its players are here
+    wins, fielded, totals = set(), set(), set()  # a match is won once, however many of its players are here
     for unit, cell in group["units"].items():
         side, line = cell["side"], cell["line"]
         matches.add(unit[:3] if kind == "team" else unit[:2])
@@ -362,8 +362,10 @@ def _finish(kind, group, balls):
             for k, v in (("r", r), ("b", b), ("s4", s4), ("s6", s6), ("out", out), ("dots", dots), ("seen", seen), ("f30", r >= 30), ("f50", 50 <= r < 100), ("f100", r >= 100)):
                 t[k] += v
             if side.r is not None:
-                t["team"] += side.r
                 t["share"] += r
+                if unit[:3] not in totals:  # a team's total counts once, however many of its batters are here
+                    totals.add(unit[:3])
+                    t["team"] += side.r
             better = (r, not out, -b)
             shown = (r, f"{r}{'' if out or balls else '*'}")  # part of an innings is never "not out"
         elif kind == "bowl":

@@ -41,6 +41,10 @@ def money(c):
     kept = getattr(c, "_money", None)
     if kept is not None:
         return kept
+    if c.team is not None:  # value is a place among the whole season's signings
+        rows, currency, purses = money(c.whole)
+        c._money = (rows and [r for r in rows if c.mine(r["squad"])], currency, [p for p in purses if c.mine(p["name"])])
+        return c._money
     held = defaultdict(list)
     for l in c.lines:
         if l.pid:
@@ -53,8 +57,6 @@ def money(c):
         found, currency = True, data["currency"]
         purses += [dict(p, season=data["season"]) for p in data["purses"]]
         for r in data["rows"]:
-            if c.team is not None and norm(c.squad) != r["squad"]:
-                continue
             ls = held.get((tour.id, r["squad"], r["pid"]), []) if r["alone"] else []
             price = None if r["moved"] or r["mismatch"] else r["price"]
             # Every pick is one kind of signing; its number is shown with the draft.
@@ -150,8 +152,7 @@ def _draft(c):
     row = lambda r: [r["round"], r["overall"], r["cell"], r["team"], r["rating"], r["matches"], round(r["points"])]
     played = sorted((r for r in picks if r["matches"]), key=lambda r: -r["points"])
     # A place in the draft is among every team's picks, also when one team is chosen.
-    whole = c if c.team is None else type(c)(c.session, c.tour, c.span, c.stage)
-    order = sorted((r for r in money(whole)[0] or () if r["overall"] and r["matches"]), key=lambda r: -r["points"])
+    order = sorted((r for r in money(c.whole)[0] or () if r["overall"] and r["matches"]), key=lambda r: -r["points"])
     place = {r["overall"]: i for i, r in enumerate(order, 1)}
     moved = [(r, r["overall"] - place[r["overall"]]) for r in played] if len(c.tours) == 1 else []
     return [table("Best pick in each round", heads, (row(max(v, key=lambda r: r["points"])) for _k, v in sorted(rounds.items())), "" if rounds else "The round of each pick was not recorded."),
@@ -213,7 +214,7 @@ def by_player(c, need=1):
 @told("rating", "expected", "Performance against rating", RATED + "Expected points come from the straight line that best fits rating against points a match for everyone with at least three matches.")
 def _expected(c):
     rows = []
-    for ls in by_player(c, FEW).values():
+    for ls in by_player(c.whole, FEW).values():  # everyone sets the line, also for one team
         rated = [l for l in ls if l.rating is not None]
         if len(rated) >= FEW:
             rows.append((rated[-1], len(rated), mean(l.rating for l in rated), mean(points(l) for l in rated)))
@@ -222,7 +223,7 @@ def _expected(c):
     mx, my = mean(r[2] for r in rows), mean(r[3] for r in rows)
     spread = sum((r[2] - mx) ** 2 for r in rows)
     slope = sum((r[2] - mx) * (r[3] - my) for r in rows) / spread if spread else 0
-    rows = [(*r, my + slope * (r[2] - mx)) for r in rows]
+    rows = [(*r, my + slope * (r[2] - mx)) for r in rows if c.mine(r[0].side.team["name"])]
     heads = ["Player", "Rating", "Matches", "Points a match", "Expected", "Difference"]
     row = lambda r: [player(r[0]), round(r[2]), r[1], round(r[3], 1), round(r[4], 1), f"{r[3] - r[4]:+.1f}"]
     diff = lambda r: r[3] - r[4]
@@ -429,18 +430,21 @@ def exchanges(c):
 
 
 def fairplay(c):
-    """``[[team, score, ...]]`` under the tournament's own scoring."""
+    """``[[team, score, ...]]`` under the tournament's own scoring.
+
+    Once any team has recorded match days, only teams with enough of them are judged.
+    """
     from services.stats_hub import evidence
     rules, (teams, _people, _rows, covered) = rubric(c.session, c.tour), exchanges(c)
     w, days = rules["weights"], dict(evidence.fairplay_rows(c.session, c.tour))
     out = []
     for t in c.data[0].book.teams.values():
         d = days.get(t["name"], Counter())
-        if c.team not in (None, t["id"]):
-            continue
         value = w["start"] + w["completed"] * d["completed"] + w["missed"] * d["confirmed"] + w["excused"] * d["excused"] + w["exchange"] * teams[t["name"]]
         out.append([dict(v=t["name"], team=t["id"], t=c.tour.id), value, d["recorded"], d["completed"], d["confirmed"], d["excused"], d["other"], teams[t["name"]] if covered else None])
-    return rules, out, bool(days) or bool(covered)
+    if any(r[2] for r in out):
+        out = [r for r in out if r[2] >= rules["days"]]
+    return rules, [r for r in out if c.mine(r[0]["v"])], bool(days) or bool(covered)
 
 
 @told("fairplay", "fairplay", "Fair Play Award", "Scores what was recorded with the points the tournament's administrator set. It becomes an award only when the administrator approves it.")
@@ -450,8 +454,7 @@ def _fair(c):
     if not known:
         return [table("Fair play table", ["Team", "Points"], [], "Neither match days nor player exchanges were recorded for this tournament, so there is nothing to score.")]
     status = "Approved by the tournament's administrator." if rules["approved"] else "Provisional: the tournament's administrator has not approved this award." + ("" if rules["saved"] else " These are the suggested points, not a policy anyone has set.")
-    judged = [r for r in rows if r[2] >= rules["days"]] if any(r[2] for r in rows) else rows
-    return [table("Fair play table", ["Team", "Points", "Days recorded", "Completed", "Missed (confirmed)", "Excused", "Undecided", "Exchanges"], top(judged, lambda r: (r[1], -r[4]), most=60), status),
+    return [table("Fair play table", ["Team", "Points", "Days recorded", "Completed", "Missed (confirmed)", "Excused", "Undecided", "Exchanges"], top(rows, lambda r: (r[1], -r[4]), most=60), status),
             table("How points are given", ["For", "Points"], [[label, rules["weights"][k]] for k, (_v, label) in RUBRIC.items()])]
 
 
@@ -461,10 +464,11 @@ def _attendance(c):
     held = defaultdict(Counter)
     for t in c.tours:
         for name, counts in evidence.fairplay_rows(c.session, t):
-            held[name].update(counts)
+            if c.mine(name):
+                held[name].update(counts)
     rows = [[k, v["recorded"], v["completed"], rate(v["completed"], v["recorded"], 100, 1), v["confirmed"], v["excused"], v["other"]] for k, v in held.items()]
     heads = ["Team", "Days recorded", "Completed", "Completed %", "Missed (confirmed)", "Excused", "Undecided"]
-    return [table("Most punctual", heads, top(rows, lambda r: (r[3] or 0, r[1])), "" if rows else "Daily match tracking was not switched on here."), table("Most confirmed missed days", heads, top([r for r in rows if r[4]], lambda r: r[4]))]
+    return [table("Most punctual", heads, top(rows, lambda r: (r[3] or 0, r[1])), "" if rows else "No match days were tracked here."), table("Most confirmed missed days", heads, top([r for r in rows if r[4]], lambda r: r[4]))]
 
 
 @told("fairplay", "exchanges", "Player exchanges", "Heated exchanges the match engine wrote into a simulated match. They are part of the game's story and say nothing about real people.")
@@ -516,7 +520,7 @@ def _odds(c):
         rows = []
         for tid, values in s["chance"].items():
             seen = [(v, i) for i, v in enumerate(values) if v is not None]
-            if not seen:
+            if not seen or c.team not in (None, tid):
                 continue
             low, high = min(seen), max(seen)
             climb = max((b[0] - a[0] for i, a in enumerate(seen) for b in seen[i:]), default=0)
@@ -556,7 +560,7 @@ def _table_moves(c):
 
 @told("race", "playoffs", "Knockout timeline", "Knockout matches in the order they were played. No chance of winning the title is saved by the bots, so none is shown.")
 def _playoffs(c):
-    late = [s for s in c.ordered() if s.first and F.KNOCKOUT(s.match.stage)]
+    late = {(s.book.id, s.match.id): s if s.first else s.other for s in c.ordered() if F.KNOCKOUT(s.match.stage)}.values()
     names = {}
     for d in c.data:
         for m in d.book.matches:

@@ -244,7 +244,7 @@ def _bowl_streaks(c):
     return [table("Longest runs with a wicket in every match", heads, longest(lambda l: l.w > 0)), table("Longest runs without a wicket", heads, longest(lambda l: l.w == 0))]
 
 
-@told("bowling", "finalover", "Final-over bowling", "The last over of a chase: what was needed and what was conceded. " + LATER)
+@told("bowling", "finalover", "Final-over bowling", "The last over of a chase: what was needed and what was scored. Runs conceded leave out byes and leg byes. " + LATER)
 def _final_over(c):
     found = []
     for side in c.sides:
@@ -254,15 +254,15 @@ def _final_over(c):
         over = num(side.book.overs)
         balls = [b for b in chase.balls if b.over == over and b.r0 is not None]
         if balls and balls[0].wl:
-            found.append((balls[0].wl, side.r + 1 - balls[0].r0, sum(b.total for b in balls), sum(b.credited for b in balls), side, sum(b.legal for b in balls)))
-    heads = ["Bowler", "Needed", "Conceded", "Wickets", "Match", "Against", "Result"]
+            found.append((balls[0].wl, side.r + 1 - balls[0].r0, sum(b.total for b in balls), sum(b.credited for b in balls), side, sum(b.legal for b in balls), sum(b.conceded for b in balls)))
+    heads = ["Bowler", "Needed", "Scored", "Wickets", "Match", "Against", "Result"]
     row = lambda x: [player(x[0]), x[1], x[2], x[3], game(x[4]), rival(x[4]), RES.get(x[4].res)]
     held = defaultdict(list)
     for x in found:
         held[c.who(x[0])].append(x)
     return [table("Fewest runs defended", heads, map(row, top([x for x in found if x[4].res == "W" and not level(x[4]) and 0 < x[1] <= 36], lambda x: x[1], down=False)), "Only targets that six sixes could have reached."),
             table("Most final overs of a chase", ["Bowler", "Final overs", "Matches won", "Runs conceded", "Economy"],
-                  top([[player(xs[-1][0]), len(xs), sum(x[4].res == "W" for x in xs), sum(x[2] for x in xs), rate(sum(x[2] for x in xs), sum(x[5] for x in xs), 6)] for xs in held.values()], lambda r: (r[2], r[1], -(r[4] or 0)))),
+                  top([[player(xs[-1][0]), len(xs), sum(x[4].res == "W" for x in xs), sum(x[6] for x in xs), rate(sum(x[6] for x in xs), sum(x[5] for x in xs), 6)] for xs in held.values()], lambda r: (r[2], r[1], -(r[4] or 0)))),
             table("Final overs that were not enough", heads, map(row, top([x for x in found if x[4].res == "L" and x[1] > 0], lambda x: x[1])))]
 
 
@@ -316,8 +316,8 @@ def _costly(c):
     names = dict(costly=("Costliest drops", ["Fielder", "Team", "Runs it cost", "Batter", "Dropped on", "Final score"], ("batter", "on", "final")),
                  lucky=("Luckiest batters", ["Batter", "Team", "Times dropped"], ()), unlucky=("Unluckiest bowlers", ["Bowler", "Team", "Catches dropped"], ()))
     for key, (title, heads, extra) in names.items():
-        out.append(table(title, heads, ([r["name"], r["team"], r["value"], *(r[k] for k in extra)] for r in boards[key][:ROWS])))
-    out[0]["note"] = f"Drops are recorded in {coverage['drops']} of {coverage['matches']} matches. These three lists always cover this tournament only."
+        out.append(table(title, heads, ([r["name"], r["team"], r["value"], *(r[k] for k in extra)] for r in [r for r in boards[key] if c.mine(r["team"])][:ROWS])))
+    out[0]["note"] = f"Drops are recorded in {coverage['drops']} of {coverage['matches']} matches. These three lists always cover all of this tournament and no other season."
     return out
 
 

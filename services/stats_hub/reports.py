@@ -46,6 +46,20 @@ class Ctx:
         return ((not self.stage or late == (self.stage == "knockouts")) and (self.team is None or side.team["id"] in self.squads))
 
     @property
+    def whole(self):
+        """The same matches for every team: what one team is measured against."""
+        if self.team is None:
+            return self
+        kept = getattr(self, "_whole", None)
+        if kept is None:
+            kept = self._whole = type(self)(self.session, self.tour, self.span, self.stage)
+        return kept
+
+    def mine(self, name):
+        """Whether a team's name is the chosen one; every name is when none is chosen."""
+        return self.team is None or F.norm(name) == F.norm(self.squad)
+
+    @property
     def balls(self):
         return (b for s in self.sides for b in s.balls)
 
