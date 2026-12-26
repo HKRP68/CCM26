@@ -1,3 +1,17 @@
+## 2026-12-26 — Lets Play scoreboard, "the card duel" (SECOND SAMPLE, waiting for the owner to choose)
+
+**Asked for:** with no need to follow the logo, "what would you have made?"
+
+**Completed**
+- `services/letsplay_duel_image.py` (new, imported by nothing in the bot): `render_live(view, logos)`. The batter's card faces the bowler's, framed by rating (90+ gold, 85+ purple, 80+ blue, else steel), with the portraits in `static/players` (91 of them, matched by name; others get a plain figure). The seam between the two team colours moves with the win chance. Below: the other batter, the last over, and both hands: batters still to come and bowlers with their overs left. `view` is `cipl_card_image.live_view`'s plus `hand` and `pool`.
+- `tools/letsplay_duel_sample.py` (new): `DATABASE_URL=sqlite:////tmp/x.db python3 -m tools.letsplay_duel_sample OUT.png [seed]`.
+
+**Tests:** none automated. Two chases looked at. Not looked at: a first innings, a player with no portrait, long or non-Latin names, light team colours, real crests, a last batter alone.
+
+**Known limits:** about 1 s to draw, and several seconds the first time because each portrait is cut from its backdrop. Before going live, cut the portraits once and save them, and cache the frames. Check whether players' own card pictures (`player_image_service`) can be used where there is no portrait.
+
+**Exact next step:** the owner picks this or "the Ultra Shield" (next section), then finish and connect that one as described there.
+
 ## 2026-12-26 — Lets Play scoreboard, "the Ultra Shield" (ONE SAMPLE, waiting for the owner's answer)
 
 **Asked for:** a picture scoreboard for Lets Play in the theme of the bot's logo; "give me one design".
