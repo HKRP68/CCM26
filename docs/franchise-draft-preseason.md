@@ -10,12 +10,11 @@ their existing behavior.
 - Current 15 franchise identities and owners are preserved. 20 slots per team,
   120 Cr starting purse. Each previous squad card is an unsigned exclusive
   retention right; no team is charged until it confirms a contract.
-- Include all 421 S6 auction cards, including 289 S6 squad cards; recommend
-  adding these 40 existing catalogue cards. Enter them in the setup's optional
+- Include all 421 S6 auction cards, including 289 S6 squad cards; add only these 12 existing Special Star catalogue cards. Enter them in the setup's optional
   additional catalogue IDs field:
 
 ```text
-3287, 2994, 3511, 3283, 3512, 3503, 3018, 3489, 3007, 2984, 3168, 3291, 3492, 3288, 3163, 3509, 3282, 1465, 1466, 1462, 1581, 3172, 3165, 2669, 3281, 1457, 1587, 1482, 1478, 2673, 2674, 1490, 1491, 3181, 1499, 3190, 1497, 3583, 3640, 3634
+1465, 1466, 1462, 1581, 1457, 1587, 1482, 1478, 1490, 1491, 1499, 1497
 ```
 
 - Prior completed CMU main tournaments: 8, 10, 13, 15, 16, 18. Do not select
@@ -65,13 +64,19 @@ S6. A zero-wicket bowling sample is not missing evidence.
 Performance values are saved in existing per-lot custom prices; never
 reprice a signed retained contract. Use performance reprice after adding
 players, or the pre-existing rating/custom price controls to make deliberate
-admin corrections. The 40 addition IDs above all exist in the catalogue.
+admin corrections. The 12 Special Star IDs above all exist in the catalogue; other proposed additions are excluded.
 
 ## Review and deployment
 
 The production Neon S7 draft was not modified. A separate Neon review branch
-`cmu-s7-draft-review` seeded the preset (461 queued cards, 289 rights, 15 teams,
+`cmu-s7-draft-review` seeded the preset (433 queued cards, 289 rights, 12 Special Star additions, 15 teams,
 unchanged purse). This branch is not production and should not receive live
 draft activity. After review and deployment, run the website setup action on
-the actual S7 draft, review its price preview and confirm once. No direct SQL
+the actual S7 draft, review its price preview and confirm once. Set the initial order below in Draft Settings → Set Initial Rotating Order. No direct SQL
 migration or catalogue changes are required.
+
+## S7 opening order (reverse frozen S6 Stage 1 standings)
+
+Kochi Tuskers Kerala | Hastinapur Yodha | Atlético Kolkata Thunderbolts | Guwahati Gladiators | Trichy Titans | Hyderabad Lions | Vindhya Imperials | Los Reyes Jaipur | Tamil Nadu Dragons | Rajasthan Obsidian | Dehradun Blaze | Prayagraj Archers | Lucknow Nawabs | Gujarati Sherrs | Bihar Babuaans
+
+The existing rotating order is staged; an optional squad-size checkpoint / retention-compensation mode is a proposal, not enabled. The review branch withdrew the other 28 additions using the existing unsold pool status. No catalogue or production rows were changed.
