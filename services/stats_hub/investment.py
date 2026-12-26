@@ -257,7 +257,7 @@ def deals(session, tour):
         if r["pid"] is None or r["squad"] is None or not r["alone"]:
             continue
         price = None if r["moved"] or r["mismatch"] else r["price"]
-        label = "Trade" if r["moved"] else "Draft pick" if r["channel"] == "draft" else r["acquisition"]
+        label = "Trade" if r["moved"] else "Draft pick" if r["overall"] else r["acquisition"]
         out[r["squad"], r["pid"]] = dict(price=price, label=label, channel=r["channel"], round=r["round"], overall=r["overall"], tier=tier(price, bounds))
     return out
 

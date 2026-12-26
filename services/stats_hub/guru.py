@@ -353,7 +353,7 @@ def _finish(kind, group, balls):
                 t["team"] += side.r
                 t["share"] += r
             better = (r, not out, -b)
-            shown = (r, f"{r}{'' if out else '*'}")
+            shown = (r, f"{r}{'' if out or balls else '*'}")  # part of an innings is never "not out"
         elif kind == "bowl":
             if balls:
                 w, rc, b, dots, seen, c4, c6, ex = (cell[k] for k in ("w", "rc", "b", "dots", "b", "c4", "c6", "ex"))
@@ -479,7 +479,7 @@ def _ranked(q, kind, rows, tour, coverage):
         row["rank"] = at
     columns = list(dict.fromkeys([*SHOWN[kind], q["sort"]]))
     if any(DIMS[n][2] for n in [*q["by"], *q["want"]]):
-        columns = [c for c in columns if c not in ("dk", "gdk", "mdn")]
+        columns = [c for c in columns if c not in ("dk", "gdk", "mdn", "f50", "f100") or c == q["sort"]]
     if q["single"]:
         columns = [c for c in columns if c not in ("m", "i", "hs", "bf", "avg", "f50", "f100", "w3", "w5")]
     start = (q["page"] - 1) * q["size"]
@@ -488,7 +488,12 @@ def _ranked(q, kind, rows, tour, coverage):
                 rows=pool[start:start + q["size"]], total=len(pool), page=q["page"], size=q["size"], single=q["single"], coverage=coverage, floor=need_note, all=pool)
 
 
+_ORDER = {name: i for i, name in enumerate([*PHASE.values(), *(b[2] for b in BRACKETS)])}
+
+
 def _natural(text):
+    if text in _ORDER:
+        return [_ORDER[text]]
     return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", str(text))]
 
 

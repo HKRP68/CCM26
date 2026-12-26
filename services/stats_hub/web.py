@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "archive", "league", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -311,6 +311,82 @@ def create_app(token=None, health=None, bot=None):
                                                             players=players, threshold=threshold, source=source))
         except ValueError as exc:
             return reply(dict(error="invalid_filter", message=str(exc)), 400)
+
+    # ── Named reports, Statsguru, "what happens when" and head to head ──
+    def questions(tid, view):
+        """``view`` for one tournament; a question that can't be asked says why."""
+        from services.stats_hub.guru import Wrong
+        try:
+            return scoped(tid, view)
+        except Wrong as exc:
+            return reply(dict(error="invalid_filter", message=str(exc)), 400)
+
+    @app.get("/api/t/<int:tid>/reports")
+    def report_list(tid):
+        from services.stats_hub import reports
+        return scoped(tid, lambda s, t: dict(sections=reports.catalogue()), seconds=300)
+
+    def one_report(session, tour, key):
+        from services.stats_hub import reports
+        args = request.args
+        return reports.run(session, tour, key[:40], span=args.get("span") or "this", stage=args.get("stage", ""), team=args.get("team", type=int))
+
+    @app.get("/api/t/<int:tid>/report/<key>")
+    def named_report(tid, key):
+        return questions(tid, lambda s, t: one_report(s, t, key))
+
+    @app.get("/api/t/<int:tid>/guru")
+    def guru_answer(tid):
+        from services.stats_hub import guru
+        return questions(tid, lambda s, t: guru.answer(s, t, request.args))
+
+    @app.get("/api/t/<int:tid>/guru/options")
+    def guru_options(tid):
+        from services.stats_hub import guru
+        return questions(tid, lambda s, t: guru.choices(s, t, request.args.get("span", "this")))
+
+    @app.get("/api/t/<int:tid>/whatif")
+    def what_if(tid):
+        from services.stats_hub import whatif
+        return questions(tid, lambda s, t: whatif.report(s, t, request.args.get("team", type=int), request.args.getlist("if")[:20]))
+
+    @app.get("/api/t/<int:tid>/whatif/options")
+    def what_if_options(tid):
+        from services.stats_hub import whatif
+        return scoped(tid, whatif.options)
+
+    @app.get("/api/t/<int:tid>/versus")
+    def side_by_side(tid):
+        from services.stats_hub import versus
+        args = request.args
+        return questions(tid, lambda s, t: versus.report(s, t, args.get("what", "player"), args.get("a", "")[:60], args.get("b", "")[:60], args.get("span") or "this"))
+
+    @app.get("/api/t/<int:tid>/versus/options")
+    def side_by_side_options(tid):
+        from services.stats_hub import versus
+        return questions(tid, lambda s, t: versus.people(s, t, request.args.get("span", "this")))
+
+    @app.get("/sheet/<int:tid>/<name>.csv")
+    def sheet(tid, name):
+        """A report's tables, or a whole Statsguru answer, as a CSV file."""
+        from services.stats_hub import book, guru, reports
+
+        def rows(session):
+            tour = book.visible(session, tid)
+            if tour is None:
+                return None
+            if name == "statsguru":
+                return guru.sheet(session, tour, request.args)
+            found = one_report(session, tour, name)
+            return reports.rows_of(found) if found else None
+        try:
+            found = database(rows)
+        except guru.Wrong as exc:
+            return reply(dict(error="invalid_filter", message=str(exc)), 400)
+        if found is None:
+            return reply(dict(error="not_found", message="That file isn't available."), 404)
+        return Response(reports.csv_bytes(found), mimetype="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{re.sub(r"[^a-z0-9]+", "-", name)}-{tid}.csv"', "Access-Control-Allow-Origin": "https://web.telegram.org", "Cache-Control": "private, max-age=60"})
 
     @app.get("/api/t/<int:tid>/explore")
     def explore(tid):

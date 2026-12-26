@@ -16,7 +16,7 @@ from services.stats_hub import book as B, chances
 from services.stats_hub.book import norm, num
 
 _LOCK = threading.Lock()
-KNOCKOUT = lambda stage: stage not in ("league", "group", "super")
+KNOCKOUT = lambda stage: stage not in B.LEAGUE_STAGES
 
 
 def slug(text):
@@ -89,7 +89,7 @@ def build(session, book):
     names = {u.id: f"@{u.username}" if u.username else u.first_name for u in
              session.query(User.id, User.username, User.first_name).filter(User.id.in_(users or {0}))}
     awards = TS._summary_awards(session, [(m.match_id, m.lines) for m in matches])
-    earlier = []
+    earlier, called = [], {}
     for match in matches:
         sides = _sides(book, match, names, people, TS._recorded_potm(match.lines) or awards.get(match.match_id))
         if sides is None:
@@ -101,9 +101,14 @@ def build(session, book):
             if _balls(out, match, sides, list(earlier)):
                 out.modelled.add(match.id)
             out.with_balls.add(match.id)
+        for side in sides:  # one person keeps one name, the one last written down
+            if side.manager_key and (side.manager.startswith("@") or side.manager_key not in called):
+                called[side.manager_key] = side.manager
         opening = next((s for s in sides if s.first), None)
         if opening is not None and opening.r is not None and not match.simulated:
             earlier.append(opening.r)
+    for side in out.sides:
+        side.manager = called.get(side.manager_key)
     return out
 
 
