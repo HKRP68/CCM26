@@ -1,9 +1,11 @@
 """CMU draft performance valuation (whole lakh, immutable signing quotes)."""
 from decimal import Decimal, ROUND_HALF_UP
 
-BASE_LAKH = {96:2300, 95:2100, 94:1900, 93:1700, 92:1500, 91:1300,
-             90:1100, 89:900, 88:800, 87:700, 86:600, 85:500, 84:400,
-             83:350, 82:250, 81:200, 80:150, 97:2500, 98:2700, 99:2900,
+# Restricted S7 pool: keep the 96 OVR anchor, but budget 300 of 301
+# cards against 15 * 120 Cr with meaningful room for different selections.
+BASE_LAKH = {96:2300, 95:2000, 94:1800, 93:1600, 92:1300, 91:1100,
+             90:950, 89:800, 88:650, 87:550, 86:450, 85:350, 84:250,
+             83:200, 82:150, 81:100, 80:50, 97:2500, 98:2700, 99:2900,
              100:3100}
 FIELDS = ('matches','bat_innings','bat_runs','bat_balls','bat_outs','bat_fours',
           'bat_sixes','fifties','hundreds','ducks','bowl_innings','bowl_wickets',
@@ -11,7 +13,7 @@ FIELDS = ('matches','bat_innings','bat_runs','bat_balls','bat_outs','bat_fours',
 
 
 def base_price(rating):
-    return BASE_LAKH.get(rating, 50 if rating < 75 else 100 if rating < 80 else 3100)
+    return BASE_LAKH.get(rating,50 if rating<80 else 3100)
 
 
 def aggregate(rows):

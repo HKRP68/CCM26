@@ -847,6 +847,12 @@ def _validate_pool(session, season, draft, teams, available):
         raise AuctionError(f"The draft needs {required} available players; the pool has {len(available)}.")
     _validate_distinct_names(session, season, draft, teams, available)
     prices = sorted(price_for(session, season, lot) for lot in available)
+    from services import franchise_draft_preseason as PS
+    if PS.settings(session,season):
+        pool_cost=sum(prices[:required])
+        total_money=sum(int(team.purse_remaining_lakh or 0) for team in teams)
+        if pool_cost>total_money:
+            raise AuctionError(f'The cheapest {required} unsigned cards cost {_money(season,pool_cost)}, but all teams have only {_money(season,total_money)} remaining. Adjust prices, squad minimum or pool before starting.')
     ids=[lot.player_id for lot in A.lots(session,season.id)]
     if None in ids or len(ids)!=len(set(ids)):
         raise AuctionError('The pool contains missing or duplicate player database IDs.')
@@ -1039,6 +1045,12 @@ def _validate_pick(session, season, team, lot, price):
     slots_after = _required_slots(session, season, team, signing_lot=lot)
     remaining = [p for p in available if p.id != lot.id]
     teams = A.franchises(session, season.id)
+    from services import franchise_draft_preseason as PS
+    if season.status==A.STATUS_LIVE and PS.settings(session,season):
+        required_after=slots_after+sum(_required_slots(session,season,other) for other in teams if other.id!=team.id)
+        total_after=sum(int(other.purse_remaining_lakh or 0) for other in teams)-price
+        if sum(sorted(price_for(session,season,p) for p in remaining)[:required_after])>total_after:
+            raise AuctionError('This selection would make the remaining mandatory draft slots collectively unaffordable.')
     _validate_distinct_names(session, season, draft, teams, remaining,
                              signing_team=team, signing_lot=lot)
     # Read the room's composition once; querying every team separately for

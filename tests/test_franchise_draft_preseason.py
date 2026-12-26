@@ -74,3 +74,17 @@ def test_open_window_blocks_start_and_closed_window_blocks_retain(room):
         PS.retention_quote(room.db,room.season,a,lot(room,'Joe Root'))
     room.D.start(room.db,room.season);room.db.commit()
     assert room.season.status==room.A.STATUS_LIVE
+
+
+def test_collective_purse_guard_rejects_impossible_tight_pool(room):
+    prepare(room)
+    room.D.configure_rounds(room.db,room.season,3)
+    room.D.set_rating_prices(room.db,room.season,'96:100cr\n95:100cr\n80:1cr')
+    PS.close(room.db,room.season,actor=room.teams[0].owner_tg_id)
+    room.db.commit()
+    # Each team can afford three cheap cards individually, but there are
+    # only ten cheap cards for fifteen mandatory slots in the entire room.
+    with pytest.raises(room.A.AuctionError,match='all teams have only'):
+        room.D.start(room.db,room.season)
+    room.db.rollback()
+    assert room.season.status==room.A.STATUS_SETUP

@@ -5,8 +5,8 @@ from services.franchise_draft_pricing import base_price, performance, adjustment
 class PriceTests(unittest.TestCase):
     def test_base_prices(self):
         self.assertEqual(base_price(96),2300)
-        self.assertEqual(base_price(80),150)
-        self.assertEqual(base_price(95),2100)
+        self.assertEqual(base_price(80),50)
+        self.assertEqual(base_price(95),2000)
         self.assertEqual(quote(96,'Batsman',{}, {})['price_lakh'],2300)
 
     def test_small_sample_is_neutral(self):

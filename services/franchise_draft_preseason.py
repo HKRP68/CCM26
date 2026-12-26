@@ -66,7 +66,7 @@ def _lot(db,season,cfg,team,lot_id,*,retained=False):
 
 
 def configure(db,season,*,recent_id,overall_ids,extra_ids=(),actor=None):
-    """Import the linked prior league's full squads and prior auction pool.
+    """Import only linked previous squads and explicitly selected catalogue cards.
     All prices are frozen in existing custom price storage; no catalogue writes.
     """
     from services import auction_service as A, franchise_draft as D
@@ -89,13 +89,18 @@ def configure(db,season,*,recent_id,overall_ids,extra_ids=(),actor=None):
     recent=next(t for t in tournaments if t.id==int(recent_id))
     if recent.league_id!=season.previous_league_id:
         raise A.AuctionError('The recent tournament must belong to the linked previous league.')
-    prior_ids={p for p, in db.query(AuctionLot.player_id).filter_by(season_id=season.previous_season_id).all() if p}
     extra_ids=set(int(v) for v in extra_ids)
-    eligible=db.query(Player).filter(Player.id.in_(prior_ids|set(prev)|extra_ids),Player.is_active.is_(True),Player.is_career.is_not(True)).all()
+    allowed_ids=set(prev)|extra_ids
+    existing=A.lots(db,season.id)
+    if any(lot.player_id not in allowed_ids and lot.status==A.LOT_QUEUED for lot in existing):
+        raise A.AuctionError("Withdraw other pool cards or explicitly select them as additions before preparing preseason.")
+    eligible=db.query(Player).filter(Player.id.in_(allowed_ids),Player.is_active.is_(True),Player.is_career.is_not(True)).all()
     if not set(prev)<={p.id for p in eligible}:
         raise A.AuctionError('A previous-squad card is missing or inactive. Resolve it before import.')
     if not extra_ids<={p.id for p in eligible}:
         raise A.AuctionError('A requested addition is missing, inactive or a career card.')
+    for lot in existing:
+        if lot.player_id in allowed_ids and lot.status==A.LOT_UNSOLD:lot.status=A.LOT_QUEUED
     A.add_players_to_pool(db,season,eligible)
     if not season.role_minimums_json:
         A.set_role_rules(db,season,{'Batsman':4,'Bowler':4,'All-rounder':2,'Wicket Keeper':2},A.role_maximums(season))
@@ -103,7 +108,7 @@ def configure(db,season,*,recent_id,overall_ids,extra_ids=(),actor=None):
         A.set_rating_rules(db,season,[{'max_rating':83,'min_players':4}])
     db.flush()
     lots=A.lots(db,season.id)
-    if any(l.status!=A.LOT_QUEUED for l in lots):
+    if any(l.status not in (A.LOT_QUEUED,A.LOT_UNSOLD) for l in lots):
         raise A.AuctionError('All imported cards must still be unsigned.')
     cfg=dict(open=True,bands=[list(x) for x in BANDS],rights={str(k):v.id for k,v in prev.items()},
              recent_id=int(recent_id),overall_ids=ids)
@@ -270,6 +275,10 @@ def view(db,season,actor,manage=False):
             if (v['a'] in own or v['b'] in own or manage) and datetime.utcnow()-row.created_at<=timedelta(days=2):
                 offers.append(dict(token=row.token,**v,can_accept=v['b'] in own and actor!=row.actor_tg_id,
                                    can_cancel=v['a'] in own or v['b'] in own))
+    available=D._available(db,season)
+    required=sum(D._required_slots(db,season,t) for t in teams)
+    low_prices=sorted(D.price_for(db,season,p) for p in available)
     return dict(open=cfg['open'] and not D.started(db,season),bands=cfg['bands'],own=own,
+                budget=dict(required=required,available=len(low_prices),minimum_lakh=sum(low_prices[:required]) if len(low_prices)>=required else None,purse_lakh=sum(t.purse_remaining_lakh for t in teams)),
                 players=rows,offers=offers,valuations=cfg.get('valuations',{}),
                 purses={str(t.id):t.purse_remaining_lakh for t in teams})

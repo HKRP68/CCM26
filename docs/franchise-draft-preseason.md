@@ -10,7 +10,7 @@ their existing behavior.
 - Current 15 franchise identities and owners are preserved. 20 slots per team,
   120 Cr starting purse. Each previous squad card is an unsigned exclusive
   retention right; no team is charged until it confirms a contract.
-- Include all 421 S6 auction cards, including 289 S6 squad cards; add only these 12 existing Special Star catalogue cards. Enter them in the setup's optional
+- Include only the 289 contracted S6 squad cards; do not import 132 old unsold auction cards. Add only these 12 existing Special Star catalogue cards. Enter them in the setup's optional
   additional catalogue IDs field:
 
 ```text
@@ -58,8 +58,8 @@ Prices are rounded to the nearest 50 lakh, with a 50 lakh minimum. Missing
 stats or <=3 matches have zero adjustment for that period. Overall includes
 S6. A zero-wicket bowling sample is not missing evidence.
 
-96:23, 95:21, 94:19, 93:17, 92:15, 91:13, 90:11, 89:9, 88:8, 87:7, 86:6,
-85:5, 84:4, 83:3.5, 82:2.5, 81:2, 80:1.5 Cr. 75–79:1 Cr, <=74:0.5 Cr.
+96:23, 95:20, 94:18, 93:16, 92:13, 91:11, 90:9.5, 89:8, 88:6.5, 87:5.5, 86:4.5,
+85:3.5, 84:2.5, 83:2, 82:1.5, 81:1, 80 and below:0.5 Cr.
 97/98/99:25/27/29 Cr. This is a proposed base ladder, not the final quote.
 Performance values are saved in existing per-lot custom prices; never
 reprice a signed retained contract. Use performance reprice after adding
@@ -69,7 +69,7 @@ admin corrections. The 12 Special Star IDs above all exist in the catalogue; oth
 ## Review and deployment
 
 The production Neon S7 draft was not modified. A separate Neon review branch
-`cmu-s7-draft-review` seeded the preset (433 queued cards, 289 rights, 12 Special Star additions, 15 teams,
+`cmu-s7-draft-review` seeded the preset (301 queued cards, 289 rights, 12 Special Star additions, 15 teams,
 unchanged purse). This branch is not production and should not receive live
 draft activity. After review and deployment, run the website setup action on
 the actual S7 draft, review its price preview and confirm once. Set the initial order below in Draft Settings → Set Initial Rotating Order. No direct SQL
@@ -79,4 +79,8 @@ migration or catalogue changes are required.
 
 Kochi Tuskers Kerala | Hastinapur Yodha | Atlético Kolkata Thunderbolts | Guwahati Gladiators | Trichy Titans | Hyderabad Lions | Vindhya Imperials | Los Reyes Jaipur | Tamil Nadu Dragons | Rajasthan Obsidian | Dehradun Blaze | Prayagraj Archers | Lucknow Nawabs | Gujarati Sherrs | Bihar Babuaans
 
-The existing rotating order is staged; an optional squad-size checkpoint / retention-compensation mode is a proposal, not enabled. The review branch withdrew the other 28 additions using the existing unsold pool status. No catalogue or production rows were changed.
+The existing rotating order is staged; an optional squad-size checkpoint / retention-compensation mode is a proposal, not enabled. The review branch withdrew 28 non-Star suggestions and 132 previously unsold S6 auction cards using the existing unsold pool status. No catalogue or production rows were changed.
+
+## Tight pool budget calibration
+
+The 301 unique cards leave one spare for 300 final squad slots. Original prices made the cheapest 300 cost 2,022 Cr against 1,800 Cr total budget, even maximum free retention savings could not bridge the gap. Recalibrated the base ladder above, preserving the 96 OVR 23 Cr anchor and exact performance formula. Review branch quote total of all 301 = 1,636.5 Cr. A constructive mock assignment filled 15 x 20 with role minima and <=83 requirements; each squad cost 108–109.5 Cr without relying on free retentions. This demonstrates feasibility, not a guarantee of any particular owner selections. The engine now checks aggregate mandatory-slot affordability on start and live picks, and the admin window displays the collective budget minimum. No extra reserves have been included.
