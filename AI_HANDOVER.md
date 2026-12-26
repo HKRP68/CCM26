@@ -10,7 +10,7 @@
 
 4. Pick list: table `franchise_draft_queue`, `services/franchise_draft_queue.py` (new). `D.resolve_timeout` signs the first legal listed player before the `skip`/`auto` policy; the legality loop moved to `_first_legal`; a refused automatic pick now skips instead of raising on every tick. Draft Room action `queue` (`services/draft_room.py`, `draft_room_routes.py`), "My pick list" on the Draft tab, one-tap pick on your turn.
 
-**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed; new `tests/test_draft_turn_alerts.py`: 9 passed; new `tests/test_draft_pick_list.py`: 8 passed. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
+**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed; new `tests/test_draft_turn_alerts.py`: 9 passed; new `tests/test_draft_pick_list.py`: 8 passed. Full regression: 92 auction, draft, franchise, Mini App and Stats HQ files plus the new ones, each alone: only the three known failures, identical to the baseline. Nothing was tried in real Telegram. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
 
 **Known bugs:** the three pre-existing failures listed in the Draft Room section below.
 
