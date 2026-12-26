@@ -5,6 +5,7 @@
   const GROUPS = [
     { group: "Batting and bowling", items: [["positions", "Batting position & XI instability"], ["overs", "Runs & wickets by over"], ["firstball", "First-ball wickets"], ["hands", "Bowlers vs RHB / LHB"], ["dependency", "Player dependency"]] },
     { group: "Players and fielding", items: [["impact", "Impact Players"], ["rating", "Low-rated performers"], ["gender", "Male vs female players"], ["fielding", "Catches, drops & costly chances"], ["fights", "Simulated player exchanges"]] },
+    { group: "Auction and draft", items: [["investment", "Investment & player value"]] },
     { group: "Teams and tournament", items: [["toss", "Toss wins & losses"], ["manager", "Manager performance"], ["qual", "Saved qualification forecasts"], ["qualmin", "Lowest odds, still qualified"], ["fairplay", "Fair Play evidence"], ["coverage", "Data coverage"]] }
   ];
   const TITLES = Object.fromEntries(GROUPS.flatMap((g) => g.items));
@@ -110,6 +111,13 @@
     if (category === "dependency") return h("div", { class: "evidence-report" }, header, await dependency(tid, ov));
 
     const filters = {}, controls = [];
+    if (category === "investment") {
+      const modes = [["all", "All acquisitions"], ["auction", "Auction / RTM"], ["draft", "Draft selections"], ["retained", "Retentions"], ["other", "Other"]];
+      const source = modes.some(([value]) => value === a) ? a : "all";
+      filters.source = source;
+      controls.push(h("div", { class: "filters" },
+        select("Acquisition", modes, source, (v) => HQ.go(path(category, v), { same: true }))));
+    }
     if (category === "rating") {
       const rating = /^\d{1,3}$/.test(a || "") && +a >= 1 && +a <= 100 ? +a : 85;
       filters.rating = rating;

@@ -25,12 +25,16 @@ require("../static/statshub/evidence.js");
   let body=await HQ.evidence({args:["evidence"]},ov);
   const selector=walk(body,n=>n.tag==="select"&&n.props.label==="Report")[0];
   const categories=selector.props.items.flatMap(g=>g.items.map(x=>x[0]));
-  assert.equal(categories.length,16);
+  assert.equal(categories.length,17);
   for(const category of categories.filter(x=>x!=="dependency")){
     body=await HQ.evidence({args:["evidence",category]},ov);
     assert.ok(walk(body,n=>n.tag==="table").length,category);
     assert.ok(requests.at(-1).includes("category="+category),category);
   }
+  body=await HQ.evidence({args:["evidence","investment","draft"]},ov);
+  assert.match(requests.at(-1),/category=investment&source=draft/);
+  walk(body,n=>n.tag==="select"&&n.props.label==="Acquisition")[0].props.pick("auction");
+  assert.equal(route,"/t/1/stats/evidence/investment/auction");
   body=await HQ.evidence({args:["evidence","rating"]},ov);
   walk(body,n=>n.tag==="input")[0].value="82";
   walk(body,n=>n.tag==="form")[0].props.onsubmit({preventDefault(){}});
@@ -50,5 +54,5 @@ require("../static/statshub/evidence.js");
   assert.ok(walk(body,n=>n.tag==="table").length);
   walk(body,n=>n.tag==="select"&&n.props.label==="Team")[0].props.pick("2");
   assert.equal(walk(body,n=>n.props.type==="checkbox").length,1);
-  console.log("JS interaction check: 16 categories, rating, forecast model/fixture, dependency query, team change.");
+  console.log("JS interaction check: 17 categories, investment source, rating, forecast model/fixture, dependency query, team change.");
 })().catch(err=>{console.error(err);process.exit(1)});

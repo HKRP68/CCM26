@@ -11,7 +11,7 @@ from services import tournament_service as TS
 
 BOARD = {"positions", "impact", "fights", "rating", "gender", "hands", "overs",
          "firstball", "toss", "manager", "coverage"}
-CATEGORIES = BOARD | {"fielding", "qual", "qualmin", "fairplay", "dependency"}
+CATEGORIES = BOARD | {"fielding", "qual", "qualmin", "fairplay", "dependency", "investment"}
 
 
 def cards(session, tour, category):
@@ -243,8 +243,11 @@ def _dependency(session, tour, team, players, threshold):
 
 
 def report(session, tour, category, *, rating_limit=85, model="neutral", fixture=None, team=None,
-           players=(), threshold=30):
+           players=(), threshold=30, source="all"):
     """Validated request args in; compact, public presentation out."""
+    if category == "investment":
+        from services.stats_hub import investment
+        return investment.report(session, tour, source)
     if category in BOARD:
         return _board(session, tour, category, rating_limit)
     if category == "fielding":

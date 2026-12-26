@@ -27,6 +27,7 @@ HELP = (
     "qual [fixture ID] — saved qualification forecast\n"
     "fairplay — verified discipline, not an automatic award\n"
     "dependency Team | Player 1, Player 2 | 30 — scores at or below threshold\n"
+    "investment [all/auction/draft/retained/other] — contract prices and returns\n"
     "coverage — recorded vs unknown data\n\n"
     "Use /fieldingstats for catches, drops, catch rate and costliest drop."
 )
@@ -180,6 +181,22 @@ def report(selector, category, argument):
             return title + _qual(session, tour, category, argument)
         if category == "fairplay":
             return title + _fairplay(session, tour)
+        if category == "investment":
+            data = evidence.report(session, tour, category, source=argument.lower() or "all")
+            rows = ["Auction & draft investment · " + data["source"].title()]
+            if "covered" in data:
+                rows.append(f"Scorecards: {data['covered']}/{data['total']} eligible matches")
+            rows.extend(f"{k}: {v}" for k, v in data.get("summary", {}).items())
+            for table in data["tables"]:
+                rows.append("\n" + table["title"])
+                if not table["rows"]:
+                    rows.append("No qualifying recorded evidence.")
+                    continue
+                rows.append(" | ".join(table["columns"]))
+                for row in table["rows"][:5]:
+                    rows.append(" | ".join("—" if value is None else str(value) for value in row))
+            rows += ["", data["note"], "Open Stats HQ for the full leaderboards (up to 30 entries)."]
+            return title + "\n".join(rows)
         cards, total = evidence.cards(session, tour, category)
         if category == "dependency":
             parts = [p.strip() for p in argument.split("|")]

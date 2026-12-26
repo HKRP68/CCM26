@@ -241,6 +241,10 @@ def _command(path, about):
             words = args[1:] if number else args
             if words and words[0].lower() in CATEGORIES:
                 page += "/" + words[0].lower()
+                if words[0].lower() == "investment" and len(words) > 1:
+                    from services.stats_hub.investment import SOURCES
+                    if words[1].lower() in SOURCES:
+                        page += "/" + words[1].lower()
         await _run(_load(path), update, context, about, number, page, _name(path) not in PLAIN)
     return handler
 

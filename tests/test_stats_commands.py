@@ -160,6 +160,10 @@ class CommandTests(BotCase):
         group = await self.say(f"/tourevidence@HQBot #{self.tour_id} overs", GROUP)
         self.assertIn(f"t{self.tour_id}-stats-evidence-overs", group[-1][1]["reply_markup"].inline_keyboard[0][0].url)
         self.assertIn("qualification forecast", self.words(await self.say("/tourevidence")).lower())
+        investment = await self.say(f"/tourevidence #{self.tour_id} investment draft")
+        self.assertIn("No unambiguous completed auction/draft", self.words(investment))
+        button = investment[-1][1]["reply_markup"].inline_keyboard[0][0]
+        self.assertIn(f"/t/{self.tour_id}/stats/evidence/investment/draft", button.web_app.url)
 
     async def test_nothing_is_ever_saved(self):
         writes = []

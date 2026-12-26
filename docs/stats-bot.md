@@ -119,7 +119,7 @@ Commands that play a match, run a draft or change a tournament stay in the main 
 
 ### Pictures
 
-The Mini App has **Stats → Advanced** (or **Advanced Stats** from a league season's Stats page): fifteen match-evidence reports plus catches, drops and costliest chances. Choose a rating limit, forecast model/fixture, or team/players/run threshold on the relevant report. See [the evidence guide](tournament-evidence.md). `/tourevidence #ID category` includes an Open in Stats HQ link to the report.
+The Mini App has **Stats → Advanced** (or **Advanced Stats** from a league season's Stats page): sixteen match-evidence/investment reports plus catches, drops and costliest chances. Choose a rating limit, forecast model/fixture, or team/players/run threshold on the relevant report. Auction and draft investment uses actual signed contracts; select either acquisition channel from the report or run `/tourevidence #ID investment draft` / `/tourevidence #ID investment auction`. Fixture cards display the underlying gameplay match ID separately from their schedule number when linked. See [the evidence guide](tournament-evidence.md). `/tourevidence #ID category` includes an Open in Stats HQ link to the report.
 
 Answers with figures come with a picture, except `/statstour`, `/seasons` and `/tourevidence`, which are sent as text at once. It uses the tournament's own special graphics if it has them (Spacial, Type 2, Captain Broadcast or CMU Season 7), and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
 
