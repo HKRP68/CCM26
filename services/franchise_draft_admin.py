@@ -15,7 +15,10 @@ from services import auction_service as A,franchise_draft as D
 
 
 # These changes post their own message to the group; the audit entry stays quiet.
-OWN_NOTICE=('poolunsold','preseason_deadline','teamdone','channelgraphics','retentionswap')
+OWN_NOTICE=('poolunsold','preseason_deadline','teamdone','channelgraphics','retentionswap','forcestart','forcestop')
+# Owners retain and trade until the last second, so a force start checks the draft itself
+# when it is confirmed instead of expiring with every one of their changes.
+ANY_REVISION=('forcestart','forcestop')
 
 
 def price_or_none(db,season,lot):
@@ -96,7 +99,7 @@ def _readiness(db,season):
     errors=[]
     teams=A.franchises(db,season.id)
     from services import franchise_draft_preseason as PS
-    if PS.active(db,season):errors.append('Close the trade and retention window first.')
+    if PS.active(db,season):errors.append('Close the trade and retention window first, or use Force Start: it closes the window and starts the draft.')
     if not season.chat_id:errors.append('Bind a Telegram draft group.')
     if len(teams)<2 and not (draft.started_at and len(teams)==1):errors.append('Add at least two franchises.')
     for team in teams:
@@ -284,6 +287,12 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
     elif kind=='importteams':
         from services import franchise_team_import as I
         I.apply(db,season,payload['source_kind'],payload['source_id'],fingerprint=payload['fingerprint'],actor=actor)
+    elif kind=='forcestart':
+        from services import franchise_draft_launch as L
+        L.begin(db,season,payload.get('minutes'),by_tg_id=actor,audit_actor=audit_actor)
+    elif kind=='forcestop':
+        from services import franchise_draft_launch as L
+        L.stop(db,season,by_tg_id=actor)
     elif kind=='start':
         check=readiness(db,season)
         if not check['ready']:raise A.AuctionError('\n'.join(check['errors'][:20]))
@@ -498,10 +507,10 @@ def answer(db,season,actor,token,*,accept,trusted_admin=False):
         raise A.AuctionError('This configuration preview expired or was already answered.')
     if accept:
         draft=D.get_draft(db,season)
-        if draft.revision!=row.revision:raise A.AuctionError('The draft changed. Generate a new preview.')
+        if draft.revision!=row.revision and row.kind not in ANY_REVISION:raise A.AuctionError('The draft changed. Generate a new preview.')
         D._claim(db,season)
         db.expire_all()
-        if fingerprint(db,season)!=D._loads(row.preview_json,{})['fingerprint']:
+        if row.kind not in ANY_REVISION and fingerprint(db,season)!=D._loads(row.preview_json,{})['fingerprint']:
             raise A.AuctionError('The pool, membership, rules or budget changed. Generate a new preview.')
     changed=db.query(FranchiseDraftAction).filter_by(token=token,status='pending').update(
         {'status':'applied' if accept else 'cancelled'},synchronize_session=False)

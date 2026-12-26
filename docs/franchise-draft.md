@@ -35,7 +35,7 @@ name in `/dadminadd` is for the directory. `/dadmins` lists the appointments;
 buttons. Role changes are checked again on each command, button and form reply.
 A Draft Admin cannot pick or skip for a team unless they also own or co-own it.
 
-`/draftcommands` sends **all 49 draft commands and aliases together**, with
+`/draftcommands` sends **all 63 draft commands and aliases together**, with
 examples and role requirements. `/dcommands`, `/dcmds` and `/dhelp` open the
 same complete reference. Its button sends every section even when Telegram
 needs two messages. All draft commands are also registered in the slash-command
@@ -50,15 +50,16 @@ menu; `/commands draft` remains searchable.
 | Pool and fixed prices | `/dpooladd`, `/dprices`, `/dcustom` |
 | Order and rounds | `/dorder`, `/drounds`, `/daddrounds` |
 | Role and rating rules | `/drolemin`, `/drolemax`, `/dratingrule` |
-| Live draft | `/dtimer`, `/dstart`, `/dpause`, `/dresume`, `/dpick`, `/dskip` |
+| Live draft | `/dtimer`, `/dstart`, `/dforcestart`, `/dpause`, `/dresume`, `/dpick`, `/dskip` |
 | Recovery and completion | `/dundo`, `/dcancel`, `/dpublish` |
 | Public views | `/draft`, `/dboard`, `/dpool`, `/dsquad`, `/dskips`, `/drules` |
 
 Examples:
 
 ```text
-/downer Team 1 | 123456
-/dco Team 1 | 234567,345678
+/downer Team 1 @user
+/dco Team 1 @user
+/dco remove @user
 /dpurse Team 1 | 120cr
 /dpooladd 80-96
 /drolemin BAT=4,BOWL=4,AR=2,WK=1
@@ -66,7 +67,15 @@ Examples:
 /dratingrule 83=4
 ```
 
-Owner, co-owner, role, rating and purse edits require setup or pause. Role and
+`/dco` and `/downer` take an @username, a Telegram ID, a tapped name or a reply
+to the person's message, and work from any chat (the main bot answers `/dco`
+too), at any time, also while the draft is live. `/dco Team @user` **adds**;
+`/dco remove @user` takes out; `/dco Team | clear` empties; `/dco` lists every
+team. In a chat without its own draft the open one is used; with several open
+drafts add `#ID`. In a group with an unfinished tournament draft of the main bot,
+`/dco` means that draft unless `#ID` is given. A username is known once its owner has used the main bot.
+
+Role, rating and purse edits require setup or pause. Role and
 rating commands replace their table; `clear` removes it. `/dpurse` without an
 amount shows purses to everyone. `/dpublish` requires all regular and catch-up
 picks to finish. `/dcancel` requires the exact draft name, preserving squads

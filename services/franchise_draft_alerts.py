@@ -135,6 +135,12 @@ async def _try(call):
         return None
 
 
+def _pause(exc, now):
+    """Until when Telegram asked for a break."""
+    delay = exc.retry_after
+    return now + (delay if isinstance(delay, timedelta) else timedelta(seconds=float(delay)))
+
+
 async def send_due(bot, db, season, *, now=None):
     """Send every alert that is due and has not been sent. Returns the number sent."""
     now = now or datetime.utcnow()
@@ -153,8 +159,7 @@ async def send_due(bot, db, season, *, now=None):
             try:
                 reached = await _try(bot.send_message(chat_id=tg_id, text=text, parse_mode='HTML', **extra))
             except RetryAfter as exc:
-                delay = exc.retry_after
-                _wait_until[season.id] = now + (delay if isinstance(delay, timedelta) else timedelta(seconds=float(delay)))
+                _wait_until[season.id] = _pause(exc, now)
                 break
             if reached is not None:
                 _note(db, tg_id, reached, now)

@@ -36,7 +36,7 @@ NATIVE_COMMANDS = (
 # surface can be reviewed without importing the main cricket application.
 COMMANDS = (
     ('draft', ('dcall', 'dcallteams'), 'dcall_handler'),
-    ('draft', ('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','draftpause','dremoveteam','dautofill','autodraft'), 'command_handler'),
+    ('draft', ('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','draftpause','dremoveteam','dautofill','autodraft','dforcestart','dforce'), 'command_handler'),
     ('draft', ('draftroom', 'droom'), 'command_handler'),
     ('draft', ('draft', 'dboard', 'dnew', 'dsetup', 'dprices', 'dcustom',
                'dorder', 'drounds', 'daddrounds', 'dstart', 'dpause', 'dresume', 'dfinish',

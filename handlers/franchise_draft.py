@@ -100,6 +100,8 @@ def _keyboard(db, season, actor, *, page=None, skip_page=None):
         controls = []
         if season.status in (A.STATUS_SETUP, A.STATUS_PAUSED):
             controls.append(InlineKeyboardButton('▶ Start / resume', callback_data=f'fd_a_{actor}_{sid}_start'))
+        if season.status == A.STATUS_SETUP:
+            controls.append(InlineKeyboardButton('⚡ Force start', callback_data=f'fd_a_{actor}_{sid}_force'))
         if season.status == A.STATUS_LIVE:
             controls.append(InlineKeyboardButton('⏸ Pause draft', callback_data=f'fd_a_{actor}_{sid}_pause'))
         if controls:
@@ -236,8 +238,13 @@ def _render_view(db, season, actor, view, argument='0'):
     return dict(text=text,blocks=blocks,markup=markup,sid=season.id)
 
 
-def execute(db, actor, chat_id, selected_sid, command, raw=''):
+def execute(db, actor, chat_id, selected_sid, command, raw='', people=None):
     """Run a command in one caller-owned transaction; return detached display data."""
+    if command in ('dco','downer'):
+        from services import franchise_draft_people as P
+        season,text = P.run(db,actor,chat_id,selected_sid,command,raw,people)
+        # Draft buttons only answer in the draft's own group or in private.
+        return dict(text=text,sid=season.id,markup=_keyboard(db,season,actor) if chat_id in (season.chat_id,actor) else None)
     if command=='draftpause':command='dpause'
     if command=='droom':command='draftroom'
     if command in ('dhelp','draftcommands','dcommands','dcmds'):
@@ -343,16 +350,7 @@ def execute(db, actor, chat_id, selected_sid, command, raw=''):
         return dict(text=text,blocks=blocks, markup=markup, sid=season.id)
     else:
         D.require_draft_admin(db, actor)
-        if command in ('downer','dco'):
-            parts=[part.strip() for part in raw.split('|',1)]
-            if len(parts)!=2:raise A.AuctionError(f'Use /{command} Team name | Telegram ID(s).')
-            team=_team(db,season,parts[0],actor)
-            if command=='downer':D.update_team_roles(db,season,team,owner_tg_id=_whole(parts[1],'Owner ID'),by_tg_id=actor)
-            else:
-                ids=[] if parts[1].casefold() in ('clear','none','-') else [_whole(i,'Co-owner ID') for i in re.split(r'[,;\s]+',parts[1]) if i]
-                D.update_team_roles(db,season,team,co_owners=ids,by_tg_id=actor)
-            text=f'🏷 <b>{_e(team.name)}</b> ownership updated.'
-        elif command == 'dpurse':
+        if command == 'dpurse':
             if '|' not in raw:
                 blocks,text=DR.purses(db,season)
                 return dict(text=text,blocks=blocks,markup=_keyboard(db,season,actor),sid=season.id)
@@ -515,7 +513,17 @@ async def command_handler(update, context):
         def apply_command(db):
             if file_season_id is not None:
                 _resolve(db, actor, chat_id, file_season_id, expected_sid=file_season_id)
-            return execute(db, actor, chat_id, selected_sid, command, raw)
+            return execute(db, actor, chat_id, selected_sid, command, raw, people)
+        people = None
+        if command in ('dco', 'downer'):
+            from services import franchise_draft_people as P
+            people = P.seen(update)
+            def mine(db):
+                if command == 'dco' and P.tournament_draft_here(db, chat_id, raw):
+                    return False  # The main bot runs that draft and answers.
+                return P.first_to_answer(db, update.effective_chat, update.effective_message)
+            if not await run_session(get_session, mine):
+                return
         packet = await run_session(get_session, apply_command, commit=True)
     except (A.AuctionError, W.AccessError) as exc:
         await _error(update, str(exc))
@@ -627,6 +635,8 @@ def execute_callback(db, actor, chat_id, selected_sid, data):
             return execute(db,actor,chat_id,season.id,'dstart')
         elif parts[4] == 'autofill':
             return execute(db,actor,chat_id,season.id,'dautofill')
+        elif parts[4].startswith('force'):
+            return execute(db,actor,chat_id,season.id,'dforcestart',parts[4].removeprefix('force'))
         elif parts[4] == 'pause':
             D.pause(db, season, by_tg_id=actor)
         else:

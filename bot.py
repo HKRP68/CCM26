@@ -3052,6 +3052,13 @@ def main():
             app.job_queue.run_repeating(qualification_history_job, interval=30, first=20,
                                         name="qualification_history", job_kwargs={"max_instances": 1})
 
+        # The franchise bot runs the draft; everybody has started this one, so
+        # it calls the owners when a draft is about to start.
+        if app.job_queue:
+            from services import franchise_draft_launch
+            app.job_queue.run_repeating(franchise_draft_launch.main_bot_job, interval=franchise_draft_launch.EVERY, first=25,
+                                        name="franchise_draft_calls", job_kwargs={"max_instances": 1})
+
         # Durable record recaps and scorecard-correction edits.
         try:
             from services.league_record_publications import publication_job
