@@ -1,3 +1,15 @@
+## 2026-12-26 — Lets Play scoreboard, "the Ultra Shield" (ONE SAMPLE, waiting for the owner's answer)
+
+**Asked for:** a picture scoreboard for Lets Play in the theme of the bot's logo; "give me one design".
+
+**Completed**
+- `services/letsplay_card_image.py` (new, imported by nothing in the bot): `render_live(view, logos)` draws the board from the parts of `assets/logo.png`: steel shield frame, slanted nameplate for the score, gold burst with one spike an over (red for a wicket, grey for the other side), bats for the batters, the ball for the bowler, shards for the last over, a crown on the best player, the turn in the shield's tip. `view` is `cipl_card_image.live_view`'s plus `best`.
+- `tools/letsplay_card_sample.py` (new): `DATABASE_URL=sqlite:////tmp/x.db python3 -m tools.letsplay_card_sample OUT.png [seed]`.
+
+**Tests:** none automated. Drawn from the real engine and looked at for a few chases only. Not yet looked at: a first innings, the first over, 10-ball overs, long or non-Latin names, light team colours, real crests, a last batter alone. About 1.3 s to draw, so the frame, carbon and logo need caching before it goes live.
+
+**Exact next step:** the owner's answer on the look. If yes: draw the cases above, cache the fixed parts, move the crown rule out of the tool, then connect it as `cipl_card_image` is (`applies`, `prepare`, link marker, own switch and test group), with each captain's own crest and colour from `card_identity`. Start with normal Lets Play and `/lpbot` up to 20 overs.
+
 ## 2026-12-26 — S7 correction: contracted S6 squad pool only and 120 Cr calibration
 
 Owner requested 289 previous squad players plus the earlier approved 12 special stars, not 132 S6 unsold cards. Neon review only: moved those 132 non-rights old auction cards to existing unsold status, leaving 301 queued distinct names and card IDs, 289 rights, 12 stars, 15 untouched ₹120 Cr purses, zero signed cards. Original pricing made cheapest 300 cost ₹2,022 Cr vs ₹1,800 Cr total; theoretical max free savings ₹69.5 Cr still left an impossible draft. Recalibrated the lower base ladder (96 remains ₹23 Cr) and kept November performance formula exactly; total for all 301 now ₹1,636.5 Cr, revision 7. A mock balanced 15 x 20 assignment met role and <=83 requirements at ₹108–109.5 Cr per team without free discounts. Only one player spare, so budget/role guards matter. Production unchanged.
