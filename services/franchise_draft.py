@@ -596,6 +596,15 @@ def turn(session, season):
     return turn_info(session, season)['team']
 
 
+def next_up(session, season):
+    """The franchise expected to pick after the current one, or None."""
+    draft = _draft(session, season)
+    grid, cursor = schedule(session, season), int(draft.cursor)
+    queue = [session.get(AuctionFranchise, entry['franchise_id']) for entry in skipped_turns(session, season)]
+    later = grid[cursor + 1:] + queue if cursor < len(grid) else queue[1:]
+    return next((team for team in later if team is not None and int(team.squad_size or 0) < int(draft.rounds)), None)
+
+
 def _turn_state(draft):
     return dict(cursor=int(draft.cursor), skipped=_loads(draft.skipped_turns_json, []))
 
@@ -761,9 +770,16 @@ def skip_turn(session, season, actor_tg_id, *, expected_revision=None, now=None)
 
 
 def resolve_timeout(session, season, *, now=None):
-    """Skip one expired turn; the next team receives a fresh full window."""
+    """Skip one expired turn; the next team receives a fresh full window.
+
+    Before the start, the same callers settle the Trade & Retain closing time.
+    """
     now = now or datetime.utcnow()
     draft = _draft(session, season)
+    if season.status == A.STATUS_SETUP:
+        from services import franchise_draft_preseason as PS
+        PS.settle(session, season, now)
+        return None
     if (season.status == A.STATUS_LIVE and draft.pick_deadline_at is None
             and timer_seconds(draft) and turn(session, season) is not None):
         # A pre-clock draft resumed after an upgrade gets a full first window.
@@ -929,10 +945,11 @@ def start(session, season, *, by_tg_id=None, now=None, resume_only=False, _audit
         raise AuctionError("Only a draft in setup or paused can start.")
     if not season.chat_id:
         raise AuctionError("Bind the draft to its Telegram group before starting.")
+    from services import franchise_draft_preseason as PS
+    PS.settle(session, season, now)
     draft = _claim(session, season, draft)
     if season.status not in allowed:
         raise AuctionError("The draft state changed. Open its latest board.")
-    from services import franchise_draft_preseason as PS
     if PS.active(session,season):
         raise AuctionError("Close the trade and retention window before starting the draft.")
     _invariants(season, draft)

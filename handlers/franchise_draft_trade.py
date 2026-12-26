@@ -50,6 +50,11 @@ def closed_reason(db, season):
     return ('Trade & Retain is closed for this draft. Unsigned players are now in the draft pool.')
 
 
+def open_line(db, season):
+    end = PS.closes_at(PS.settings(db, season))
+    return '🔓 Trade &amp; Retain is open' + (f' until {PS.ist(end)}.' if end else '.')
+
+
 def _require_open(db, season):
     if not PS.active(db, season):
         raise A.AuctionError(closed_reason(db, season))
@@ -142,7 +147,7 @@ def picker(db, season, actor, other, side='a', out=0, inc=0, page=0):
 def log(db, season):
     """``/atrades`` for a draft: the window and the offers still waiting."""
     lines = [f'🔁 <b>Trades: {_e(season.name)}</b>',
-             '🔓 Trade &amp; Retain is open.' if PS.active(db, season) else '🔒 ' + _e(closed_reason(db, season)), '']
+             open_line(db, season) if PS.active(db, season) else '🔒 ' + _e(closed_reason(db, season)), '']
     waiting = PS.pending_offers(db, season) if PS.active(db, season) else []
     lines.append(f'<b>Waiting for an answer: {len(waiting)}</b>')
     for _row, data in waiting[:8]:

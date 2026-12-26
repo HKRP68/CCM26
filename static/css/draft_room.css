@@ -158,3 +158,6 @@ input[type=search],.field input,.field select,.search select { min-height:46px; 
 @media (max-width:350px) { .need { grid-template-columns:repeat(2,1fr); } }
 @media (min-width:700px) { .grid { grid-template-columns:repeat(4,1fr); } }
 @media (prefers-reduced-motion:no-preference) { .sheet-card { animation:up .2s ease-out; } @keyframes up { from { transform:translateY(24px); opacity:0; } } }
+.closes { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin:14px 0 4px; padding:10px 14px; border-radius:8px; background:var(--deep); }
+.closes .num { font:900 24px/1 var(--head); color:var(--strip); margin-left:4px; } .closes.soon .num { color:var(--pink); } .closes .small { color:var(--soft); }
+.nudge { margin-top:8px; font-weight:600; color:var(--strip); }

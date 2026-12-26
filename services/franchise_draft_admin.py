@@ -14,6 +14,15 @@ from models import AuctionLot,AuctionFranchise,Player,FranchiseDraftAction
 from services import auction_service as A,franchise_draft as D
 
 
+# These changes post their own message to the group; the audit entry stays quiet.
+OWN_NOTICE=('poolunsold','preseason_deadline')
+
+
+def price_or_none(db,season,lot):
+    try:return D.price_for(db,season,lot)
+    except A.AuctionError:return None
+
+
 def require_admin(db,actor,trusted_admin=False):
     if trusted_admin:
         if not isinstance(actor,int) or isinstance(actor,bool) or actor>=0:
@@ -290,6 +299,13 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
                 PS.configure(db,season,recent_id=recent,overall_ids=overall,extra_ids=extra,actor=audit_actor)
             elif kind=='preseason_prices':PS.price_pool(db,season,actor=audit_actor)
             else:PS.close(db,season,actor=audit_actor)
+        elif kind=='preseason_deadline':
+            from services import franchise_draft_preseason as PS
+            from utils.tournament_time import parse_ist_deadline
+            raw=str(payload.get('closes_at') or '').strip()
+            try:moment=parse_ist_deadline(raw[:16]) if raw else None
+            except ValueError:raise A.AuctionError('Enter the closing date and time in IST.') from None
+            PS.set_deadline(db,season,moment,actor=actor)
         elif kind=='retention':
             from services import franchise_draft_preseason as PS
             if PS.settings(db,season):raise A.AuctionError('This draft uses the preset rating-band retention policy.')
@@ -352,10 +368,21 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             if D.started(db,season) and not reason:raise A.AuctionError('Future availability changes require a reason while paused.')
             players=select_players(db,payload['text'])
             existing={lot.player_id:lot for lot in A.lots(db,season.id)}
+            waiting={player_id for player_id,lot in existing.items() if lot.status!=A.LOT_UNSOLD}
             for player in players:
                 lot=existing.get(player.id)
                 if lot is not None and lot.status==A.LOT_UNSOLD:lot.status=A.LOT_QUEUED
             A.add_players_to_pool(db,season,players)
+            db.flush()
+            chosen={player.id for player in players}-waiting
+            from services import franchise_draft_preseason as PS
+            PS.price_cards(db,season,[lot for lot in A.lots(db,season.id) if lot.player_id in chosen])
+        elif kind=='poolunsold':
+            from services import franchise_draft_unsold as U
+            from services.auction_webapp import integer
+            ids=payload.get('ids')
+            if not isinstance(ids,list):raise A.AuctionError('Choose at least one unsold player.')
+            U.add(db,season,integer(payload.get('source_id'),'Season ID',1),[integer(v,'Player ID',1) for v in ids],actor=actor)
         elif kind=='poolremove':
             if D.started(db,season) and not reason:raise A.AuctionError('Future availability changes require a reason while paused.')
             for identifier in re.split(r'[,\s]+',payload['text'].strip()):
@@ -407,8 +434,7 @@ def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
                               rating=p.rating,previous_price=p.sold_price_lakh) for p in A.squad(db,target.id)])
     old_prices={}
     for lot in D._available(db,season):
-        try:old_prices[lot.id]=D.price_for(db,season,lot)
-        except A.AuctionError:old_prices[lot.id]=None
+        old_prices[lot.id]=price_or_none(db,season,lot)
     stamp=fingerprint(db,season)
     transaction=db.begin_nested()
     try:
@@ -416,6 +442,8 @@ def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
         after=summary(db,season)
         prices=[]
         requested_ids=[]
+        added=[dict(name=lot.name,version=lot.version,rating=lot.rating,role=lot.category,price=price_or_none(db,season,lot))
+               for lot in sorted(D._available(db,season),key=lambda lot:(-lot.rating,lot.name)) if lot.id not in old_prices][:200] if kind in ('pooladd','poolunsold') else []
         if kind in ('prices','custom','preseason_setup','preseason_prices'):
             draft=D.get_draft(db,season)
             ratings=D._loads(draft.rating_prices_json,{})
@@ -431,7 +459,7 @@ def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
     finally:
         transaction.rollback()
     db.expire_all()
-    preview=dict(before=before,after=after,prices=prices,requested_ids=requested_ids,fingerprint=stamp,team_import=team_import,removal=removal)
+    preview=dict(before=before,after=after,prices=prices,requested_ids=requested_ids,fingerprint=stamp,team_import=team_import,removal=removal,added=added)
     row=FranchiseDraftAction(token=payload['batch_id'] if kind=='autofill' else secrets.token_hex(12),season_id=season.id,actor_tg_id=actor,
         revision=D.get_draft(db,season).revision,kind=kind,payload_json=D._dump(payload),
         preview_json=D._dump(preview),reason=reason,status='pending')
@@ -465,7 +493,7 @@ def answer(db,season,actor,token,*,accept,trusted_admin=False):
         label='Website administrator' if trusted_admin else str(actor)
         D._event(db,season,'fd_admin_action',f'🛡 <b>Draft {D._e(row.kind)} confirmed</b>\n'
             f'Reason: {D._e(row.reason or "Setup configuration")}\nAdministrator: <code>{label}</code>',
-            by_tg_id=actor,metadata={'action_token':token,'payload':D._loads(row.payload_json,{}),'preview':D._loads(row.preview_json,{})})
+            by_tg_id=actor,metadata={**({'silent':True} if row.kind in OWN_NOTICE else {}),'action_token':token,'payload':D._loads(row.payload_json,{}),'preview':D._loads(row.preview_json,{})})
     db.flush()
     db.expire(row)
     return row

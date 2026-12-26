@@ -7,7 +7,7 @@ from datetime import datetime,timedelta
 
 from services import auction_service as A, franchise_draft as D, franchise_draft_rich as R,franchise_draft_admin as M
 
-ADMIN_ACTIONS={'preseason_setup','preseason_prices','preseason_close','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
+ADMIN_ACTIONS={'preseason_setup','preseason_prices','preseason_close','preseason_deadline','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolunsold','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
 
 
 def _admin(db,actor,trusted):
@@ -98,7 +98,7 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
     elif part=='me':
         own=next((t for t in teams if actor in D.owner_ids(t)),None)
         _,text=R.squad(db,season,own) if own else R.Card('💼 My Franchise').text('No owner or co-owner assignment for this season.').pair()
-    elif part in ('settings','teams','readiness','sources','catalogue'):
+    elif part in ('settings','teams','readiness','sources','catalogue','unsold'):
         if not manage:
             from services.auction_webapp import AccessError
             raise AccessError('Only Draft Admins can open these management views.')
@@ -106,6 +106,9 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
             result['readiness']=M.readiness(db,season)
             _,text=R.readiness(db,season,check=result['readiness'])
         else:_,text=R.Card('⚙️ Draft management',season.name).text('Configure and preview changes below. All signings and budgets use the existing CMU draft database.').pair()
+        if part=='unsold':
+            from services import franchise_draft_unsold as U
+            result['unsold']=U.listing(db,season,integer(request['source_id'],'Season ID',1) if request.get('source_id') else None)
         if part=='catalogue':
             from services import player_query
             from models import Player,AuctionLot

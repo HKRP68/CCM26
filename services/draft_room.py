@@ -108,6 +108,7 @@ def snapshot(db, season, actor, *, manage=False):
                 offers.append(dict(token=row.token, a=data['a'], b=data['b'], out=data['out'], inc=data['incoming'],
                                    can_accept=data['b'] in own and actor != row.actor_tg_id,
                                    can_cancel=data['a'] in own or data['b'] in own))
+    closing = PS.closes_at(policy) if window else None
     state = _state(db, season, actor, False)
     # Roles and rating rules are public (/drules), and the page draws every
     # squad's progress against them.
@@ -119,7 +120,8 @@ def snapshot(db, season, actor, *, manage=False):
     return dict(version=version(db, season), season=dict(id=season.id, name=season.name, status=season.status),
                 state=state, clock_team=current.id if current else None, teams=field, players=players, picks=picks,
                 skipped=len(D.skipped_turns(db, season)), upcoming=_upcoming(db, season, draft), starred=starred,
-                preseason=dict(enabled=bool(policy), open=window, bands=bands, offers=offers))
+                preseason=dict(enabled=bool(policy), open=window, bands=bands, offers=offers,
+                               closes_at=closing.isoformat() + 'Z' if closing else None))
 
 
 def star(db, season, actor, lot_id, on):
