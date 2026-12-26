@@ -116,7 +116,7 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
         return dict(ok=True, **draft_room_stats.table(db, season, str(data.get('scope') or '')[:20]))
 
     def act(db, tg_id, data):
-        from services import draft_room as room
+        from services import draft_room as room, draft_room_trades as trades
         from services.franchise_draft_web import perform
         season, _rows = W.resolve(db, tg_id, data.get('season_id'), check_member=member, acquisition_mode='draft')
         if season is None:
@@ -128,6 +128,8 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
             if not isinstance(wanted, list):
                 raise A.AuctionError('Send the players of your pick list.')
             result = room.queue(db, season, tg_id, [W.integer(value, 'Player', 1) for value in wanted[:200]])
+        elif data.get('action') in trades.ACTIONS:
+            result = trades.perform(db, season, tg_id, data)
         elif data.get('action') in ACTIONS:
             result = perform(db, season, tg_id, data)
         else:

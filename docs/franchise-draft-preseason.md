@@ -138,6 +138,9 @@ squad and the final squads. See [Stats HQ](stats-bot.md#franchise-draft-graphics
 
 ## Trading before the draft
 
+This is only for previous squads. Once the draft starts, signed players trade
+with cash and approval, see "Trading signed players" in `docs/franchise-draft.md`.
+
 The window opens when a Draft Admin confirms **Trade & Retain → Prepare
 performance-priced draft**, and ends at its closing time or when the admin
 closes it.

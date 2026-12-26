@@ -369,7 +369,7 @@ def configure_rounds(session, season, rounds, *, min_squad_size=None, by_tg_id=N
         draft.settings_json = _dump(settings)
     _invariants(season, draft)
     for team in teams:
-        team.draft_picks_total = count - int(team.retained_count or 0)
+        _set_pick_total(draft, team)
     if was_completed:
         season.status = A.STATUS_PAUSED
     session.flush()
@@ -705,6 +705,11 @@ def next_up(session, season):
 
 def _turn_state(draft):
     return dict(cursor=int(draft.cursor), skipped=_loads(draft.skipped_turns_json, []), left=sorted(left_ids(draft)))
+
+
+def _set_pick_total(draft, team):
+    """Selections made and still to come: every place that is not already filled."""
+    team.draft_picks_total = int(team.draft_picks_used or 0) + int(draft.rounds) - int(team.squad_size or 0)
 
 
 def _next_number(session, model, column, season):
@@ -1112,7 +1117,7 @@ def start(session, season, *, by_tg_id=None, now=None, resume_only=False, _audit
     _validate_pool(session, season, draft, teams, _available(session, season))
     draft.order_json = _dump([team.id for team in teams])
     for team in teams:
-        team.draft_picks_total = draft.rounds - int(team.retained_count or 0)
+        _set_pick_total(draft, team)
     remaining = draft.paused_seconds_left
     resumed_expired = season.status==A.STATUS_PAUSED and timer_seconds(draft) and (
         (remaining is not None and remaining<=0) or
@@ -1520,12 +1525,8 @@ def may_leave(session, season, team):
             and not _required_slots(session, season, team))
 
 
-def _leave(session, season, team, *, actor=None, now=None, why=''):
-    draft = _draft(session, season)
-    current = turn(session, season)
-    _record_turn(session, season, team, 'leave', _turn_state(draft), actor=actor, now=now)
-    _set_left(draft, left_ids(draft) | {team.id})
-    _pass_full_teams(session, season)
+def _follow(session, season, current, now=None):
+    """Hand the clock over when something other than a pick moved the turn on."""
     following = turn(session, season)
     if following is None:
         season.status = A.STATUS_COMPLETED
@@ -1533,7 +1534,17 @@ def _leave(session, season, team, *, actor=None, now=None, why=''):
         paused = season.status == A.STATUS_PAUSED
         _start_clock(session, season, now=now)
         if paused:
-            draft.paused_seconds_left = turn_seconds(session, season) or None
+            _draft(session, season).paused_seconds_left = turn_seconds(session, season) or None
+    return following
+
+
+def _leave(session, season, team, *, actor=None, now=None, why=''):
+    draft = _draft(session, season)
+    current = turn(session, season)
+    _record_turn(session, season, team, 'leave', _turn_state(draft), actor=actor, now=now)
+    _set_left(draft, left_ids(draft) | {team.id})
+    _pass_full_teams(session, season)
+    _follow(session, season, current, now)
     _event(session, season, 'fd_left', f"🏁 <b>{_e(team.name)} are done</b>\n"
            + (_e(why) + '\n' if why else '')
            + f"Squad {team.squad_size}/{draft.rounds} · {_money(season, team.purse_remaining_lakh)} left. No more turns for them.\n\n"
@@ -1573,14 +1584,115 @@ def return_to_draft(session, season, team, *, actor=None, now=None):
         raise AuctionError(f'{team.name} are still in the draft.')
     _record_turn(session, season, team, 'return', _turn_state(draft), actor=actor, now=now)
     _set_left(draft, left_ids(draft) - {team.id})
-    queue, places = skipped_turns(session, season), int(draft.rounds) - int(team.squad_size or 0)
-    planned = sum(row is team for _index, row in coming_turns(session, season))
-    for _ in range(places - planned - sum(entry['franchise_id'] == team.id for entry in queue)):
-        queue.append(dict(franchise_id=team.id, round_no=int(draft.rounds), retries=0))
-    draft.skipped_turns_json = _dump(queue)
+    _owe_turns(session, season, [team])
     _event(session, season, 'fd_returned', f"↩️ <b>{_e(team.name)} are back in the draft</b>\n"
            "Turns they missed come after the last round.\n\n" + next_team_html(session, season), by_tg_id=actor, franchise=team)
     return team
+
+
+def _owe_turns(session, season, teams):
+    """A late turn for every free place that no planned or skipped turn covers."""
+    draft, queue = _draft(session, season), skipped_turns(session, season)
+    coming = Counter(team.id for _index, team in coming_turns(session, season))
+    for team in teams:
+        if not is_drafting(session, season, team):
+            continue
+        places = int(draft.rounds) - int(team.squad_size or 0)
+        for _ in range(places - coming[team.id] - sum(entry['franchise_id'] == team.id for entry in queue)):
+            queue.append(dict(franchise_id=team.id, round_no=int(draft.rounds), retries=0))
+    draft.skipped_turns_json = _dump(queue)
+
+
+# ── Trades of signed players (services/auction_trade_service.py) ─────
+
+def check_one_version(session, team, out_lots, in_lots):
+    """Two editions of one cricketer never end up in the same squad."""
+    going = {lot.id for lot in out_lots}
+    names = {lot.name.strip().casefold() for lot in A.squad(session, team.id) if lot.id not in going}
+    for lot in in_lots:
+        name = lot.name.strip().casefold()
+        if name in names:
+            raise AuctionError(f"{team.name} already have {lot.name}. A squad may hold only one version of a player.")
+        names.add(name)
+
+
+def check_trade(session, season, sides):
+    """Whether every squad could still be completed once this trade is done.
+
+    ``sides`` is ``[(team, lots it sends, purse change)]``. The same check that
+    opens a draft runs on the squads as they would be, then all of it is put back.
+    """
+    if season.status not in (A.STATUS_LIVE, A.STATUS_PAUSED):
+        return
+    draft = _draft(session, season)
+
+    def problem():
+        try:
+            _validate_pool(session, season, draft, _ordered_teams(session, season), _available(session, season))
+        except AuctionError as exc:
+            return str(exc)
+        return None
+    trial = session.begin_nested()
+    try:
+        for (team, lots, delta), (other, _back, _delta) in (sides, sides[::-1]):
+            team.purse_remaining_lakh = int(team.purse_remaining_lakh or 0) + int(delta)
+            for lot in lots:
+                lot.sold_to_id = other.id
+                team.squad_size = int(team.squad_size or 0) - 1
+                other.squad_size = int(other.squad_size or 0) + 1
+        session.flush()
+        after = problem()
+    finally:
+        trial.rollback()
+    if after:
+        trial = session.begin_nested()
+        try:
+            already = problem()
+        finally:
+            trial.rollback()
+        # A gap the draft already had is the organiser's to fix, not this trade's.
+        if already != after:
+            raise AuctionError(f"The draft could not be finished after this trade: {after}")
+
+
+def after_trade(session, season, trade, teams, *, by_tg_id=None, now=None):
+    """Bring the turns in line with the squads a trade, or its undo, has made."""
+    draft = _draft(session, season)
+    for team in teams:
+        session.refresh(team)
+        if int(team.squad_size or 0) > int(draft.rounds):
+            raise AuctionError(f"{team.name} would have {team.squad_size} players and the squad limit is {draft.rounds}.")
+        if season.status == A.STATUS_COMPLETED and int(team.squad_size or 0) < int(season.min_squad_size or 0):
+            raise AuctionError(f"{team.name} would drop to {team.squad_size} players, below the squad minimum of {season.min_squad_size}.")
+        _set_pick_total(draft, team)
+    session.flush()
+    if season.status not in (A.STATUS_LIVE, A.STATUS_PAUSED):
+        return
+    current = turn(session, season)
+    _owe_turns(session, season, teams)
+    _pass_full_teams(session, season)
+    following = _follow(session, season, current, now)
+    if following is not current:
+        _event(session, season, 'fd_trade_turn', f"🔁 <b>Trade #{trade.id} filled {_e(current.name)}'s squad</b>\n"
+               f"Squad {current.squad_size}/{draft.rounds}. No more turns for them.\n\n" + next_team_html(session, season),
+               by_tg_id=by_tg_id, franchise=current)
+    _announce_completion(session, season)
+
+
+def _traded_teams(session, season):
+    """Franchises whose number of turns a trade may have changed."""
+    from models import AuctionTrade
+    ids = {team_id for row in session.query(AuctionTrade.team_a_id, AuctionTrade.team_b_id).filter(
+        AuctionTrade.season_id == season.id, AuctionTrade.status.in_(('completed', 'reversed'))) for team_id in row}
+    return [team for team in _ordered_teams(session, season) if team.id in ids]
+
+
+def _after_undo(session, season):
+    """A turn state saved before a trade does not know the places it moved."""
+    traded = _traded_teams(session, season)
+    if traded:
+        _owe_turns(session, season, traded)
+        _pass_full_teams(session, season)
 
 
 def _pass_full_teams(session, season):
@@ -1745,6 +1857,7 @@ def undo_last(session, season, *, by_tg_id=None):
             season.status = A.STATUS_PAUSED
             session.delete(history)
             session.flush()
+            _after_undo(session, season)
             draft.paused_seconds_left = turn_seconds(session, season) or None
             _event(session, season, "fd_undo", f"↩️ <b>{UNDONE.get(history.kind, 'Last skipped turn restored')}</b>\n"
                    f"{_e(turn(session, season).name)} can pick when the draft resumes. No purse change.\n\n"
@@ -1764,6 +1877,12 @@ def undo_last(session, season, *, by_tg_id=None):
     session.refresh(team)
     if lot is not None:
         session.refresh(lot)
+    if lot is not None and lot.status == A.LOT_SOLD and lot.sold_to_id != team.id:
+        from services import auction_trade_service as T
+        moved = next((row for row in T.completed_trades(session, season) if row.status == T.STATUS_COMPLETED
+                      and lot.id in T.selection(row, 'a') + T.selection(row, 'b')), None)
+        if moved is not None:
+            raise AuctionError(f"{lot.name} was traded after this pick. Undo the trade first: /atradeundo {moved.id}")
     if lot is None or lot.status != A.LOT_SOLD or lot.sold_to_id != team.id or lot.sold_price_lakh != pick.price_lakh:
         raise AuctionError("This pick changed outside the draft. Restore it before using Undo.")
     team.purse_remaining_lakh = int(team.purse_remaining_lakh) + int(pick.price_lakh)
@@ -1783,6 +1902,7 @@ def undo_last(session, season, *, by_tg_id=None):
     if history is not None:
         session.delete(history)
     session.flush()
+    _after_undo(session, season)
     draft.paused_seconds_left = turn_seconds(session, season) or None
     _event(session, season, "fd_undo", f"↩️ <b>Last draft pick undone</b>\n"
         f"{_e(lot.name)} returns to the pool. {_e(team.name)} receive {_money(season, pick.price_lakh)} back.\n"

@@ -1,3 +1,23 @@
+## 2026-12-26 — Draft trades work like /atrade (DONE on the branch, no pull request yet)
+
+**Asked for:** every trade other than the pre-draft swap works fully like `/atrade`: cash either way, more players per side, rejection.
+
+**Completed:** from a draft's first turn `/atrade` uses the auction trade engine (cash ±, up to 3 players a side, reject, counter, withdraw, trade block, rules, window, Draft Admin approval, veto, undo). Before the first turn the 1-for-1 previous-squad swap stays as it was. Draft Room server side (`services/draft_room_trades.py`).
+
+**Files:** `services/auction_trade_service.py` (draft phases, `drafting`, owners/Draft Admins, wording), `services/franchise_draft.py` (`check_trade`, `check_one_version`, `after_trade`, `_owe_turns`, `_follow`, `_after_undo`), `handlers/auction_trade.py`, `handlers/franchise_draft_trade.py` (`handles`: only before the start), `services/draft_room*.py`, `services/franchise_draft_delivery.py` (buttons under offers sent from the page), `services/auction_scheduler.py` (approval DMs reach Draft Admins).
+
+**Also done:** the Draft Room Trade tab (`static/js/draft_room.js` `signedTrades`, `builder`, `sums`, `choosePack`; styles in `static/css/draft_room.css`; assets `v=8`), docs (`docs/franchise-draft.md` "Trading signed players"). Offer, counter, accept, approve looked at in Chromium at 320, 360 and 900 px against a live demo draft.
+
+**Pending:** a pull request, only if the user asks. Not tried in real Telegram.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_signed_trades.py` 15 passed (one is a phone browser test), `tests/test_draft_atrade_chat.py` 5 passed.
+
+**Regression:** 128 test files, each run alone. After the last edit (`_require_manager`) the 97 auction, draft, franchise and webapp files ran again: 2116 passed, 4 failed, all pre-existing.
+
+**Known bugs (pre-existing):** four in `tests/test_approach_miniapp_play.py`, `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_franchise_auction::test_the_shared_helper_writes_exactly_what_admin_used_to`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate`, `test_webapp_tournament::test_live_payload_renders_in_miniapp` (earlier baseline), and three in `tests/test_trade_fee.py` (`FakeUser` lacks `vice_captain_roster_id`; checked on a clean worktree of `main`).
+
+**Exact next step:** open the pull request when asked. Deploy the main site, the franchise website and the franchise bot; no new tables. Possible follow-up: the Stats channel does not post these trades (`services/stats_hub/draft_posts.py` `_trade` only knows the pre-draft swap).
+
 ## 2026-12-26 — Advanced Stats in the dedicated Stats HQ bot and Mini App (implemented; PR #697)
 
 **Asked for:** put the newly recorded tournament statistics in the separate Stats HQ bot and its Mini App. Not a new bot/site: use the existing Stats HQ frontend and read-only database service.

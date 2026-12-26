@@ -9,7 +9,7 @@ from collections import defaultdict
 from models import AuctionEvent, AuctionLot, AuctionTarget, FranchiseDraftPick, Player
 from services import auction_service as A, franchise_draft as D
 from services import franchise_draft_alerts as alerts, franchise_draft_preseason as PS, franchise_draft_pricing as P
-from services import franchise_draft_queue as Q
+from services import draft_room_trades as trades, franchise_draft_queue as Q
 
 UPCOMING = 30
 
@@ -23,7 +23,7 @@ def version(db, season, actor):
     team = _own_team(db, season, actor)
     listed = '-'.join(str(lot.id) for lot in Q.ranked(db, season.id, team.id)) if team else ''
     last = db.query(AuctionEvent.id).filter_by(season_id=season.id).order_by(AuctionEvent.id.desc()).limit(1).scalar()
-    return f'{season.id}.{D.get_draft(db, season).revision}.{season.status}.{last or 0}.{int(bool(season.published_at))}.{int(alerts.reaches(db, actor))}.{listed}'
+    return f'{season.id}.{D.get_draft(db, season).revision}.{season.status}.{last or 0}.{int(bool(season.published_at))}.{int(alerts.reaches(db, actor))}.{listed}.{trades.mark(db, season)}'
 
 
 def _price(db, season, lot, ratings, custom):
@@ -132,6 +132,7 @@ def snapshot(db, season, actor, *, manage=False):
                 skipped=len(D.skipped_turns(db, season)), upcoming=_upcoming(db, season, draft), starred=starred,
                 queue=[lot.id for lot in Q.ranked(db, season.id, own[0])] if own else [],
                 alerts=dict(on=alerts.reaches(db, actor), link=alerts.bot_link(season.id)) if own else None,
+                trades=trades.payload(db, season, own, manage=manage),
                 preseason=dict(enabled=bool(policy), open=window, bands=bands, spare_top=PS.swaps(policy), offers=offers,
                                closes_at=closing.isoformat() + 'Z' if closing else None))
 

@@ -988,10 +988,14 @@ async def _trade_tick(context, session, now):
             trade.admin_notified_at = now
             session.commit()
             season = trade.season
+            deciding = admins
+            if T.is_draft(season):
+                from services.franchise_draft import draft_admins
+                deciding = sorted({*admins, *(row.tg_id for row in draft_admins(session))})
             text = ("⏳ <b>A trade needs your approval</b> — "
                     f"{html.escape(season.name or '')}\n\n"
                     + card_for(session, season, trade))
-            for admin_id in admins:
+            for admin_id in deciding:
                 try:
                     await context.bot.send_message(
                         admin_id, text, parse_mode="HTML",

@@ -47,7 +47,7 @@ async def drain_events(bot, session, season, *, limit=5):
                 from handlers.franchise_draft_trade import answer_keyboard
                 markup = answer_keyboard(token)
             else:
-                markup = public_keyboard(season)
+                markup = _offer_buttons(session, detail) or public_keyboard(season)
             sent = await S._send_rich(bot, season.chat_id, blocks, text,reply_markup=markup)
             if sent is None:
                 break
@@ -59,6 +59,18 @@ async def drain_events(bot, session, season, *, limit=5):
         silent_progress=False
     if silent_progress:session.commit()
     return spoken
+
+
+def _offer_buttons(session, detail):
+    """Accept, Reject and Counter under an offer sent from the Draft Room."""
+    from models import AuctionTrade
+    from services import auction_trade_service as T
+    number = detail.get('atrade_id') if isinstance(detail, dict) else None
+    trade = session.get(AuctionTrade, number) if number else None
+    if trade is None or trade.status != T.STATUS_OFFERED:
+        return None
+    from handlers.auction_trade import offer_keyboard
+    return offer_keyboard(trade)
 
 
 async def refresh_board(bot, session, season, *, force=False):

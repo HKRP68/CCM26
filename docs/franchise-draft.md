@@ -239,8 +239,38 @@ Telegram delivery runs after committed picks; failed sends are retried.
 
 After all scheduled and catch-up picks, publish with `/dpublish` or **Publish squads**. The normal
 League Season tournament creation and previous-season statistics continue to
-work. Ordinary auction bidding, timers, simulated finishing, expansion picks,
-manual roster edits and pre-publication trades cannot change a draft's squads.
+work. Ordinary auction bidding, timers, simulated finishing, expansion picks and
+manual roster edits cannot change a draft's squads. Trades can, see below.
+
+## Trading signed players
+
+From the first turn until the season's trade deadline, `/atrade <team>` is the
+same trade as in an auction. Before the first turn only the one-for-one swap of
+previous-squad players exists (`docs/franchise-draft-preseason.md`).
+
+* **What moves:** up to three players from each side, or none from one side, plus
+  cash either way. The price paid for a player moves with them: the team that
+  takes the player pays it, the team that gives the player gets it back.
+* **Answers:** Accept, Reject or Counter. The sender can withdraw. An offer is
+  open for one hour.
+* **Approval:** a Draft Admin (or Bot Admin) approves or vetoes an accepted
+  trade, and can undo a completed one with `/atradeundo <id>`. Draft Admins can
+  switch approval off with `/atraderules approval off`.
+* **Who:** owners and co-owners. Draft Admins set `/atraderules`,
+  `/atradewindow` and `/atradedeadline`; `/atraderules mid off` stops trades
+  while the draft runs.
+* **Draft Room:** the Trade tab builds, sends, answers and approves the same
+  trades, and lists the trade block and completed trades. Offers sent there
+  appear in the draft group with the same buttons.
+
+A trade is refused when a squad would pass its limit, break a role or rating
+rule, hold two versions of one player, or could no longer be finished with the
+money and players left. While the draft runs, a place that a trade opens gets a
+turn, after the last round if the team has none left. A team whose squad a trade
+fills has no more turns. Pick confirmations shown before a trade become stale.
+Undoing the last pick is refused while that player's trade stands: undo the trade
+first. In a finished draft, squads must stay between the minimum and maximum
+size, so with equal limits both sides give the same number of players.
 
 All draft messages use rich text. The live board highlights the team on the
 clock, tags its owner/co-owners and displays the UTC deadline. Native tables
