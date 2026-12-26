@@ -1254,6 +1254,9 @@ TOURNAMENT_RULE_FIELDS = (
     "injuries_enabled", "injury_chance", "injury_max_matches",
     "announce_chat_id", "round_hours", "tiebreak", "stadiums_json", "prizes_json",
     "playoff_conditions_json", "channels_json",
+    "league_match_target", "fixture_release_mode", "fixture_batch_hours",
+    "workload_injuries_enabled", "strict_daily_enabled", "mid_match_injury_chance",
+    "dynamics_enabled", "special_graphics_enabled", "special_graphics_type",
 )
 TOURNAMENT_RUN_STATE = (
     "id", "league_id", "league_name", "command_snapshot", "name", "kind",
@@ -1262,6 +1265,8 @@ TOURNAMENT_RUN_STATE = (
     "knockout_config_json", "knockout_generated",
     "linked_seasons_json", "best_catch_json",
     "fixture_initial_round_from", "fixture_initial_round_to", "fixture_initial_deadline_at",
+    # Set from the season itself, and dates that were last season's.
+    "season_number", "fixture_open_through", "fixture_next_release_at", "registration_closes_at",
     "round_deadline_at", "round_tracked", "round_reminder_stage", "recap_round",
     "bracket_posted_key", "awards_given_at", "awards_announced_at", "ceremony_claimed_at",
     "activated_at", "completed_at", "created_at", "updated_at",
@@ -1280,6 +1285,24 @@ def _owner_for(session, league, team_name, prev_teams):
         extras = [int(x) for x in _loads(was.co_owner_ids_json, [])
                   if str(x).lstrip("-").isdigit()]
     return owner, owner_name, extras, was
+
+
+def _next_season_settings(prev_tour):
+    """``(settings, notes)``: last season's rules, less what only it could use."""
+    from services.s7 import link as season7
+    settings, notes = {f: getattr(prev_tour, f) for f in TOURNAMENT_RULE_FIELDS}, []
+    if settings["fixture_release_mode"] == "phased":
+        # Its first rounds and their deadline are dates. What follows them is
+        # a batch that opens when the last one is complete.
+        settings["fixture_release_mode"] = "batch"
+        notes.append("Rounds open batch by batch. Set the first rounds and their deadline again if you want them.")
+    elif settings["fixture_release_mode"] == "manual" and not settings["fixtures_all_at_once"]:
+        notes.append("Rounds are opened by hand, as at the end of last season.")
+    if season7.enabled(prev_tour):
+        # The cards have that season's name and mark drawn into them.
+        settings["special_graphics_enabled"], settings["special_graphics_type"] = False, 1
+        notes.append("Last season's graphics carry its own name, so choose this season's design on the Manage page.")
+    return settings, notes
 
 
 def _build_structure(session, tour, prev_tour):
@@ -1340,13 +1363,14 @@ def create_season_tournament(session, season, *, name=None, activate=False,
         hand_over_league(session, prev_league, league)
 
     series = series_of(session, season)
-    settings = ({f: getattr(prev_tour, f) for f in TOURNAMENT_RULE_FIELDS}
-                if prev_tour is not None else {})
+    settings, notes = (_next_season_settings(prev_tour) if prev_tour is not None
+                       else ({}, []))
     title = (name or "").strip() or f"{series.name} {season_title(season)}"
     tour = Tournament(name=title[:120], league_id=league.id,
                       league_name=league.name,
                       command_snapshot=league.tournament_command,
-                      kind=TS.KIND_CHALLENGE, status="draft", **settings)
+                      kind=TS.KIND_CHALLENGE, status="draft",
+                      season_number=season.season_no, **settings)
     # A season may have its qualifications edited before its tournament exists.
     from models import LeagueRecordConfig
     record_cfg = session.get(LeagueRecordConfig, season.id)
@@ -1379,7 +1403,7 @@ def create_season_tournament(session, season, *, name=None, activate=False,
                 setattr(row, field, getattr(was, field))
         session.add(row)
     session.flush()
-    message = _build_structure(session, tour, prev_tour)
+    message = " ".join([_build_structure(session, tour, prev_tour), *notes])
 
     season.tournament_id = tour.id
     session.flush()

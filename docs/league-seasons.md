@@ -58,6 +58,15 @@ ground and pitches — and builds the fixtures the way the Tournaments page woul
 A test classifies every `Tournament` column as rule or run state, so a column
 added later fails instead of silently starting next season on its default.
 
+Three things are not copied as they were, and the message after creating it
+says so when they apply:
+
+- **Phased release** needs its own first rounds and deadline, so next season
+  releases rounds in batches of the same size until you set them.
+- **The CMU Season 7 graphics** have that season's name drawn into them. Next
+  season starts on the standard graphics; choose its design on the Manage page.
+- **The season number** on the cards is the new season's own number.
+
 **Moving the commands.** With the box ticked (the default), the league's
 `/command`, tournament command, fixtures command, view commands and short code
 **move** to the new season's league and the old league is deactivated, so
