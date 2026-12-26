@@ -15,7 +15,7 @@ from services import auction_service as A,franchise_draft as D
 
 
 # These changes post their own message to the group; the audit entry stays quiet.
-OWN_NOTICE=('poolunsold','preseason_deadline','teamdone','channelgraphics')
+OWN_NOTICE=('poolunsold','preseason_deadline','teamdone','channelgraphics','retentionswap')
 
 
 def price_or_none(db,season,lot):
@@ -325,6 +325,9 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             try:moment=parse_ist_deadline(raw[:16]) if raw else None
             except ValueError:raise A.AuctionError('Enter the closing date and time in IST.') from None
             PS.set_deadline(db,season,moment,actor=actor)
+        elif kind=='retentionswap':
+            from services import franchise_draft_preseason as PS
+            PS.set_swaps(db,season,payload.get('swap')!='off',actor=actor)
         elif kind=='retention':
             from services import franchise_draft_preseason as PS
             if PS.settings(db,season):raise A.AuctionError('This draft uses the preset rating-band retention policy.')

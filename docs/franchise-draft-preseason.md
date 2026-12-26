@@ -33,6 +33,14 @@ their existing behavior.
 | 85 or lower | 1 | Free |
 | 97+ | 0 | Draft only |
 
+**Unused 93–96 places move down.** Each 93–96 place a team leaves empty can
+hold one more 90–92 player. One 94 allows three 90–92 players; no 93–96 player
+at all allows four. The two groups together never exceed four, and a place used
+this way is free again after releasing the extra player. Places never move up,
+and 86–89 and the free place are unchanged. **Trade & Retain → Unused 93–96
+places** on the website switches this off or on until the draft starts. It is on
+by default, also for a window that is already open.
+
 Owners/co-owners can choose an exact previous right, preview its price, retain,
 or reverse/refund the contract while the window is open. They may offer a
 1-for-1 swap of **unsigned** previous rights to another franchise; a verified
@@ -106,6 +114,26 @@ A franchise with a full squad gets no further turns. With 20 rounds and five
 retained players it leaves after its fifteenth signing. The signing message
 says so, and **Coming up** and `/dorder` list only the franchises still picking.
 Undoing the signing brings the franchise back.
+
+## Less waiting
+
+- **Finishing early.** A franchise that meets every squad minimum can stop with
+  **I'm done** in the Draft Room or `/ddone`. It gets no more turns and can come
+  back (`/ddone back`) while the draft runs. Turns it missed are added to the
+  skipped picks. Draft Admins can do the same for a team in **Draft Settings →
+  Finish a Team's Draft Early**.
+- **Absent teams.** After three missed turns in a row a franchise gets 60-second
+  turns, and the bot signs the best player it can afford when they end. Its pick
+  list still comes first. Any pick or skip by the owner brings full turns back.
+  The number is in **Draft Settings → Pick Timer** (0 = never). It does not apply
+  when a timeout is set to pause.
+- **Shorter turns later.** The same form takes up to two later rounds with their
+  own seconds per pick. `/dtimer` sets one time for all rounds again.
+
+## Graphics in the main channel
+
+Stats HQ posts trades, retained players, the start, every round, every finished
+squad and the final squads. See [Stats HQ](stats-bot.md#franchise-draft-graphics).
 
 ## Trading before the draft
 

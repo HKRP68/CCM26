@@ -37,6 +37,40 @@ def closes_at(cfg):
     return datetime.fromisoformat(value) if value else None
 
 
+def swaps(cfg):
+    """Whether an unused place in the top rating band can go to the band below."""
+    return (cfg or {}).get('spare_top',True) is not False
+
+
+def places(cfg,ratings):
+    """How many players each band may hold, given the ``ratings`` already retained.
+
+    The top two bands share their places downwards: every 93–96 place a team
+    leaves empty may hold another 90–92 player, never the other way round.
+    """
+    limits=[band[2] for band in cfg['bands']]
+    if swaps(cfg) and len(limits)>1:
+        held=[sum(lo<=r<=hi for r in ratings) for lo,hi,_most in cfg['bands'][:2]]
+        top,below=limits[:2]
+        limits[0]=top-min(top,max(0,held[1]-below))
+        limits[1]=below+max(0,top-held[0])
+    return limits
+
+
+def set_swaps(db,season,on,*,actor=None):
+    """The organiser's switch. Players already retained stay retained."""
+    from services import auction_service as A,franchise_draft as D
+    cfg=settings(db,season)
+    if not cfg:raise A.AuctionError('Prepare Trade & Retain first.')
+    if D.started(db,season):raise A.AuctionError('The draft has started; retention rules cannot change.')
+    cfg['spare_top']=bool(on)
+    _write(db,season,cfg)
+    top,below=(f'{lo}–{hi}' for lo,hi,_most in cfg['bands'][:2])
+    D._event(db,season,'fd_retention_rule','📌 <b>Retention rule changed</b>\n'
+        +(f'A team that does not use a {top} place can retain one more {below} player instead.' if on
+          else f'Unused {top} places can no longer be used for {below} players. Players already retained stay.'),by_tg_id=actor)
+
+
 def _write(db,season,cfg):
     from services import franchise_draft as D
     draft=D.get_draft(db,season)
@@ -196,11 +230,16 @@ def retention_quote(db,season,team,lot):
     from services import auction_service as A,franchise_draft as D
     cfg=_require(db,season)
     _lot(db,season,cfg,team,lot.id)
-    band=next((x for x in cfg['bands'] if x[0]<=lot.rating<=x[1]),None)
-    if band is None:
+    index=next((i for i,x in enumerate(cfg['bands']) if x[0]<=lot.rating<=x[1]),None)
+    if index is None:
         raise A.AuctionError('This rating is not eligible for retention.')
-    kept=A.retained(db,team.id)
-    if len(kept)>=sum(x[2] for x in cfg['bands']) or sum(band[0]<=p.rating<=band[1] for p in kept)>=band[2]:
+    band=cfg['bands'][index]
+    ratings=[p.rating for p in A.retained(db,team.id)]
+    limit=places(cfg,ratings)[index]
+    if len(ratings)>=sum(x[2] for x in cfg['bands']) or sum(band[0]<=r<=band[1] for r in ratings)>=limit:
+        if limit<band[2]:
+            below=cfg['bands'][1]
+            raise A.AuctionError(f'A {band[0]}–{band[1]} place was used for an extra {below[0]}–{below[1]} player. Release one of those first.')
         raise A.AuctionError('This retention rating band is full.')
     return 0 if band[1]<=85 else D.price_for(db,season,lot)
 
@@ -496,7 +535,7 @@ def view(db,season,actor,manage=False):
     window=active(db,season)
     end=closes_at(cfg)
     return dict(open=window,closes_at=end.isoformat()+'Z' if end and window else None,can_set_closing=not D.started(db,season),
-                waiting=[t.id for t in without_retentions(db,season)],bands=cfg['bands'],own=own,
+                waiting=[t.id for t in without_retentions(db,season)],bands=cfg['bands'],spare_top=swaps(cfg),own=own,
                 budget=dict(required=required,available=len(low_prices),minimum_lakh=sum(low_prices[:required]) if len(low_prices)>=required else None,purse_lakh=sum(t.purse_remaining_lakh for t in teams)),
                 players=rows,offers=offers,valuations=cfg.get('valuations',{}),
                 purses={str(t.id):t.purse_remaining_lakh for t in teams})

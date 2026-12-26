@@ -132,7 +132,7 @@ def snapshot(db, season, actor, *, manage=False):
                 skipped=len(D.skipped_turns(db, season)), upcoming=_upcoming(db, season, draft), starred=starred,
                 queue=[lot.id for lot in Q.ranked(db, season.id, own[0])] if own else [],
                 alerts=dict(on=alerts.reaches(db, actor), link=alerts.bot_link(season.id)) if own else None,
-                preseason=dict(enabled=bool(policy), open=window, bands=bands, offers=offers,
+                preseason=dict(enabled=bool(policy), open=window, bands=bands, spare_top=PS.swaps(policy), offers=offers,
                                closes_at=closing.isoformat() + 'Z' if closing else None))
 
 

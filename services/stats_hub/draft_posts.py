@@ -255,11 +255,16 @@ def due(book):
         return posts
     posts.append(Post("start", begun.created_at, lambda: _start(book)))
     info = D.turn_info(book.session, book.season)
+    end = max((event.created_at for event in book.events if event.kind in ("fd_completed", "fd_autofill_completed")), default=begun.created_at) if book.over else None
+
+    def when(moment, closing=False):
+        """The last signings and the end are one moment; ``closing``: the end is what completed it."""
+        return end if end and (closing or end - moment < timedelta(seconds=10)) else moment
     # Filled by Auto Draft in one go: the final squads say it all.
     rounds = {}
     for p in book.picks:
         rounds.setdefault(p["round"], []).append(p)
-    for number, picks in rounds.items():
+    for n, (number, picks) in enumerate(rounds.items(), 1):
         if number is None or all(p["batch"] for p in picks):
             continue
         if number == "late":
@@ -268,16 +273,18 @@ def due(book):
             finished = book.over or info["catch_up"] or (info["round_no"] or 0) > number
         if finished:
             tag = f"{len(picks)}-{picks[-1]['lot'].id}"
-            posts.append(Post(f"round:{number}:{tag}", max(p["at"] for p in picks), lambda number=number, picks=picks: _round(book, number, picks)))
+            # The last one may be closed by the organiser, long after its last signing.
+            at = when(max(p["at"] for p in picks), n == len(rounds))
+            posts.append(Post(f"round:{number}:{tag}", at, lambda number=number, picks=picks: _round(book, number, picks)))
     last = {p["team"].id: p for p in book.picks}
     left = {event.franchise_id: event.created_at for event in book.events if event.kind == "fd_left"}
     for team in book.teams:
         if (book.over or not D.is_drafting(book.session, book.season, team)) and book.squad(team):
             pick = last.get(team.id)
-            at = max(filter(None, (begun.created_at, pick and pick["at"], left.get(team.id))))
+            full = len(book.squad(team)) >= book.draft.rounds or D.has_left(book.session, book.season, team)
+            at = when(max(filter(None, (begun.created_at, pick and pick["at"], left.get(team.id)))), not full)
             posts.append(Post(f"squad:{team.id}:{pick['lot'].id if pick else 0}", at, lambda team=team: _squad(book, team), album="squads"))
     if book.over and book.picks:
-        end = next((event.created_at for event in reversed(book.events) if event.kind in ("fd_completed", "fd_autofill_completed")), book.picks[-1]["at"])
         posts.append(Post(f"final:{book.picks[-1]['lot'].id}", end, lambda: _final(book)))
     # Stable: things that became true together keep the order above.
     return sorted(posts, key=lambda post: post.at)

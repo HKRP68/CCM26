@@ -188,3 +188,22 @@ def test_where_it_posts():
     assert read('off') == () and read('@first, -1001234567890') == ('@first', '-1001234567890')
     with pytest.raises(ValueError, match='STATS_DRAFT_CHAT'):
         read('group')
+
+
+def test_a_draft_the_organiser_ends_late_still_gets_its_last_posts(channel):
+    from models import AuctionEvent, FranchiseDraftPick
+    channel.D.configure_rounds(channel.db, channel.season, 3, min_squad_size=1)
+    start(channel)
+    channel.pick('Cara Buttler', OWNER)
+    channel.pick('Ben Archer', OTHER)
+    channel.pick('Asha Root', OTHER)
+    early = datetime.utcnow() - timedelta(hours=5)
+    for row in [*channel.db.query(AuctionEvent), *channel.db.query(FranchiseDraftPick)]:
+        row.created_at = early
+    channel.D.pause(channel.db, channel.season)
+    row = M.prepare(channel.db, channel.season, ADMIN, 'finish', {})
+    M.answer(channel.db, channel.season, ADMIN, row.token, accept=True)
+    assert channel.season.status == 'completed'
+    sent = channel.look()
+    assert ['Round 2 complete'] in sent and sent[-1] == ['The draft is complete']
+    assert sorted(sum(sent, []))[:2] == ['Kochi Tuskers: squad complete', 'Prayagraj Archers: squad complete']

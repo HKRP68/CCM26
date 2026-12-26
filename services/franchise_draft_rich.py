@@ -534,10 +534,15 @@ def preview_action(session,season,action,*,full=False):
         card.section('Trade & retention window')
         if action.kind=='preseason_setup':card.text('Import prior squads as unsigned rights. Six paid rating-band retentions and one free 85-or-lower retention are optional. No purse changes until a contract is confirmed.')
         if action.kind=='preseason_prices':card.text('Recompute unsigned cards with the recovered performance formula. Existing retained contracts keep their price.')
+        if action.kind=='preseason_setup':card.text('A 93–96 place a team leaves empty can be used for one more 90–92 player.')
         if action.kind=='preseason_close':card.text('All unsigned rights become draft-eligible. Existing contracts keep their squad places and purse charges. Outstanding trade offers cannot be accepted after closure.')
         prices=data.get('prices') or []
         if prices:card.table(['Player','OVR','Before','After'],[[p['name'],str(p['rating']),_money(season,p['previous_price']) if p['previous_price'] is not None else 'Not set',_money(season,p['price'])] for p in prices[:20]])
         if len(prices)>20:card.footer(f'{len(prices)-20} more unsigned prices can be reviewed in the pool.')
+    if action.kind=='retentionswap':
+        from services import franchise_draft_preseason as PS
+        said=lambda state:'Can be used for a player of the next group' if PS.swaps(state['settings'].get(PS.KEY)) else 'Lost'
+        card.facts([('Unused top-rating places now',said(before)),('After this change',said(after))])
     if action.kind=='finish':card.text('Every franchise meets its minimum squad size and final rules. Confirm to close all remaining optional picks; squads and purses stay unchanged.')
     if action.kind=='autofill':
         payload=json.loads(action.payload_json)
