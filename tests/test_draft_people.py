@@ -122,6 +122,14 @@ def test_a_tapped_name_is_taken_from_where_it_stands(people):
         assert (verb, words.removeprefix('🏏 '), who) == ('add', 'John XI', [(884620, 'John')])
 
 
+def test_a_draft_number_before_a_tapped_name_does_not_shift_it(people):
+    from telegram import MessageEntity, User as Person
+    text = '/dco #1 John XI 1'
+    event = update(ADMIN, text)
+    event.effective_message.entities = [MessageEntity('text_mention', len(text) - 1, 1, user=Person(884621, 'One', False))]
+    assert P.parse(people.db, '#1 John XI 1', P.seen(event)) == ('add', 'John XI', [(884621, 'One')], 1)
+
+
 def test_in_a_tournament_draft_group_both_bots_mean_the_same_draft(people, monkeypatch):
     from handlers import draft as main
     from models import PlayerDraft

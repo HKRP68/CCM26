@@ -92,9 +92,6 @@ def _verb(text, *, clear):
 def parse(db, raw, known):
     """``(verb, team words, [(id, name)], season number)``"""
     text, people = ' ' + (raw or '') + ' ', []
-    number = re.search(r'\s#(\d{1,9})(?=\s)', text)
-    if number:
-        text = text[:number.start()] + ' ' + text[number.end():]
     if known.tapped:
         text = ' ' + ' '.join(text.split()) + ' '
     # The last one first, so that the earlier ones keep their place.
@@ -103,6 +100,9 @@ def parse(db, raw, known):
         if earlier < len(places):
             people.insert(0, (tg_id, name))
             text = text[:places[earlier]] + ' ' + text[places[earlier] + len(words):]
+    number = re.search(r'\s#(\d{1,9})(?=\s)', text)
+    if number:
+        text = text[:number.start()] + ' ' + text[number.end():]
     left, bar, right = text.partition('|')
     # After a bar every number is a person. Before it, or without one, a short number can be a team.
     digits = re.compile(r'(?<![\w@])\d{5,16}(?!\w)')

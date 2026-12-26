@@ -12,7 +12,7 @@
 
 **Pending:** the user merges #700. Not tried in real Telegram. Website, Draft Room (320, 390 px) and one retention card were looked at in Chromium on a demo draft.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_force_start.py tests/test_draft_people.py` — 25 passed; plus a browser test in `tests/test_franchise_draft_browser.py`.
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_force_start.py tests/test_draft_people.py` — 26 passed; plus a browser test in `tests/test_franchise_draft_browser.py`.
 
 **Regression:** after the review fixes the 99 auction, draft, franchise and Mini App files ran again, plus the main bot draft and Stats HQ files: only the pre-existing failures below. Before that: 168 file runs, each file alone, in two parts (`f2`: auction/draft/franchise/webapp; `f3`: the rest plus every draft and Stats HQ file again after the last edit). Only the pre-existing failures below; `test_draft_channel_graphics::test_a_whole_draft_in_the_channel` was updated for the new team cards and passes.
 
