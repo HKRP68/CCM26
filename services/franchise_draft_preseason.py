@@ -13,6 +13,7 @@ from services import franchise_draft_pricing as P
 BANDS = ((93,96,2),(90,92,2),(86,89,2),(0,85,1))
 KEY = 'preseason_v1'
 OFFER_DAYS = 2
+REMIND_HOURS = (24,6,1)
 
 
 def settings(db, season):
@@ -24,7 +25,16 @@ def settings(db, season):
 def active(db,season):
     from services import franchise_draft as D
     cfg=settings(db,season)
-    return bool(cfg and cfg.get('open') and not D.started(db,season))
+    if not cfg or not cfg.get('open') or D.started(db,season):return False
+    end=closes_at(cfg)
+    # The clock decides, even before anything has settled the closing.
+    return end is None or datetime.utcnow()<end
+
+
+def closes_at(cfg):
+    """The UTC closing time of the window, or None when it closes by hand."""
+    value=(cfg or {}).get('closes_at')
+    return datetime.fromisoformat(value) if value else None
 
 
 def _write(db,season,cfg):
@@ -118,37 +128,66 @@ def configure(db,season,*,recent_id,overall_ids,extra_ids=(),actor=None):
     D._event(db,season,'fd_preseason_setup','Trade and retention window prepared; previous squads imported as rights, not signings.',by_tg_id=actor)
 
 
-def price_pool(db,season,*,actor=None):
-    """Re-price only queued cards against the preset's completed seasons."""
-    from services import auction_service as A, franchise_draft as D
+def _quotes(db,cfg,cards):
+    """``{player_id: (quote, has played)}`` for ``(player_id, rating, role)`` cards."""
     from models import TournamentPlayerStats as T
-    cfg=_require(db,season)
-    draft=D.get_draft(db,season)
-    lots=A.lots(db,season.id)
     totals={};recent={}
-    ids=[lot.player_id for lot in lots]
+    ids=[player_id for player_id,_rating,_role in cards]
     if ids:
-        rows=db.query(T).filter(T.tournament_id.in_(cfg['overall_ids']),T.player_id.in_(ids)).all()
-        for row in rows:
+        for row in db.query(T).filter(T.tournament_id.in_(cfg['overall_ids']),T.player_id.in_(ids)).all():
             totals.setdefault(row.player_id,[]).append(row)
             if row.tournament_id==cfg['recent_id']:
                 recent.setdefault(row.player_id,[]).append(row)
+    return {player_id:(P.quote(rating,role,P.aggregate(recent.get(player_id,[])),P.aggregate(totals.get(player_id,[]))),
+                       player_id in totals) for player_id,rating,role in cards}
+
+
+def _quote_lots(db,season,cfg,lots):
+    from services import franchise_draft as D
+    draft=D.get_draft(db,season)
     custom=D._loads(draft.custom_prices_json,{})
     details=dict(cfg.get('valuations',{}))
+    quotes=_quotes(db,cfg,[(lot.player_id,lot.rating,lot.category) for lot in lots])
     for lot in lots:
-        if lot.status!=A.LOT_QUEUED:
-            continue
-        if lot.player_id in recent or lot.player_id in totals:
-            q=P.quote(lot.rating,lot.category,P.aggregate(recent.get(lot.player_id,[])),P.aggregate(totals.get(lot.player_id,[])))
-            custom[str(lot.id)]=q['price_lakh']
-        else:
-            q=P.quote(lot.rating,lot.category,{}, {})
-            custom.pop(str(lot.id),None)
-        details[str(lot.id)]=q
-    draft.rating_prices_json=D._dump({str(r):P.base_price(r) for r in sorted(set(range(1,101))|{lot.rating for lot in lots})})
+        quote,played=quotes[lot.player_id]
+        # Without any match on record the rating price applies unchanged.
+        if played:custom[str(lot.id)]=quote['price_lakh']
+        else:custom.pop(str(lot.id),None)
+        details[str(lot.id)]=quote
     draft.custom_prices_json=D._dump(custom)
     cfg['valuations']=details
     _write(db,season,cfg)
+
+
+def price_cards(db,season,lots):
+    """Performance-price cards that joined the pool after the window was set up."""
+    cfg=settings(db,season)
+    if cfg and lots:_quote_lots(db,season,cfg,lots)
+    db.flush()
+
+
+def card_prices(db,season,cards):
+    """What ``(player_id, rating, role)`` cards would cost in this draft."""
+    from services import franchise_draft as D
+    ratings=D._loads(D.get_draft(db,season).rating_prices_json,{})
+    cfg=settings(db,season)
+    quotes=_quotes(db,cfg,cards) if cfg else {}
+    result={}
+    for player_id,rating,_role in cards:
+        quote,played=quotes.get(player_id,(None,False))
+        price=quote['price_lakh'] if played else ratings.get(str(rating))
+        result[player_id]=int(price) if price is not None else None
+    return result
+
+
+def price_pool(db,season,*,actor=None):
+    """Re-price only queued cards against the preset's completed seasons."""
+    from services import auction_service as A, franchise_draft as D
+    cfg=_require(db,season)
+    draft=D.get_draft(db,season)
+    lots=A.lots(db,season.id)
+    _quote_lots(db,season,cfg,[lot for lot in lots if lot.status==A.LOT_QUEUED])
+    draft.rating_prices_json=D._dump({str(r):P.base_price(r) for r in sorted(set(range(1,101))|{lot.rating for lot in lots})})
     db.flush()
     D._event(db,season,'fd_perf_prices','Performance prices updated for unsigned cards (70% previous season, 30% overall).',by_tg_id=actor)
 
@@ -184,6 +223,25 @@ def retain(db,season,team,lot,*,actor):
     return signed
 
 
+def keep_plan(db,season,actor,team_id,lot_ids):
+    """Retain a whole plan together: every player signs, or none does.
+
+    Each signing runs the same checks as a single retention, in rating order,
+    so the purse, squad and band rules see the players before it.
+    """
+    from services import auction_service as A,franchise_draft as D
+    from models import AuctionLot
+    team=_team(db,season,actor,team_id)
+    lots=[_lot(db,season,_require(db,season),team,lot_id) for lot_id in dict.fromkeys(lot_ids)]
+    if not lots:raise A.AuctionError('Choose at least one player to retain.')
+    signed=[]
+    for lot in sorted(lots,key=lambda row:(-int(row.rating or 0),row.id)):
+        name=lot.name
+        try:signed.append(retain(db,season,team,db.get(AuctionLot,lot.id),actor=actor))
+        except A.AuctionError as exc:raise A.AuctionError(f'{name}: {exc}') from exc
+    return team,signed
+
+
 def release(db,season,team,lot,*,actor):
     from services import auction_service as A,franchise_draft as D
     _lot(db,season,_require(db,season),team,lot.id,retained=True)
@@ -198,12 +256,91 @@ def release(db,season,team,lot,*,actor):
     D._event(db,season,'fd_unretained',f'{escape(team.name)} released {escape(lot.name)} · {D._money(season,amount)} refunded.',by_tg_id=actor,lot=lot,franchise=team)
 
 
-def close(db,season,*,actor):
+def close(db,season,*,actor,automatic=False):
     from services import auction_service as A,franchise_draft as D
-    cfg=_require(db,season)
+    cfg=settings(db,season) if automatic else _require(db,season)
     cfg['open']=False
     _write(db,season,cfg)
-    D._event(db,season,'fd_preseason_closed','Trade and retention closed. All unsigned players are available for the money-based draft.',by_tg_id=actor)
+    for row,_data in pending_offers(db,season):row.status='cancelled'
+    D._event(db,season,'fd_preseason_closed','🔒 <b>Trade &amp; Retain is closed</b>\n'
+        +('The closing time has passed. ' if automatic else '')
+        +'All unsigned players are now in the draft pool.',by_tg_id=actor)
+
+
+def ist(moment):
+    from utils.tournament_time import format_ist
+    return format_ist(moment,'%a %d %b, %I:%M %p')
+
+
+def set_deadline(db,season,moment,*,actor=None,now=None):
+    """Set, move or clear the closing time. A new time reopens a closed window."""
+    from services import auction_service as A,franchise_draft as D
+    now=now or datetime.utcnow()
+    cfg=settings(db,season)
+    if not cfg:raise A.AuctionError('Prepare Trade & Retain first, then set its closing time.')
+    if D.started(db,season):raise A.AuctionError('The draft has started, so Trade & Retain stays closed.')
+    was_open=active(db,season)
+    if moment is None:
+        if not was_open:raise A.AuctionError('Trade & Retain is already closed. Choose a new closing time to open it again.')
+        if not cfg.get('closes_at'):raise A.AuctionError('No closing time is set.')
+        cfg.pop('closes_at');cfg.pop('reminders',None)
+        _write(db,season,cfg)
+        D._event(db,season,'fd_preseason_deadline','⏰ <b>The Trade &amp; Retain closing time was removed</b>\n'
+            'It stays open until the organiser closes it.',by_tg_id=actor)
+        return
+    if not timedelta(minutes=10)<=moment-now<=timedelta(days=60):
+        raise A.AuctionError('Choose a closing time from 10 minutes to 60 days from now. Times are in IST.')
+    cfg['open']=True
+    cfg['closes_at']=moment.isoformat()
+    # A reminder that would follow this very announcement is not sent.
+    cfg['reminders']={str(h):'' for h in REMIND_HOURS if moment-now<timedelta(hours=h,minutes=30)}
+    _write(db,season,cfg)
+    title='Trade &amp; Retain closes' if was_open else 'Trade &amp; Retain is open again. It closes'
+    D._event(db,season,'fd_preseason_deadline',f'⏰ <b>{title} {ist(moment)}</b>\n'
+        'Retain and trade before then. It closes by itself, and every unsigned player goes to the draft pool.',by_tg_id=actor)
+
+
+def without_retentions(db,season):
+    """Teams that hold previous players and have not retained any of them."""
+    from services import auction_service as A
+    cfg=settings(db,season) or {}
+    holders=set(cfg.get('rights',{}).values())
+    return [t for t in A.franchises(db,season.id) if t.id in holders and not t.retained_count]
+
+
+def settle(db,season,now=None):
+    """Close the window when its time comes, and remind before that.
+
+    Driven by the bot's clock and by every page visit, so the window closes on
+    time even while the bot is restarting. Each reminder is stored once.
+    """
+    from services import auction_service as A,franchise_draft as D
+    now=now or datetime.utcnow()
+    def due():
+        cfg=settings(db,season)
+        end=closes_at(cfg)
+        if end is None or not cfg.get('open') or D.started(db,season):return None,None,[]
+        missed=[h for h in REMIND_HOURS if end-now<=timedelta(hours=h) and str(h) not in cfg.get('reminders',{})]
+        return cfg,end,missed
+    cfg,end,missed=due()
+    if cfg is None or (now<end and not missed):return
+    try:D._claim(db,season)
+    except A.AuctionError:return  # Somebody else changed the draft; the next look settles it.
+    cfg,end,missed=due()
+    if cfg is None:return
+    if now>=end:return close(db,season,actor=None,automatic=True)
+    if not missed:return
+    hours=min(missed)
+    # After a long outage only the latest reminder still says something true.
+    cfg['reminders']={**cfg.get('reminders',{}),**{str(h):now.isoformat() if h==hours else '' for h in missed}}
+    _write(db,season,cfg)
+    waiting=without_retentions(db,season)
+    if waiting:
+        lines='\n'.join(f'• <b>{escape(t.name)}</b> {owner_tags(db,t)}' for t in waiting)
+        D._event(db,season,'fd_preseason_reminder',
+            f'⏰ <b>Trade &amp; Retain closes in {hours} {"hour" if hours==1 else "hours"}</b>\n{ist(end)}\n\n'
+            f'These teams have not retained anyone yet:\n{lines}\n\n'
+            'If you want nobody back, you do not need to do anything.')
 
 
 def rights_lots(db,season,team_id=None):
@@ -347,7 +484,7 @@ def view(db,season,actor,manage=False):
                  retention_lakh=0 if lot.rating<=85 else D.price_for(db,season,lot))
         rows.append(row)
     offers=[]
-    if cfg['open']:
+    if active(db,season):
         for row,v in pending_offers(db,season):
             if v['a'] in own or v['b'] in own or manage:
                 offers.append(dict(token=row.token,**v,can_accept=v['b'] in own and actor!=row.actor_tg_id,
@@ -355,7 +492,10 @@ def view(db,season,actor,manage=False):
     available=D._available(db,season)
     required=sum(D._required_slots(db,season,t) for t in teams)
     low_prices=sorted(D.price_for(db,season,p) for p in available)
-    return dict(open=cfg['open'] and not D.started(db,season),bands=cfg['bands'],own=own,
+    window=active(db,season)
+    end=closes_at(cfg)
+    return dict(open=window,closes_at=end.isoformat()+'Z' if end and window else None,can_set_closing=not D.started(db,season),
+                waiting=[t.id for t in without_retentions(db,season)],bands=cfg['bands'],own=own,
                 budget=dict(required=required,available=len(low_prices),minimum_lakh=sum(low_prices[:required]) if len(low_prices)>=required else None,purse_lakh=sum(t.purse_remaining_lakh for t in teams)),
                 players=rows,offers=offers,valuations=cfg.get('valuations',{}),
                 purses={str(t.id):t.purse_remaining_lakh for t in teams})

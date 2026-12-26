@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from html import escape
 from html.parser import HTMLParser
-from datetime import timezone
+from datetime import datetime, timezone
 import json
 import logging
 
@@ -252,11 +252,7 @@ def board(session,season):
     status = {'live':'🟢 Live','paused':'⏸ Paused','setup':'⚙️ Setup','completed':'🏁 Completed','cancelled':'🚫 Cancelled'}.get(season.status,season.status)
     filled = min(10,int(signed / total * 10)) if total else 0
     card = Card('🏏 CMU Franchise Draft 2.0',season.name[:70])
-    upcoming=None
-    grid=D.schedule(session,season)
-    future=grid[config.cursor+1:] if config.cursor<len(grid) else []
-    future += [session.get(__import__('models').AuctionFranchise,e['franchise_id']) for e in (queue[1:] if config.cursor>=len(grid) else queue)]
-    upcoming=next((t for t in future if t is not None and t.squad_size<config.rounds),None)
+    upcoming=D.next_up(session,season)
     card.facts([('Status',status),('Round',phase),('Signed',R.bold(f'{signed}/{total}')),
                 ('Confirmed draft selections',str(sum(int(t.draft_picks_used or 0) for t in teams))),
                 ('Retained contracts',str(sum(int(t.retained_count or 0) for t in teams))),
@@ -267,6 +263,10 @@ def board(session,season):
                 ('Deferred picks',str(len(queue)))])
     card.text([R.code('▰'*filled+'▱'*(10-filled)),f'  {signed} players signed'])
     tail = next_turn(session,season) if season.status in ('live','paused','completed','setup') else Card('🚫 Draft cancelled').text('Squads and purse history are preserved.')
+    from services import franchise_draft_preseason as PS
+    if PS.active(session,season):
+        end=PS.closes_at(PS.settings(session,season))
+        card.text('🔓 Trade & Retain is open'+(f' until {PS.ist(end)}.' if end else '.'))
     rows = []
     # The pinned fallback must remain one message even with long names/IDs.
     base_size = len(card.pair()[1])+len(tail.pair()[1])+200
@@ -333,7 +333,7 @@ def event_card(session,season,kind,text,*,lot=None,team=None,metadata=None):
     try:
         if kind == 'fd_picked' and lot is not None and team is not None:
             phase = 'Skipped-pick round' if metadata.get('catch_up') else f'Round {metadata.get("round_no", "")}'
-            if metadata.get('automatic'):phase+=' · Automatic selection (approved timeout policy)'
+            if metadata.get('automatic'):phase+=' · Time ran out, signed from their pick list' if metadata['automatic']=='list' else ' · Automatic selection (approved timeout policy)'
             if metadata.get('admin_override'):phase+=' · Administrator signing: '+str(metadata.get('reason',''))
             return receipt(session,season,lot,team,phase=phase)
         if kind in ('fd_started','fd_resumed'):
@@ -473,10 +473,41 @@ def autofill_plan(session,season,action,page=1):
     return (*card.pair(),page,pages)
 
 
+def _joining(card,season,data,full):
+    """The players a pool change adds, with the price each one gets."""
+    added=(data.get('added') or [])[:None if full else 20]
+    if not added:return
+    card.section('➕ Players joining the pool')
+    card.table(['Player','OVR','Category','Price'],[[f'{p["name"]} · {p["version"] or "Base"}',str(p['rating']),p['role'],
+        _money(season,p['price']) if p['price'] is not None else 'Not set'] for p in added])
+    more=data['after']['eligible']-data['before']['eligible']-len(added)
+    if more>0:card.footer(f'{more} more players.')
+
+
+def _short_preview(session,season,action,data,card,full):
+    """These changes leave rules, squads and purses alone, so only the change is shown."""
+    before,after=data['before'],data['after']
+    if action.kind=='poolunsold':
+        delta=after['eligible']-before['eligible']
+        card.text(f'{delta} {"player" if delta==1 else "players"} added after confirmation. No team gets a right to them.')
+        card.facts([('Available players',f'{before["eligible"]} → {after["eligible"]}'),('Places still to fill',str(sum(t['slots'] for t in after['teams'])))])
+        _joining(card,season,data,full)
+    else:
+        from services import franchise_draft_preseason as PS
+        policy=before['settings'].get(PS.KEY,{})
+        old,new=PS.closes_at(policy),PS.closes_at(after['settings'].get(PS.KEY))
+        if not policy.get('open') or old and old<=datetime.utcnow():card.text('Trade & Retain is closed now. This opens it again.')
+        card.facts([('Now',PS.ist(old) if old else 'Closed by hand'),('After this change',PS.ist(new) if new else 'Closed by hand')])
+        if new:card.text('Teams without a retention are tagged 24 hours, 6 hours and 1 hour before. Then Trade & Retain closes by itself.')
+    card.footer('Nothing has changed yet. This preview expires after ten minutes.')
+    return card.pair()
+
+
 def preview_action(session,season,action,*,full=False):
     data=json.loads(action.preview_json)
     before,after=data['before'],data['after']
-    title={'adminpick':'🛡 Confirm administrator signing','adminskip':'⏭ Confirm administrator skip','removeteam':'🚪 Confirm franchise removal','autofill':'🤖 Confirm Auto Draft · all remaining slots'}.get(action.kind,'🛡 Confirm draft configuration')
+    title={'adminpick':'🛡 Confirm administrator signing','adminskip':'⏭ Confirm administrator skip','removeteam':'🚪 Confirm franchise removal','autofill':'🤖 Confirm Auto Draft · all remaining slots','poolunsold':'♻️ Add unsold players?','preseason_deadline':'⏰ Change the closing time?'}.get(action.kind,'🛡 Confirm draft configuration')
+    if action.kind in ('poolunsold','preseason_deadline'):return _short_preview(session,season,action,data,Card(title,season.name),full)
     card=Card(title,f'{season.name} · {action.kind}')
     card.text('Nothing has been applied. This preview expires after ten minutes and checks your current role again.')
     card.facts([('Rounds',f'{before["rounds"]} → {after["rounds"]}'),
@@ -560,8 +591,9 @@ def preview_action(session,season,action,*,full=False):
               ' · '.join(filter(None,['Managers: '+', '.join(map(str,json.loads(r['final']['team_manager_ids_json'] or '[]'))),r['final']['short_name'],r['final']['city'],r['final']['logo_url'],*r['warnings']])) or '—'] for r in imported['rows']])
         card.text('Existing assigned roles and budgets are preserved. New teams use this draft’s starting purse. Squads require the configured retention or draft signings.')
     delta=after['eligible']-before['eligible']
-    if delta>0:card.text(f'{delta} players added after confirmation.')
-    if before['settings']!=after['settings'] and not imported:
+    _joining(card,season,data,full)
+    if delta>0:card.text(f'{delta} {"player" if delta==1 else "players"} added after confirmation.')
+    if before['settings']!=after['settings'] and not imported and action.kind!='pooladd':
         options=after['settings']
         seconds=options.get('pick_seconds')
         rows=[('Timeout handling',{'pause':'Pause and wait','admin':'Pause for administrator','skip':'Defer to catch-up queue','auto':'Highest-rated eligible, affordable player'}.get(options.get('timeout_policy'),'Pause and wait')),

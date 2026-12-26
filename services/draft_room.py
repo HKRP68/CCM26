@@ -8,15 +8,22 @@ from collections import defaultdict
 
 from models import AuctionEvent, AuctionLot, AuctionTarget, FranchiseDraftPick, Player
 from services import auction_service as A, franchise_draft as D
-from services import franchise_draft_preseason as PS, franchise_draft_pricing as P
+from services import franchise_draft_alerts as alerts, franchise_draft_preseason as PS, franchise_draft_pricing as P
+from services import franchise_draft_queue as Q
 
 UPCOMING = 30
 
 
-def version(db, season):
-    """Changes whenever anything on the page can have changed."""
+def _own_team(db, season, actor):
+    return next((t for t in A.franchises(db, season.id) if actor in D.owner_ids(t)), None)
+
+
+def version(db, season, actor):
+    """Changes whenever anything on this person's page can have changed."""
+    team = _own_team(db, season, actor)
+    listed = '-'.join(str(lot.id) for lot in Q.ranked(db, season.id, team.id)) if team else ''
     last = db.query(AuctionEvent.id).filter_by(season_id=season.id).order_by(AuctionEvent.id.desc()).limit(1).scalar()
-    return f'{season.id}.{D.get_draft(db, season).revision}.{season.status}.{last or 0}.{int(bool(season.published_at))}'
+    return f'{season.id}.{D.get_draft(db, season).revision}.{season.status}.{last or 0}.{int(bool(season.published_at))}.{int(alerts.reaches(db, actor))}.{listed}'
 
 
 def _price(db, season, lot, ratings, custom):
@@ -108,6 +115,7 @@ def snapshot(db, season, actor, *, manage=False):
                 offers.append(dict(token=row.token, a=data['a'], b=data['b'], out=data['out'], inc=data['incoming'],
                                    can_accept=data['b'] in own and actor != row.actor_tg_id,
                                    can_cancel=data['a'] in own or data['b'] in own))
+    closing = PS.closes_at(policy) if window else None
     state = _state(db, season, actor, False)
     # Roles and rating rules are public (/drules), and the page draws every
     # squad's progress against them.
@@ -116,15 +124,18 @@ def snapshot(db, season, actor, *, manage=False):
     starred = [pid for pid, in db.query(AuctionTarget.player_id).filter(
         AuctionTarget.season_id == season.id, AuctionTarget.franchise_id.in_(own))] if own else []
     current = D.turn(db, season)
-    return dict(version=version(db, season), season=dict(id=season.id, name=season.name, status=season.status),
+    return dict(version=version(db, season, actor), season=dict(id=season.id, name=season.name, status=season.status),
                 state=state, clock_team=current.id if current else None, teams=field, players=players, picks=picks,
                 skipped=len(D.skipped_turns(db, season)), upcoming=_upcoming(db, season, draft), starred=starred,
-                preseason=dict(enabled=bool(policy), open=window, bands=bands, offers=offers))
+                queue=[lot.id for lot in Q.ranked(db, season.id, own[0])] if own else [],
+                alerts=dict(on=alerts.reaches(db, actor), link=alerts.bot_link(season.id)) if own else None,
+                preseason=dict(enabled=bool(policy), open=window, bands=bands, offers=offers,
+                               closes_at=closing.isoformat() + 'Z' if closing else None))
 
 
 def star(db, season, actor, lot_id, on):
     """The owner's private shortlist. Never read by the draft engine."""
-    team = next((t for t in A.franchises(db, season.id) if actor in D.owner_ids(t)), None)
+    team = _own_team(db, season, actor)
     if team is None:
         raise A.AuctionError('Only franchise owners and co-owners keep a shortlist.')
     lot = db.get(AuctionLot, lot_id)
@@ -137,3 +148,12 @@ def star(db, season, actor, lot_id, on):
         db.add(AuctionTarget(season_id=season.id, franchise_id=team.id, player_id=lot.player_id, player_name=lot.name))
     db.flush()
     return dict(message='Added to your shortlist.' if on else 'Removed from your shortlist.')
+
+
+def queue(db, season, actor, lot_ids):
+    """The owner's private pick list, in order; signed from when time runs out."""
+    team = _own_team(db, season, actor)
+    if team is None:
+        raise A.AuctionError('Only franchise owners and co-owners keep a pick list.')
+    kept = Q.save(db, season, team, lot_ids)
+    return dict(message='Pick list saved.', queue=kept)

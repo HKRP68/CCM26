@@ -127,6 +127,21 @@ not receive every plain command, so `/atrade` or `/dpick` can go unanswered.
 and turns on `/draftroom`. See
 [the pre-draft guide](franchise-draft-preseason.md#draft-room-mini-app).
 
+## Private turn alerts
+
+During a live draft this bot messages the owner and co-owners in private:
+**You're next**, **Your turn to pick** and **2 minutes left** (only with a pick
+timer of 3 minutes or more). Each alert is sent once per turn; resuming or
+undoing calls the current team again. Before the draft, teams without a
+retention also get the closing-time reminders in private.
+
+Telegram only allows this after a person has opened the bot and pressed
+**Start** once. The Draft Room shows owners a reminder until they have, and the
+website lists the missing teams under **Franchises & Owners** and **Readiness
+Check**. The bot looks again about every five minutes. Set
+`FRANCHISE_AUCTION_BOT_USERNAME` on the main site and the website so both can
+link to the bot.
+
 ## Render deployment
 
 Deploy a **new service** from this repository with the **Python** runtime:

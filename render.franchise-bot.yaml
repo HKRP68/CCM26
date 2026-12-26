@@ -21,7 +21,8 @@ services:
         sync: false
       - key: FRANCHISE_ADMIN_IDS
         value: ""
+      # Opens the Draft Room in the main bot's Mini App.
       - key: FRANCHISE_MINIAPP_URL
-        value: ""
+        value: "https://t.me/CricMasterUltraBot/CricMasterUltra?startapp=franchisedraft"
       - key: FRANCHISE_SOLO_LEAGUE
         value: "false"

@@ -1,3 +1,47 @@
+## 2026-12-26 — S6 unsold players, closing time, turn alerts, pick list (COMPLETE on the branch, not on `main`)
+
+**Asked for:** add S6 unsold players from the main website; a closing time for Trade & Retain (set on the main website, countdown in the app, reminders to teams without a retention, automatic close); private turn alerts ("you're next", "your turn", "2 minutes left"); pick queue.
+
+**Completed:**
+1. S6 unsold: `services/franchise_draft_unsold.py` (new), admin action `poolunsold`, web part `unsold`, tab "Unsold From Last Season" in `static/js/franchise_draft.js`. `services/franchise_draft_preseason.py`: pricing split into `_quotes`, `price_cards`, `card_prices`, so cards added later (also through `pooladd`) get the performance price at once.
+2. Closing time: `closes_at` and `reminders` in the preset; `set_deadline`, `settle`, `without_retentions`; admin action `preseason_deadline` (IST). `D.resolve_timeout` settles it during setup, so the bot tick, the website and the Draft Room all close it. `D.next_up` (new) replaces the same sum in the board. Countdown in `static/js/draft_room.js` (assets `v=3`) and `static/js/franchise_draft.js` (`draft-controls-v6`).
+
+3. Private turn alerts: `services/franchise_draft_alerts.py` (new), called at the end of `services/franchise_draft_delivery.py::tick` and never able to stop it. New tables `franchise_draft_alerts` (one row per alert, claimed before sending) and `franchise_bot_reach` (who has started the bot; checked quietly with a "typing" action), created by `create_all`. Owners without the bot see a note in the Draft Room; the website lists the teams under Franchises & Owners and Readiness Check. `draft_room.version()` now also takes the person.
+
+4. Pick list: table `franchise_draft_queue`, `services/franchise_draft_queue.py` (new). `D.resolve_timeout` signs the first legal listed player before the `skip`/`auto` policy; the legality loop moved to `_first_legal`; a refused automatic pick now skips instead of raising on every tick. Draft Room action `queue` (`services/draft_room.py`, `draft_room_routes.py`), "My pick list" on the Draft tab, one-tap pick on your turn.
+
+**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed; new `tests/test_draft_turn_alerts.py`: 9 passed; new `tests/test_draft_pick_list.py`: 8 passed. Full regression: 92 auction, draft, franchise, Mini App and Stats HQ files plus the new ones, each alone: only the three known failures, identical to the baseline. Nothing was tried in real Telegram. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
+
+**Known bugs:** the three pre-existing failures listed in the Draft Room section below.
+
+**Exact next step:** owner merges and deploys the main site, the franchise website and the franchise bot (the bot sends the reminders and alerts; three new tables are created at startup). Set `FRANCHISE_AUCTION_BOT_USERNAME` on the main site and the website. Then on the main site: add S6 unsold players, set the closing time, and check Readiness Check for owners who have not started the bot.
+
+## 2026-12-26 — Draft Room: retention planner and league stats (COMPLETE on the branch, not on `main`)
+
+**Asked for:** owners retain from the Mini App under the rules, and league stats for a season and season by season.
+
+**Completed:**
+- `services/franchise_draft_preseason.py` `keep_plan()`: retains a list together through the existing `retain()`; one failure stops all. `services/franchise_draft_web.py`: `draft_preseason_plan` (rehearses the retentions, rolls back, stores the quote) and `draft_preseason_plan_answer` (same owner, 10 minutes, same draft revision, same prices). `services/draft_room_routes.py` allows both, serves `/api/draft-room/stats` and gzips large answers.
+- `services/draft_room_stats.py` (new): picks the draft's competition (auction link, then league, then the preset's recent tournament), packs `stats_hub.seasons.index` and `people`, and ties lots to players by name, then card id.
+- `static/js/draft_room.js`, `static/css/draft_room.css`, `templates/draft_room.html` (assets `v=2`): My team → Retain (opens first for owners while the window is open), Stats tab, season charts and table on a player's page, last season on pool cards, two new sorts, stats in Compare.
+- The branch was restarted from `main` after #694 was merged; the blueprint link commit was not in that merge and was carried over.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_room.py`: 17 passed (one drives the page in Chromium at 320 and 360 px). 92 auction, draft, franchise, Mini App and Stats HQ files, each alone: only the three failures below, identical to the earlier baseline. Not tried in real Telegram.
+
+**Known bugs:** the three pre-existing failures listed in the Draft Room section below. Two different players with one name share a line in the stats, as in Stats HQ.
+
+**Exact next step:** owner merges and deploys the main site and the franchise website. Trade & Retain must be prepared and open for the Retain view; seasons must be added under League Seasons for the Stats tab. Then try both in Telegram.
+
+## 2026-12-26 — Draft Room link in the franchise bot blueprint (COMPLETE on the branch, not on `main`)
+
+**Completed:** `render.franchise-bot.yaml` now sets `FRANCHISE_MINIAPP_URL` to the main bot's Mini App with `startapp=franchisedraft` (names given by the owner; not opened in Telegram yet). It was blank, and a blueprint sync would have replaced a value set by hand in Render.
+
+**Dropped at the owner's request:** picture cards for draft commands. Nothing of it was committed; draft commands stay text. Do not add them again unless asked.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_franchise_bot_runtime.py`: 24 passed. Known bugs: unchanged, see the next section.
+
+**Exact next step:** owner merges, deploys the main site and syncs the franchise bot blueprint, then opens the link in Telegram. "App not found" means the Mini App short name in the URL is wrong (check @BotFather `/myapps`). The other deployment steps are in the next section.
+
 ## 2026-12-26 — Draft Room Mini App and pre-draft `/atrade` (COMPLETE on the branch, not on `main`)
 
 **Asked for:** a Mini App for the franchise draft (player pool with filters, own team, other teams, previous squads with prices for trades, graphics), and a fix for `/atrade Prayagraj` giving no answer although the window is open. Trades are pre-draft, from the previous squads.

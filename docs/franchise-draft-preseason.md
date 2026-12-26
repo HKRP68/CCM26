@@ -62,14 +62,49 @@ S6. A zero-wicket bowling sample is not missing evidence.
 85:3.5, 84:2.5, 83:2, 82:1.5, 81:1, 80 and below:0.5 Cr.
 97/98/99:25/27/29 Cr. This is a proposed base ladder, not the final quote.
 Performance values are saved in existing per-lot custom prices; never
-reprice a signed retained contract. Use performance reprice after adding
-players, or the pre-existing rating/custom price controls to make deliberate
+reprice a signed retained contract. Players added to the pool
+later get their performance price at once. Use performance reprice after new
+matches, or the pre-existing rating/custom price controls to make deliberate
 admin corrections. The 12 Special Star IDs above all exist in the catalogue; other proposed additions are excluded.
+
+## Closing time
+
+Main website: **Franchise Drafts → Manage Draft → Trade & Retain → Closing
+time**. Pick a date and time (IST), check the preview and confirm. It can be
+moved, removed, or, before the draft starts, set again to reopen the window.
+
+* The Draft Room and the website count down to it.
+* 24 hours, 6 hours and 1 hour before, the franchise bot tags the owners of
+  teams that have not retained anyone. Each reminder is sent once, and one that
+  would come within 30 minutes of the announcement itself is left out.
+* At that time the window closes by itself: unsigned players go to the pool
+  and waiting trade offers are withdrawn. Owners cannot retain or trade after it
+  even if the bot is restarting. **Preview close window** still closes it early.
+
+## Adding last season's unsold players
+
+Main website: **Manage Draft → Unsold From Last Season**. It lists every active
+card that finished the linked previous season with no team, with its price in
+this draft. Filter, tick players, check the preview and confirm. They become
+normal pool players: nobody holds a right to them and they cannot be retained.
+It works before the draft, with Trade & Retain open or closed, and during a
+paused draft with a change note.
+
+## Pick list
+
+Each franchise can rank up to 40 players in the Draft Room (**Add to pick list**
+on a player, then **Draft → My pick list**). Only its owner and co-owners see
+it. When their pick time runs out, the draft signs the first listed player they
+can still take under every normal rule. If there is none, the timeout setting
+applies: skip, or the highest-rated eligible player. A draft set to pause on
+expiry never signs from the list. On their turn, the first affordable player on
+the list is also offered as one button.
 
 ## Trading before the draft
 
 The window opens when a Draft Admin confirms **Trade & Retain → Prepare
-performance-priced draft**, and ends when the admin closes it.
+performance-priced draft**, and ends at its closing time or when the admin
+closes it.
 `/atradewindow` belongs to auctions and does not change it.
 
 * Telegram: `/atrade <team>` (part of the name is enough) opens a picker of both
@@ -93,6 +128,18 @@ admin rights use `/atrade@BotName Team`. The bot says this once in the group.
 the clock and order, the whole pool with filters, every squad and purse, each
 team's previous squad with prices, a price breakdown, compare, a private
 shortlist, trades, retentions and picks. Administration stays on the website.
+
+**My team → Retain** plans retentions. Each rating group shows its places and
+the players from the previous squad that fit, with prices, last season's
+figures and the purse that is left. **Review and retain** checks the whole plan
+on the server and signs everybody together, or nobody if one rule fails. A
+retained player can be released for a full refund until the window closes.
+
+**Stats** shows the league that this draft belongs to: every season's champion
+and awards, and fourteen leader boards for one season or all of them, for
+everyone or only players still available. A player's page has each season's
+figures. The numbers are the ones Stats HQ shows. A season appears once it is
+added under League Seasons.
 
 It opens from the Mini App menu (**Franchise Draft Room**) and from the
 franchise website. For `/draftroom` and the draft menus, set

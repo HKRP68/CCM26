@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#020320">
 <title>Draft Room</title>
 <link rel="preload" href="{{ url_for('static', filename='fonts/sairacondensed-black.woff2') }}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/draft_room.css', v='1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/draft_room.css', v='3') }}">
 </head>
 <body>
 <div id="app">
@@ -18,6 +18,6 @@
   <section class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"><div id="sheet-body"></div></section></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script src="{{ url_for('static', filename='js/draft_room.js', v='1') }}"></script>
+<script src="{{ url_for('static', filename='js/draft_room.js', v='3') }}"></script>
 </body>
 </html>
