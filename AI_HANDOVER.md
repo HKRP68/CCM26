@@ -1,3 +1,13 @@
+## 2026-12-26 — Draft Room link in the franchise bot blueprint (COMPLETE on the branch, not on `main`)
+
+**Completed:** `render.franchise-bot.yaml` now sets `FRANCHISE_MINIAPP_URL` to the main bot's Mini App with `startapp=franchisedraft` (names given by the owner; not opened in Telegram yet). It was blank, and a blueprint sync would have replaced a value set by hand in Render.
+
+**Dropped at the owner's request:** picture cards for draft commands. Nothing of it was committed; draft commands stay text. Do not add them again unless asked.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_franchise_bot_runtime.py`: 24 passed. Known bugs: unchanged, see the next section.
+
+**Exact next step:** owner merges, deploys the main site and syncs the franchise bot blueprint, then opens the link in Telegram. "App not found" means the Mini App short name in the URL is wrong (check @BotFather `/myapps`). The other deployment steps are in the next section.
+
 ## 2026-12-26 — Draft Room Mini App and pre-draft `/atrade` (COMPLETE on the branch, not on `main`)
 
 **Asked for:** a Mini App for the franchise draft (player pool with filters, own team, other teams, previous squads with prices for trades, graphics), and a fix for `/atrade Prayagraj` giving no answer although the window is open. Trades are pre-draft, from the previous squads.
