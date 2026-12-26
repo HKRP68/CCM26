@@ -1,4 +1,4 @@
-## 2026-12-26 — Draft trades work like /atrade (IN PROGRESS on the branch)
+## 2026-12-26 — Draft trades work like /atrade (DONE on the branch, no pull request yet)
 
 **Asked for:** every trade other than the pre-draft swap works fully like `/atrade`: cash either way, more players per side, rejection.
 
@@ -8,13 +8,15 @@
 
 **Also done:** the Draft Room Trade tab (`static/js/draft_room.js` `signedTrades`, `builder`, `sums`, `choosePack`; styles in `static/css/draft_room.css`; assets `v=8`), docs (`docs/franchise-draft.md` "Trading signed players"). Offer, counter, accept, approve looked at in Chromium at 320, 360 and 900 px against a live demo draft.
 
-**Pending:** the full regression result; then a pull request, only if the user asks.
+**Pending:** a pull request, only if the user asks. Not tried in real Telegram.
 
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_signed_trades.py` 15 passed (one is a phone browser test), `tests/test_draft_atrade_chat.py` 5 passed.
 
-**Known bugs:** only the pre-existing failures listed in the sections below.
+**Regression:** 128 test files, each run alone. After the last edit (`_require_manager`) the 97 auction, draft, franchise and webapp files ran again: 2116 passed, 4 failed, all pre-existing.
 
-**Exact next step:** run the whole test list against the baseline below, then ask whether to open the pull request.
+**Known bugs (pre-existing):** four in `tests/test_approach_miniapp_play.py`, `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_franchise_auction::test_the_shared_helper_writes_exactly_what_admin_used_to`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate`, `test_webapp_tournament::test_live_payload_renders_in_miniapp` (earlier baseline), and three in `tests/test_trade_fee.py` (`FakeUser` lacks `vice_captain_roster_id`; checked on a clean worktree of `main`).
+
+**Exact next step:** open the pull request when asked. Deploy the main site, the franchise website and the franchise bot; no new tables. Possible follow-up: the Stats channel does not post these trades (`services/stats_hub/draft_posts.py` `_trade` only knows the pre-draft swap).
 
 ## 2026-12-26 — Advanced Stats in the dedicated Stats HQ bot and Mini App (implemented; PR #697)
 

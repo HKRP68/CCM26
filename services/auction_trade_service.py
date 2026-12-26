@@ -223,7 +223,7 @@ def is_trade_manager(session, tg_id, season=None):
 
 
 def _managers(season):
-    return "Draft Admins" if is_draft(season) else "Auction Managers"
+    return "Draft Admins" if season is not None and is_draft(season) else "Auction Managers"
 
 
 def is_bot_admin(tg_id):
@@ -1351,10 +1351,16 @@ def execute(session, trade, *, by_tg_id=None, now=None, by_admin=False,
     return trade
 
 
+def _require_manager(session, trade, tg_id, what):
+    season = trade.season if trade is not None else None
+    if not is_trade_manager(session, tg_id, season):
+        raise AuctionError(f"Only {_managers(season)} can {what}.")
+
+
 def approve(session, trade, *, by_tg_id=None, by_web=False, now=None):
     """An Auction Manager signs a pending trade off."""
-    if not by_web and not is_trade_manager(session, by_tg_id, trade.season):
-        raise AuctionError("Only {} can approve trades.".format(_managers(trade.season)))
+    if not by_web:
+        _require_manager(session, trade, by_tg_id, "approve trades")
     if trade.status != STATUS_PENDING:
         raise AuctionError(f"Trade #{trade.id} is not waiting for approval — it "
                            f"is {STATUS_LABEL.get(trade.status, trade.status)}.")
@@ -1363,8 +1369,8 @@ def approve(session, trade, *, by_tg_id=None, by_web=False, now=None):
 
 
 def veto(session, trade, *, by_tg_id=None, by_web=False, reason=None):
-    if not by_web and not is_trade_manager(session, by_tg_id, trade.season):
-        raise AuctionError("Only {} can veto trades.".format(_managers(trade.season)))
+    if not by_web:
+        _require_manager(session, trade, by_tg_id, "veto trades")
     if trade.status not in LIVE_STATUSES:
         raise AuctionError(f"Trade #{trade.id} is already "
                            f"{STATUS_LABEL.get(trade.status, trade.status)}.")
@@ -1383,8 +1389,8 @@ def reverse(session, trade, *, by_tg_id=None, by_web=False, now=None):
     Refused once any player in it has moved again (traded on, or the sale
     undone), because "put it back how it was" no longer has one meaning.
     """
-    if not by_web and not is_trade_manager(session, by_tg_id, trade.season):
-        raise AuctionError("Only {} can undo a trade.".format(_managers(trade.season)))
+    if not by_web:
+        _require_manager(session, trade, by_tg_id, "undo a trade")
     if trade.status != STATUS_COMPLETED:
         raise AuctionError(f"Trade #{trade.id} is not a completed trade.")
     now = now or datetime.utcnow()
