@@ -19,7 +19,7 @@ Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script
 
 **Checked on PostgreSQL 16:** 11 threads for 38 seconds (owners picking, letting go, prices, two clocks, an admin undoing and pausing): no deadlock, no coach in two clubs, no purse below zero, every turn logged once, slowest 0.27 s. A read outside the lock can see the draft and the deals of two moments (READ COMMITTED); the screens put that right at the next look, changes are not affected.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto`, each file alone: `test_club_coaches.py` 27 passed, `test_club_coaches_hq.py` 13, `test_dynamics_admin_web.py` 10. The wide run (190 files) on the commit before this one is still going.
+**Tests:** `python -m pytest -q --asyncio-mode=auto`, each file alone: `test_club_coaches.py` 28 passed, `test_club_coaches_hq.py` 13, `test_dynamics_admin_web.py` 10. The wide run (190 files) on the commit before this one is still going.
 
 **Known, not from this work:** the 21 failures in 12 files listed in the entry below fail on `main` too.
 

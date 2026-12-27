@@ -5,6 +5,7 @@ import random
 from types import SimpleNamespace as N
 
 import pytest
+from sqlalchemy import text
 
 from test_team_sheet import empty, world  # noqa: F401  (fixtures)
 from models import TournamentClubDeal as Deal, TournamentCoach, TournamentCoachDraft, TournamentDynamicsConfig, TournamentMatch as F, TournamentTeam
@@ -391,3 +392,22 @@ def test_other_tournaments_feel_nothing(world):  # noqa: F811
     assert C.for_match(world.db, world.tour.id, world.team.id) is None and C.after_match(world.db, world.tour, world.team, []) == [] and C.ticking(world.db) == []
     with pytest.raises(C.Refused, match="doesn't use"):
         C.pick(world.tour, world.team.id, 1)
+
+
+def test_a_team_that_is_removed_leaves_the_draft_too(clubs):
+    clubs.start()
+    first = clubs.now().order[0]
+    C.pick(clubs.tour, first, clubs.coach("Stephen Fleming").id)
+    C.sign_sponsor(clubs.tour, first, "safe")
+    clubs.db.execute(text("PRAGMA foreign_keys=ON"))
+    for game in clubs.db.query(F).filter(F.tournament_id == clubs.tour.id, (F.team1_id == first) | (F.team2_id == first)):
+        clubs.db.delete(game)
+    clubs.db.flush()
+    clubs.db.execute(text("DELETE FROM tournament_club_deals WHERE tournament_team_id = :t"), dict(t=first))
+    clubs.db.execute(text("DELETE FROM tournament_teams WHERE id = :t"), dict(t=first))
+    clubs.db.commit()
+    while (w := clubs.now()).draft.status == "live":
+        C.board(clubs.db, clubs.tour)
+        assert C.on_turn(w) != first
+        C.skip(clubs.tour, C.on_turn(w))
+    assert first not in clubs.now().clubs and "Stephen Fleming" in {c.name for c in clubs.now().coaches.values()}
