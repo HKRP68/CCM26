@@ -363,7 +363,7 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .turf i{position:absolute;height:2px;background:#3a2410;opacity:.72;border-radius:1px}.turf.damp{filter:brightness(.74) saturate(1.2)}.pitch.resting .turf{opacity:.45}
 .jobs{display:flex;flex-wrap:wrap;gap:6px}.jobs .btn{min-height:44px;padding:0 14px}
 .kinds{display:grid;gap:10px;margin:12px 0}.kind{display:grid;gap:4px}.kind span{font:italic 700 17px/1 var(--big);text-transform:uppercase;color:var(--accent)}.kind select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:4px;background:var(--panel-2);color:var(--ink);padding:0 10px;font-size:16px}
-.games{display:grid;gap:8px}.game p .icon{width:15px;height:15px;vertical-align:-2px}.slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:10px}
+.games{display:grid;gap:8px}.games .panel{margin:0}.game p .icon{width:15px;height:15px;vertical-align:-2px}.slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:10px}
 .slot{display:grid;gap:3px;justify-items:center;align-content:center;min-height:54px;padding:6px 3px;border-radius:3px;background:var(--panel-2);text-align:center}.slot b{font:italic 800 17px/1.05 var(--big);text-transform:uppercase}.slot small{font-size:12px;color:var(--ink-2)}
 .slot.on{background:var(--strip);color:var(--navy)}.slot.on small{color:var(--navy)}.slot:disabled{opacity:.6}
 .ground .pitches+.note,.ground .block+.note{margin-bottom:22px}

@@ -227,11 +227,11 @@ def helps(kind, wear, damp=False):
     """Who likes this pitch now, in a few words."""
     from engine.pitch_registry import profile
     who = profile(kind).favours
-    said = {"Pace": "fast bowlers", "Spin": "spinners", "Batting": "batters"}.get(who, "both")
+    said = {"Pace": "fast bowlers", "Spin": "spinners", "Batting": "batters"}.get(who, "batters and bowlers alike")
     if damp:
         said = "fast bowlers" if who != "Spin" else "spinners, and fast bowlers while it is damp"
     elif wear >= 50 and who != "Spin":
-        said = {"both": "spinners a little", "batters": "batters, and spinners now"}.get(said, f"{said}, and spinners now")
+        said = {"batters and bowlers alike": "spinners a little", "batters": "batters, and spinners now"}.get(said, f"{said}, and spinners now")
     return said
 
 

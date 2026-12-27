@@ -9,7 +9,7 @@
   /* The pitch from above: its soil, two creases, and more cracks the more it is worn. */
   function art(p) {
     const cracks = Array.from({ length: Math.round(p.wear / 7) }, (_, n) => { const at = (n * 37 + p.slot * 53) % 100, down = (n * 61 + p.slot * 29) % 100;
-      return h("i", { style: { left: 8 + at * .74 + "%", top: 8 + down * .78 + "%", width: 10 + (n * 7) % 16 + "px", transform: `rotate(${(n * 47 + p.slot * 31) % 180 - 90}deg)` } }); });
+      return h("i", { style: { left: 17 + at * .42 + "%", top: 8 + down * .78 + "%", width: 10 + (n * 7) % 16 + "px", transform: `rotate(${(n * 47 + p.slot * 31) % 180 - 90}deg)` } }); });
     return h("div", { class: "turf" + (p.damp ? " damp" : ""), "aria-hidden": "true", style: { "--soil": SOIL[p.type] || "#b5a26c" } }, cracks);
   }
   function card(p, under) {
@@ -60,7 +60,7 @@
           h("div", { class: "actions" }, h("button", { type: "button", class: "btn", disabled: busy || twice || (!changed && board.chosen), onclick: () => send({ types: kinds }, "Pitches saved") }, busy ? "Saving…" : twice ? "Choose three different types" : changed || !board.chosen ? "Save pitches" : "Saved")))),
         section("Pitches", null, h("div", { class: "pitches" }, board.pitches.map((p) => card(p, jobs(p))))),
         h("p", { class: "note" }, h("b", null, "Groundstaff. "), job),
-        board.matches.length > 0 && section("Which pitch for which match", null, h("div", { class: "games" }, board.matches.map(game)), note("Your opponent sees your choice. It can't change once both captains are told, before the toss.")),
+        board.matches.length > 0 && section("Your home matches", null, h("div", { class: "games" }, board.matches.map(game)), note("Your opponent sees your choice. It can't change once both captains are told, before the toss.")),
       ].flat().filter(Boolean));
       if (at) { const again = box.querySelector(`[data-at="${at}"]`); if (again) again.focus({ preventScroll: true }); }
     }

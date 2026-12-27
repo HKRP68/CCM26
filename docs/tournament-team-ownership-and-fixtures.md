@@ -67,8 +67,9 @@ them is the tournament's `pitch_mode`:
 | `host` | home side only | the pitch picker, as before |
 | `fixture` | a random surface per fixture | the pitch, announced — no picker |
 | `home` | the **home team's** `home_pitch`, random where none is declared | the same |
+| `ground` | home side only; the pitch is one of the **home team's three**, settled by `services/home_ground.take` just before the toss | the pitch and how worn it is ([rules](stats-bot.md#your-home-ground)) |
 
-In the two fixed modes setup skips the pitch step entirely: the surface is
+In the fixed modes setup skips the pitch step entirely: the surface is
 announced with its full Pitch Report and the draft goes straight to Playing XI
 selection. The guest keeps their **❌ Deny Match** button — it moves onto the
 announcement card, which is where it used to live.

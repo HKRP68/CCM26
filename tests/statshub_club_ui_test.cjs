@@ -13,7 +13,7 @@ global.HQ = { h, icon: () => null, tid: ov.tournament.id, mine: null, news: "on"
   matchRow: (f) => h("a", null, String(f.id || f.no)), fixture: (f) => ({ ...f, no: f.match_no, t1: f.team1, t2: f.team2, home: f.home_team_id, day: f.day_night }), ordinal: (n) => n + ".", plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`,
   grid: (cols, rows) => h("table", null, rows.map((r) => cols.map((c) => c[1](r)))), vs: (name, a, b) => h("div", null, name, String(a), String(b)), toast: () => {}, choose: async (x) => x,
   charts: { legend: () => null, lines: (part) => { lines.push(part); return null; } } };
-require("../static/statshub/sheet.js"); require("../static/statshub/club.js");
+require("../static/statshub/sheet.js"); require("../static/statshub/ground.js"); require("../static/statshub/club.js");
 (async () => {
   const route = { args: [] }, ownPage = () => HQ.pages.club(route, ov);
   assert.equal((await ownPage()).props.class, "sk tall");                      // still asking who this is

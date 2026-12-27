@@ -200,6 +200,31 @@ class DynamicsAdminWebTests(unittest.TestCase):
             self.session.expire_all()
             self.assertEqual(self.session.get(Tournament, self.tour.id).team_sheets_enabled, on == "1")
 
+    def test_home_grounds_are_switched_on_and_set_here(self):
+        from models import Tournament, TournamentTeam
+        from services import home_ground
+        team = TournamentTeam(tournament_id=self.tour.id, name="Alpha <1>")
+        self.session.add(team)
+        self.session.commit()
+        where = f"/tournaments/{self.tour.id}"
+        self.assertNotIn('id="home-grounds"', self.client.get(where).get_data(as_text=True))
+        self.client.post(where, data={"action": "save_settings", "name": self.tour.name, "pitch_mode": "ground"})
+        self.session.expire_all()
+        page = self.client.get(where).get_data(as_text=True)
+        self.assertIn('id="home-grounds"', page)
+        self.assertIn('<option value="ground" selected>', page)
+        self.assertIn("Alpha &lt;1&gt;", page)
+
+        def kinds():
+            self.session.expire_all()
+            return [p.type for p in home_ground.pitches(self.session, self.session.get(Tournament, self.tour.id), self.session.get(TournamentTeam, team.id))]
+        before = kinds()
+        for team_id, chosen in ((team.id, ["Dry", "Dry", "Flat"]), (10 ** 6, ["Dry", "Green", "Flat"]), ("x", ["Dry", "Green", "Flat"])):
+            self.assertEqual(200, self.client.post(where, data={"action": "set_home_pitches", "team": team_id, "kind": chosen}, follow_redirects=True).status_code)
+            self.assertEqual(before, kinds())
+        self.client.post(where, data={"action": "set_home_pitches", "team": team.id, "kind": ["Dry", "Green", "Flat"]})
+        self.assertEqual(["Dry", "Green", "Flat"], kinds())
+
     def save(self, **fields):
         data = {"action": "save_dynamics"}
         data.update(fields)

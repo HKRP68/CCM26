@@ -11,13 +11,19 @@
 - `services/tournament_controlled_sim.py`, `tournament_service.py`: simulated matches wear pitches too; reset and undo.
 - `services/stats_hub/dbcache.py` (`wrote`, `_tell`): what Stats HQ itself writes counts at once. Before, an owner who saved a team could be shown the old one for some seconds on PostgreSQL.
 
-**Done, step 2 (screens, being checked):** Stats HQ `/ground` (`handlers/stats_club.py`), Mini App `static/statshub/ground.js` + `/api/me/ground/T/TEAM`, owner messages, website section "Home grounds", picture `services/s7/pitch.py`.
+**Done, step 2 (screens, website, picture, docs):**
+- Stats HQ bot: `/ground` and its buttons (`handlers/stats_club.py`; `gr:` callbacks edit the same message), `/start ground`. Mini App: `static/statshub/ground.js`, `/api/me/ground/T/TEAM` in `services/stats_hub/web.py` (shares `owned()` with the Playing XI editor), a reminder on My club, public pitches on a team's page.
+- `services/stats_hub/owner_news.py` (`_ground`): the owner is told when a pitch became worn or crumbling and what there is to do.
+- Website: Pitch setting "Home grounds" (`templates/admin_tournaments.html`, `admin_tournament_detail.html`), section "Home grounds" with each team's types, action `set_home_pitches` in `admin.py`.
+- Picture: `services/s7/pitch.py`, sent in the background by `handlers/named_teams.pitch_report` after the pitch is told, before the toss. The match never waits for it.
+- Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`, `docs/tournament-team-ownership-and-fixtures.md`.
+- Tests: `tests/test_home_ground_hq.py`, `tests/statshub_ground_ui_test.cjs`, one in `tests/test_dynamics_admin_web.py`; `test_s7_graphics.py` counts one more preview picture.
 
 **Measured** (700 full matches each, same seeds, `tools/pitch_calibration` with the hook): wear 95% lowers a first innings by 9 to 10 runs (5-6%) and the chase win rate by 0 to 3.5 points (one standard error is 1.9). A watered Green pitch: no change in totals.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed. The 80 test files that touch schedules, pitches or simulation, each file alone: no new failures. These fail the same on `main` (checked in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_chase_model` 1, `test_event_studio` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2; known before: `test_concussion_substitute` 2, `test_webapp_tournament` 1.
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed; `tests/test_home_ground_hq.py`: 18 passed; `tests/test_dynamics_admin_web.py`: 9 passed. The 80 test files that touch schedules, pitches or simulation, each file alone: no new failures. These fail the same on `main` (checked in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_chase_model` 1, `test_event_studio` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2; known before: `test_concussion_substitute` 2, `test_webapp_tournament` 1.
 
-**Next step:** tests for the Stats HQ side (`tests/test_home_ground_hq.py`), look at the Mini App screen in a browser, docs (`docs/stats-bot.md`, `BOT_COMMANDS.md`), then ask the user about a pull request. Deploy the main bot first (it makes the columns), then Stats HQ.
+**Next step:** finish the wide test run, each file alone, against `main`; then ask the user about a pull request. Deploy the main bot first (it makes the columns), then Stats HQ.
 
 ## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)
 
