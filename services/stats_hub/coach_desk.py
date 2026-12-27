@@ -205,17 +205,31 @@ class CoachDesk:
         self.chats, self.private, self.clock = tuple(chats), private, clock
         self.done, self.wait, self.reported = {}, {}, None
 
+    #: What the pitch draft does its own way (``pitch_desk``).
+    rules, page, button, reported_too = C, "coaches", "Coaches in Stats HQ", True
+    drafts, find = staticmethod(_drafts), staticmethod(_look)
+
+    @staticmethod
+    def rows(w):
+        from handlers import stats_coaches
+        return stats_coaches.turn_rows(w)
+
+    @staticmethod
+    def ask(w):
+        """``(key, words)`` for the people whose turn it is."""
+        return f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", clock(w)
+
     async def look(self, context):
         """The job. Never raises: the next look tries again."""
         import database
         try:
-            drafts = await asyncio.to_thread(_drafts, database.engine)
+            drafts = await asyncio.to_thread(self.drafts, database.engine)
         except Exception as exc:
             logger.warning("Coach drafts could not be looked up (%s).", type(exc).__name__)
             return
         for tid, rev, status, ends_at, gone in drafts:
             try:
-                if (gone or status == "live" and ends_at and ends_at <= datetime.utcnow()) and await asyncio.to_thread(C.tick, tid):
+                if (gone or status == "live" and ends_at and ends_at <= datetime.utcnow()) and await asyncio.to_thread(self.rules.tick, tid):
                     rev = None
                 if rev is not None and self.done.get(tid) == rev or self.clock() < self.wait.get(tid, 0):
                     continue
@@ -228,7 +242,7 @@ class CoachDesk:
                 logger.exception("the coach draft of tournament %s could not be told", tid)
                 self.wait[tid] = self.clock() + AGAIN
 
-        if self.private and (self.reported is None or self.clock() - self.reported >= REPORTS):
+        if self.reported_too and self.private and (self.reported is None or self.clock() - self.reported >= REPORTS):
             self.reported = self.clock()
             try:
                 await self.reports(context)
@@ -280,11 +294,11 @@ class CoachDesk:
         """Tell what is new. Returns the ``(draft, rev)`` that everyone now knows, or None to try again."""
         import database
         engine, fine = database.engine, True
-        found = await asyncio.to_thread(_look, tid, lambda session, tour, w: (w, tour.announce_chat_id))
+        found = await asyncio.to_thread(self.find, tid, lambda session, tour, w: (w, tour.announce_chat_id))
         if not found:
             return -1
         w, group = found
-        if w.draft.status == "live" and C.on_turn(w) is None:
+        if w.draft.status == "live" and self.rules.on_turn(w) is None:
             return None         # removed this moment: the next look moves on
         if w.draft.status == "live" and self.private:
             fine = await self._owners(context, engine, tid, w)
@@ -350,10 +364,9 @@ class CoachDesk:
         """``w``: with the buttons of the turn."""
         import io
         from telegram import InlineKeyboardMarkup
-        from handlers import stats_coaches
         from handlers.stats_bot import link_button
-        rows = stats_coaches.turn_rows(w) if w else ()
-        button = link_button(context, SimpleNamespace(type="private" if str(chat).isdigit() else "channel"), "Open the draft" if w else "Coaches in Stats HQ", f"/t/{tid}/coaches")
+        rows = self.rows(w) if w else ()
+        button = link_button(context, SimpleNamespace(type="private" if str(chat).isdigit() else "channel"), "Open the draft" if w else self.button, f"/t/{tid}/{self.page}")
         markup = InlineKeyboardMarkup([*rows, *([[button]] if button else [])]) if rows or button else None
         chat = int(chat) if str(chat).lstrip("-").isdigit() else chat
         if pictures:
@@ -363,8 +376,8 @@ class CoachDesk:
 
     async def _owners(self, context, engine, tid, w):
         """The people whose turn it is, or whose offer was just beaten, each once."""
-        fine, key = True, f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
-        asked = w.bid.q if w.bid else C.on_turn(w)
+        fine, (key, words) = True, self.ask(w)
+        asked = w.bid.q if w.bid else self.rules.on_turn(w)
         for person in club.people(w.clubs[asked].team) if asked in w.clubs else ():
             note, told = await self._mine(engine, tid, key, person)
             fine = fine and told
@@ -372,7 +385,7 @@ class CoachDesk:
                 continue
             error = None
             try:
-                await self._send(context, str(person), [], clock(w), tid, w)
+                await self._send(context, str(person), [], words, tid, w)
             except Exception as exc:
                 error = await self._failed(person, exc)
                 fine = fine and (error is None or "started" in error)

@@ -318,7 +318,7 @@ def test_what_the_captains_were_told_is_what_they_play_on(ground):
     told = G.take(ground.db, ground.tour, first)
     ground.db.commit()
     ground.play(second)                                         # another match on the same pitch ends before the toss
-    G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Green", "Flat"], force=True)
+    G.set_types(ground.db, ground.tour, ground.team, ["Bouncy", "Green", "Flat"], force=True)
     ground.db.expire_all()
     first.status = "live"
     assert G.take(ground.db, ground.tour, first) == told and (first.ground_wear, first.pitch_type) == (0, "Dry")
@@ -335,7 +335,7 @@ def test_a_result_typed_in_by_an_admin_wears_the_pitch_too(ground):
     ground.db.commit()
     assert first.ground_slot == 0 and first.pitch_type == "Dry" and ground.now()[0].wear == G.wears("Dry")
     with pytest.raises(G.Refused, match="can't change any more"):
-        G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Hard", "Even"])
+        G.set_types(ground.db, ground.tour, ground.team, ["Bouncy", "Hard", "Even"])
     TS.record_manual_result(ground.db, second.id, inn1_runs=0, inn1_wickets=0, inn1_overs="0", inn2_runs=0, inn2_wickets=0, inn2_overs="0", winner_slot="1")
     ground.db.commit()
     assert second.ground_slot is None and not ground.now()[1].wear          # a walkover
@@ -370,7 +370,7 @@ def test_what_is_said_about_an_announced_match_is_what_was_announced(ground):
     G.take(ground.db, ground.tour, first)
     ground.db.commit()
     ground.play(second)
-    G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Green", "Flat"], force=True)
+    G.set_types(ground.db, ground.tour, ground.team, ["Bouncy", "Green", "Flat"], force=True)
     ground.db.expire_all()
     assert G.condition(ground.db, ground.tour, first) == ""             # told: fresh
     row = G.board(ground.db, ground.tour, ground.team)["matches"][0]

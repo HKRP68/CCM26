@@ -903,8 +903,9 @@ def register(application):
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))
-    from handlers import stats_club, stats_coaches, stats_commands, stats_reports
+    from handlers import stats_club, stats_coaches, stats_commands, stats_pitches, stats_reports
     stats_club.register(application)
     stats_coaches.register(application)
+    stats_pitches.register(application)
     stats_reports.register(application)
     stats_commands.register(application)

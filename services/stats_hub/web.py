@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "ground", "coaches", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "ground", "pitches", "coaches", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -351,12 +351,16 @@ def create_app(token=None, health=None, bot=None):
     @app.route("/api/me/ground/<int:tid>/<int:team_id>", methods=["GET", "POST"])
     def my_ground(tid, team_id):
         """The three pitches of a team the viewer runs: their types, the next matches and the groundstaff."""
-        from services import home_ground
+        from services import home_ground, pitch_draft
         from services.stats_hub import club
 
         def change(session, tour, team, asked, user):
             if "types" in asked:
                 home_ground.set_types(session, tour, team, asked["types"], only=user)
+            elif "pick" in asked:
+                pitch_draft.pick(tour, team.id, asked["pick"], only=user, turn=asked.get("turn"))
+            elif "new" in asked:
+                pitch_draft.relay(tour, team.id, asked.get("slot"), asked["new"], by=user, only=user, cost=asked.get("cost"))
             elif "job" in asked:
                 home_ground.work(session, tour, team, asked.get("slot"), asked["job"], by=user, only=user, after=asked.get("after"))
             else:
@@ -389,6 +393,8 @@ def create_app(token=None, health=None, bot=None):
                 C.let_go(tour, team.id, coach, by=user, only=user)
             elif what == "sponsor":
                 C.sign_sponsor(tour, team.id, asked.get("sponsor"), by=user, only=user)
+            elif what == "seats":
+                C.add_seats(tour, team.id, by=user, only=user, seats=asked.get("seats"))
             elif what == "ticket":
                 C.set_ticket(tour, team.id, asked.get("price"), by=user, only=user)
             else:
@@ -405,6 +411,13 @@ def create_app(token=None, health=None, bot=None):
         from services import club_coaches
         from services.stats_hub import book
         return answer(lambda session: club_coaches.board(session, book.visible(session, tid)), personal=True)
+
+    @app.get("/api/t/<int:tid>/pitches")
+    def pitches(tid):
+        """The pitch draft. Never kept, as above."""
+        from services import pitch_draft
+        from services.stats_hub import book
+        return answer(lambda session: pitch_draft.board(session, book.visible(session, tid)), personal=True)
 
     @app.get("/api/t/<int:tid>")
     def overview(tid):

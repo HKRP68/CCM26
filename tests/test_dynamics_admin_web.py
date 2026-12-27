@@ -225,8 +225,39 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.client.post(where, data={"action": "set_home_pitches", "team": team.id, "kind": ["Dry", "Green", "Flat"]})
         self.assertEqual(["Dry", "Green", "Flat"], kinds())
         self.client.post(where, data={"action": "set_home_pitches", "team": team.id, "kind": ["Dead", "Green", "Flat"]})
-        self.assertEqual(["Dead", "Green", "Flat"], kinds())
+        self.assertEqual(["Dry", "Green", "Flat"], kinds())                 # not offered any more
+        self.session.get(TournamentTeam, team.id).ground_pitches_json = '["Dead", "Green", "Flat"]'
+        self.session.commit()
+        self.client.post(where, data={"action": "set_home_pitches", "team": team.id, "kind": ["Dead", "Green", "Hard"]})
+        self.assertEqual(["Dead", "Green", "Hard"], kinds())
         self.assertIn("<option selected>Dead</option>", self.client.get(where).get_data(as_text=True))        # so that saving again keeps it
+
+    def test_the_pitch_draft_is_run_from_here(self):
+        from models import Tournament, TournamentTeam
+        from services import pitch_draft as P
+        self.session.get(Tournament, self.tour.id).pitch_mode = "ground"
+        self.session.add_all([TournamentTeam(tournament_id=self.tour.id, name=n, owner_tg_id=i) for i, n in enumerate(("Alpha", "Bravo"), 1)])
+        self.session.commit()
+        where = f"/tournaments/{self.tour.id}"
+
+        def do(what, **more):
+            reply = self.client.post(where, data={"action": "pitch_draft", "do": what, **more}, follow_redirects=True)
+            self.assertEqual(200, reply.status_code)
+            self.session.expire_all()
+            return reply.get_data(as_text=True)
+        self.assertIn("Start the pitch draft", self.client.get(where).get_data(as_text=True))
+        self.assertIn("Not done", do("start", seconds="3"))
+        page = do("start", seconds="60")
+        self.assertIn("has started", page)
+        self.assertIn("to choose", page)
+        P.pick(self.session.get(Tournament, self.tour.id), P.on_turn(P.world(self.session, self.tour.id)), "Green")
+        self.assertIn("is paused", do("pause"))
+        self.assertIn("was taken back", do("undo"))
+        self.assertIn("goes on", do("resume"))
+        page = do("finish")
+        self.assertIn("Every team has three pitches", page)
+        self.assertIn("Spare now: Dusty", page)
+        self.assertIn("Draft again", page)
 
     def test_clubs_and_coaches_are_run_from_here(self):
         from models import Tournament, TournamentCoach, TournamentDynamicsConfig, TournamentTeam

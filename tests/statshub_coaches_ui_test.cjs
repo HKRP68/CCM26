@@ -36,11 +36,15 @@ assert.ok(text(line).includes(mine.state.words) && JSON.stringify(line).includes
   /* A new season before the draft: who stayed, and a sponsor that can still be changed. */
   hook = () => null;
   const offer = { key: "safe", title: "Safe", name: "Crease Line Cement", match: 5e5, win: 0, playoff: 0, about: "" };
-  const own = { over: false, team: 1, purse: 1e8, fees: 21e5, gate: null, ticket: 100, tickets: [100], sponsor: { name: "Toss Up Games", match: 3e5, win: 0, playoff: 1e7 }, offers: [offer], played: 0, targets: [], wishes: [], can: [], book: [],
+  const own = { over: false, team: 1, purse: 1e8, fees: 21e5, gate: null, ticket: 100, tickets: [100], sponsor: { name: "Toss Up Games", match: 3e5, win: 0, playoff: 1e7 }, offers: [offer], played: 0, targets: [], wishes: [], can: [], book: [], seats: { now: 45000, more: 5000, price: 4e6, most: 60000, brings: 312500 },
     staff: [{ id: 5, name: "Stephen Fleming", kind: "head", stars: 3, fee: 21e5, owed: 0, kept: true }] };
-  const drawn = (mine) => { const page = { replaceChildren(...kids) { this.kids = kids; } }; hook = (tag, attrs) => attrs && attrs.class === "coaches" ? page : null; HQ.coaches.screen({ ...board, status: "setup", mine }, { id: 1 }, { tournament: { id: 1 } }); return text(page); };
+  const drawn = (mine, more) => { const page = { replaceChildren(...kids) { this.kids = kids; } }; hook = (tag, attrs) => attrs && attrs.class === "coaches" ? page : null; HQ.coaches.screen({ ...board, status: "setup", mine, ...more }, { id: 1 }, { tournament: { id: 1 } }); return text(page); };
   const early = drawn(own);
   for (const words of ["stay with you", "stayed from last season", "Let go", "Toss Up Games", "Take this offer"]) assert.ok(early.includes(words), words);
+  assert.ok(early.includes("45,000 seats") && early.includes("cost 40 lakh") && early.includes("about 3 lakh more"), early);
+  const wanted = { id: 5, name: "Stephen Fleming", kind: "head", stars: 3, price: 4e7, fee: 21e5, team: null };
+  const bid = drawn({ ...own, counter: { no: null, left: 2 } }, { status: "live", counter: 20, turn: { team: 1, round: 1, pick: 1, no: 0, next: [] }, coaches: [wanted], bid: { n: 3, coach: 5, price: 5e7, team: 2, by: 2, least: 525e5 } });
+  assert.ok(bid.includes("5 Cr for Stephen Fleming") && bid.includes("At least 5.25 Cr") && bid.includes("2 more picks"), bid);
   const played = drawn({ ...own, offers: [] });
   assert.ok(played.includes("Toss Up Games") && !played.includes("Take this offer") && !played.includes("still change"));
   console.log("coaches: ok");
