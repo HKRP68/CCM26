@@ -283,10 +283,13 @@ class _Change:
 
     def __enter__(self):
         import database
+        from models import Tournament
         d = _tables().draft
         self.begun = database.engine.begin()
         self.db = self.begun.__enter__()
         try:
+            # The tournament first, as recording a result does: the other way round the two wait for each other.
+            self.db.execute(select(Tournament.id).where(Tournament.id == self.tour_id).with_for_update()).first()
             self.db.execute(select(d.c.tournament_id).where(d.c.tournament_id == self.tour_id).with_for_update()).first()
             self.look()
             if self.w is None:
@@ -309,6 +312,15 @@ class _Change:
 
     def deal(self, team_id, what, **values):
         self.db.execute(_tables().deal.insert().values(tournament_id=self.tour_id, tournament_team_id=team_id, what=what, at=datetime.utcnow(), **values))
+
+    def moods(self, off=False):
+        """Fees that count as paid now, or coaches that never came, change what earlier matches did
+        to morale: fold it again, saved together with the change itself."""
+        from sqlalchemy.orm import Session
+        from services import tournament_dynamics
+        with Session(bind=self.db, join_transaction_mode="rollback_only") as session:
+            tournament_dynamics.refresh_morale(session, self.tour_id, off)
+            session.commit()        # into this transaction, which goes on
 
 
 def _team(c, team_id, only):
@@ -351,18 +363,12 @@ def options_ids(w, team_id):
 
 # ── The draft ────────────────────────────────────────────────────────
 
-def first_rev(created_at):
-    """Where ``rev`` starts: above every earlier draft of the tournament, whose posts are still noted."""
-    return max(0, int((created_at - datetime(2026, 1, 1)).total_seconds()))
-
-
 def open_for(session, tour, *, grant=GRANT, seconds=SECONDS):
     """Switch it on: the catalogue, and what each club had left. The caller commits."""
     from models import TournamentCoach, TournamentCoachDraft, TournamentTeam
     if draft_of(session, tour.id) is not None:
         raise Refused("Coaches are on already.")
-    now = datetime.utcnow()
-    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, turn=0, rev=first_rev(now), created_at=now))
+    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, turn=0, rev=0, created_at=datetime.utcnow()))
     for kind, by_stars in NAMES.items():
         for stars, names in enumerate(by_stars, 1):
             price, fee = cost(kind, stars)
@@ -539,6 +545,7 @@ def undo(tour):
             raise Refused("Clubs have signed, paid or let go of coaches since the draft, so its picks can't be taken back.")
         c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn == last["n"]))
         c.set(status="paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None)
+        c.moods()
 
 
 def finish(tour):
@@ -655,6 +662,7 @@ def settings(tour, *, grant, seconds, purses):
         poor = next((club.team.name for club in c.w.clubs.values() if club.purse < 0), None)
         if poor and c.w.draft.status != "setup":
             raise Refused(f"{poor} has already spent more than that.")
+        c.moods()
 
 
 def _checked(name, kind, stars, price, fee):
@@ -842,13 +850,6 @@ def _amount(form, name, unit):
         raise Refused("Type amounts as numbers, such as 2.5.") from None
 
 
-def _moods_again(session, tour, off=False):
-    """Fees that count as paid now, or coaches that never came, change what earlier matches did to morale."""
-    from services import tournament_dynamics
-    session.expire_all()
-    tournament_dynamics.refresh_morale(session, tour.id, off)
-
-
 def from_website(session, tour, form):
     """One of the buttons of the section. Returns what to say."""
     what = form.get("do")
@@ -859,17 +860,14 @@ def from_website(session, tour, form):
     if what == "off":
         with _Change(tour.id) as c:
             close(c.db, tour)
-        _moods_again(session, tour, True)
+            c.moods(off=True)
         return "Clubs and coaches are off."
     if what in ("start", "pause", "resume", "undo", "finish"):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
-        if what == "undo":
-            _moods_again(session, tour)
         return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
     if what == "settings":
         settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")),
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
-        _moods_again(session, tour)
         return "Purses saved."
     if what == "coach":
         if form.get("remove"):

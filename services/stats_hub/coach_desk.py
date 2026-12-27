@@ -36,15 +36,20 @@ def _team(w, team_id):
     return escape(found.team.name) if found else "A club"
 
 
+def _born(w):
+    """Tells this draft from an earlier one of the tournament, which was switched off since."""
+    return f"{w.draft.created_at:%y%m%d%H%M%S%f}"
+
+
 def _mark(w):
-    """What the group knows after a post: ``hq:coach:REV:STATUS:TURN``."""
-    return f"hq:coach:{w.draft.rev}:{w.draft.status}:{w.draft.turn}"
+    """What the group knows after a post: ``hq:coach:DRAFT:REV:STATUS:TURN``."""
+    return f"hq:coach:{_born(w)}:{w.draft.rev}:{w.draft.status}:{w.draft.turn}"
 
 
 def _last(posted, w):
-    """What the group heard last of this draft; an earlier one, switched off since, had a lower ``rev``."""
+    """``(rev, status, turn)`` the group heard last of this draft, or None."""
     marks = [key.split(":") for key in posted if key.startswith("hq:coach:")]
-    return max(((int(m[2]), m[3], int(m[4])) for m in marks if int(m[2]) >= C.first_rev(w.draft.created_at)), default=None)
+    return max(((int(m[3]), m[4], int(m[5])) for m in marks if m[2] == _born(w)), default=None)
 
 
 def clock(w, names=None):
@@ -143,12 +148,12 @@ def staff_picture(session, tour, w):
 # ── The job ──────────────────────────────────────────────────────────
 
 def _drafts(engine):
-    """``[(tournament, rev, status, end of the pick, whether the team on the clock was removed)]``"""
+    """``[(tournament, (draft, rev), status, end of the pick, whether the team on the clock was removed)]``"""
     from models import TournamentCoachDraft
     d = TournamentCoachDraft.__table__
     with engine.connect() as db:
-        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.rev, d.c.status, d.c.ends_at).where(d.c.status != "setup")).all()
-        return [(r.tournament_id, r.rev, r.status, r.ends_at, r.status == "live" and C.on_turn(C.world(db, r.tournament_id)) is None) for r in rows]
+        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.created_at, d.c.rev, d.c.status, d.c.ends_at).where(d.c.status != "setup")).all()
+        return [(r.tournament_id, (r.created_at, r.rev), r.status, r.ends_at, r.status == "live" and C.on_turn(C.world(db, r.tournament_id)) is None) for r in rows]
 
 
 def _look(tournament_id, view):
@@ -249,7 +254,7 @@ class CoachDesk:
         return None if A._maybe_sent(exc) else type(exc).__name__
 
     async def post(self, context, tid):
-        """Tell what is new. Returns the ``rev`` that everyone now knows, or None to try again."""
+        """Tell what is new. Returns the ``(draft, rev)`` that everyone now knows, or None to try again."""
         import database
         engine, fine = database.engine, True
         found = await asyncio.to_thread(_look, tid, lambda session, tour, w: (w, tour.announce_chat_id))
@@ -276,7 +281,7 @@ class CoachDesk:
                         error, fine = f"{type(exc).__name__}: {exc}", False
                         logger.error("The coach draft could not be posted to %s (%s).", chat, error)
                 await asyncio.to_thread(A._finish, engine, note, "", (), error)
-        return w.draft.rev if fine else None
+        return (w.draft.created_at, w.draft.rev) if fine else None
 
     def _due(self, tid, w, out):
         said = news(w, _last(out, w))

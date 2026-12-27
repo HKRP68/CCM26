@@ -251,7 +251,7 @@ def test_a_post_someone_else_is_sending_is_looked_at_again(clubs, desk):  # noqa
     assert note and desk.now()[0] == [] and clubs.tour.id not in desk.done
     A._finish(database.engine, note, error="gone")
     desk.wait.clear()
-    assert len(desk.now()[0]) == 1 and desk.done[clubs.tour.id] == clubs.now().draft.rev
+    assert len(desk.now()[0]) == 1 and desk.done[clubs.tour.id][1] == clubs.now().draft.rev
     C.skip(clubs.tour, clubs.team.id)
     until_mine(clubs)
     w = clubs.now()
@@ -282,13 +282,9 @@ def test_a_new_draft_after_switching_off_is_told_from_the_start(clubs, desk):  #
         C.skip(clubs.tour, C.on_turn(clubs.now()))
     desk.now()
     C.from_website(clubs.db, clubs.tour, dict(do="off"))
-    clubs.db.query(Draft).delete()
-    clubs.db.commit()
     C.open_for(clubs.db, clubs.tour)
-    later = datetime.utcnow() + timedelta(minutes=1)
-    clubs.db.query(Draft).update(dict(created_at=later, rev=C.first_rev(later)))
     clubs.db.commit()
-    clubs.start()
+    clubs.start()                                           # at once, so with the numbers the old one had
     (post,), _ = desk.now()
     assert "coach draft is on" in post[1] and "taken back" not in post[1]
 

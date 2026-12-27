@@ -460,7 +460,20 @@ def test_a_coach_who_is_removed_leaves_the_lists(clubs):
     C.wish(clubs.tour, clubs.team.id, [pant])
 
 
-def test_morale_follows_what_an_admin_changes(clubs):
+def test_taking_a_pick_back_gives_the_morale_back(clubs):
+    clubs.draft("Stephen Fleming")
+    clubs.db.query(Deal).filter_by(what="sign", tournament_team_id=clubs.team.id).update(dict(fee=9 * CR, price=14 * CR))
+    clubs.db.commit()
+    game = clubs.play()
+    morale = lambda: (clubs.db.expire_all(), clubs.db.get(TournamentTeam, clubs.team.id).morale)[1]
+    angry = morale()
+    assert clubs.club().games[game.id]["unpaid"]
+    while clubs.club().staff:
+        C.from_website(clubs.db, clubs.tour, dict(do="undo"))
+    assert morale() == round(TD.fold_team(events(clubs), DEFAULTS, TD.coach_moods(clubs.db, clubs.team))[-1][1]) > angry
+
+
+def test_morale_follows_what_an_admin_changes(clubs, monkeypatch):
     clubs.draft("Stephen Fleming")
     clubs.db.query(Deal).filter_by(what="sign").update(dict(fee=9 * CR, price=14 * CR))
     clubs.db.commit()
@@ -478,6 +491,12 @@ def test_morale_follows_what_an_admin_changes(clubs):
     C.from_website(clubs.db, clubs.tour, dict(do="settings", grant="10", seconds="90"))
     clubs.db.commit()
     assert morale() == angry
+    for do in ("settings", "off"):                                                          # both are saved, or neither
+        with monkeypatch.context() as broken, pytest.raises(ZeroDivisionError):
+            broken.setattr(TD, "refresh_morale", lambda *a: 1 / 0)
+            C.from_website(clubs.db, clubs.tour, dict(do=do, grant="100", seconds="90"))
+        clubs.db.rollback()
+        assert clubs.now().draft.grant == 10 * CR and clubs.club().games[second.id]["unpaid"] and morale() == angry
     C.from_website(clubs.db, clubs.tour, dict(do="off"))
     clubs.db.commit()
     assert clubs.now() is None and morale() == round(TD.fold_team(events(clubs), DEFAULTS)[-1][1]) > angry
