@@ -102,6 +102,7 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
 | `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
 | `/ground` | For a team's owner: the three home pitches, how worn they are, buttons to pick one for the next home match and for the groundstaff |
+| `/coaches` | For a team's owner: purse, coaches, last crowd and the buttons to pick in the coach draft. In a group: every club |
 | `/spirit` | Morale, unity, captain and fans of every team |
 | `/teamnews on` · `/teamnews off` | The private messages after your matches |
 | `/compare Kohli v Rohit` | Two players side by side |
@@ -132,6 +133,20 @@ Only in tournaments whose Pitch setting is **Home grounds**. An admin switches i
 - Before the toss both captains are told the pitch and its condition, with a picture. From then on it is locked.
 - Playoffs, neutral matches and matches whose pitch an admin fixed on the schedule page are on a fresh pitch and wear nothing.
 - Taking a result back takes its wear back. A match whose pitch both captains were already told is still played on exactly that.
+
+### Clubs and coaches
+
+Only in tournaments where an admin turned on **Clubs and coaches** (the tournament's page on the website). It needs Team Management. Deploy the main bot, the website and Stats HQ first; an older main bot would play matches without the coaches.
+
+- **Purse**: what a team had left in the player auction or franchise draft, plus 10 crore for everyone. Without an auction the admin types it in. Both can be changed.
+- **The draft** runs in the tournament's group and in the Mini App. Six rounds. The smallest purse picks first and every round turns round. Head Coaches come first, then one each of Batting, Pace, Spin, Fielding and Mental. A pick takes 90 seconds unless the admin changes it.
+- When a club's time is up, the bot picks from the list its owner saved in the Mini App (tap the hearts), or passes. A club that let its time run out gets 20 seconds the next time. A club without an owner is passed over.
+- The admin can pause, go on, take back the last pick or end it. Afterwards any club can sign a coach who is free.
+- **Prices**: a Head Coach costs 1.5, 2.5 or 4 crore by stars and 9, 15 or 21 lakh for each home match. The others cost 50 lakh, 1 or 2 crore and 4, 7 or 10 lakh. The website lists all 81 coaches and can change, add or remove them until they are signed.
+- **Income**: a ground has 40,000 seats. About 25,000 fans come at a ticket price of 100, more after wins and in a home playoff, fewer at a higher price. The owner sets the price. Every match also brings 5 lakh of TV money. A walkover or an abandoned match brings nothing and costs nothing.
+- **Not paid**: a coach the purse can't cover gets angry. He helps no more, the team is slightly weaker and morale falls. The owner can pay what is owed at any time. If the next fee can't be paid either, he leaves, morale falls again, and the next match is harder.
+- **In a match**: with three stars, a Head Coach or a Batting Coach is worth about 3 wins in 100, a Pace Coach about 2, the others 1 to 2. All six with three stars beat a team without any in about 66 of 100 matches, but cost 14 crore. They count toward the same limit as morale and the captain, so no team can stack more than that.
+- Taking a result back takes its money back too.
 
 ### Your Playing XI before the match
 

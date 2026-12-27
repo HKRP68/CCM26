@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, caps, day, lineups, matchday, milestone, pitch, playoffs, summary
+from services.s7 import award, board, brand as B, caps, coach, day, lineups, matchday, milestone, pitch, playoffs, summary
 
 
 def _sides(sides):
@@ -150,6 +150,9 @@ def cards(sides=(), tournament="CMU Season 7"):
     yield "Player of the Match", award.draw(award_view(sides))
     yield "Orange Cap", caps.draw(caps_view("orange", sides, tournament))
     yield "Purple Cap", caps.draw(caps_view("purple", sides, tournament))
+    yield "Coach signed, with clubs and coaches", coach.signed_card(dict(
+        who=a, name="Stephen Fleming", kind="Head Coach", stars=3, under=f"{B.latin(tournament)}  ·  COACH DRAFT".upper(), right="ROUND 1, PICK 3",
+        facts=[("PRICE", "4 CR", ""), ("FEE, HOME MATCH", "21 L", ""), ("PURSE LEFT", "7.5 CR", ""), ("COACHES", "1 / 6", "")]))
     yield "Playoffs", playoffs.draw(bracket_view(sides, tournament))
     yield "Champions", playoffs.draw_champions(champions_view(sides))
 

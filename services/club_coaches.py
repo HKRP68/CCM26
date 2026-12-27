@@ -576,11 +576,11 @@ def set_ticket(tour, team_id, price, *, by=None, only=None):
 # ── What an admin does ───────────────────────────────────────────────
 
 def close(session, tour):
-    """Switch it off. Everything the clubs did with it goes too. The caller commits."""
-    from models import TournamentClubDeal, TournamentCoach, TournamentCoachDraft, TournamentTeam
-    for table in (TournamentClubDeal, TournamentCoach, TournamentCoachDraft):
-        session.query(table).filter_by(tournament_id=tour.id).delete(synchronize_session=False)
-    session.query(TournamentTeam).filter_by(tournament_id=tour.id).update(dict(club_purse=None, coach_wishes_json=None), synchronize_session=False)
+    """Switch it off. Everything the clubs did with it goes too. ``session``: or a connection."""
+    t = _tables()
+    for table in (t.deal, t.coach, t.draft):
+        session.execute(table.delete().where(table.c.tournament_id == tour.id))
+    session.execute(t.team.update().where(t.team.c.tournament_id == tour.id).values(club_purse=None, coach_wishes_json=None))
 
 
 def settings(tour, *, grant, seconds, purses):
@@ -761,6 +761,48 @@ def moods(session, tour_id, team_id):
     w = world(session, tour_id)
     club = w.clubs.get(team_id) if w is not None else None
     return club.games if club is not None else {}
+
+
+def _amount(form, name, unit):
+    """A number typed in crore or lakh, as rupees."""
+    try:
+        value = float(form.get(name) or 0)
+        if not 0 <= value <= 100_000:
+            raise ValueError
+        return round(value * unit)
+    except (TypeError, ValueError):
+        raise Refused("Type amounts as numbers, such as 2.5.") from None
+
+
+def from_website(session, tour, form):
+    """One of the buttons of the section. Returns what to say."""
+    what = form.get("do")
+    if what == "on":
+        open_for(session, tour)
+        return "Clubs have a purse now. Check what each had left, then start the draft."
+    session.commit()        # what follows has its own transaction
+    if what == "off":
+        with _Change(tour.id) as c:
+            close(c.db, tour)
+        return "Clubs and coaches are off."
+    if what in ("start", "pause", "resume", "undo", "finish"):
+        dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
+        return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
+    if what == "settings":
+        settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")),
+                 purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
+        return "Purses saved."
+    if what == "coach":
+        if form.get("remove"):
+            remove_coach(tour, form.get("coach"))
+            return "The coach was removed."
+        save_coach(tour, form.get("coach") or None, name=form.get("name"), kind=form.get("kind"), stars=_number(form.get("stars")), price=_amount(form, "price", LAKH), fee=_amount(form, "fee", LAKH))
+        return "The coach was saved."
+    raise Refused("That could not be read.")
+
+
+def _number(value):
+    return int(value) if str(value or "").isdigit() and len(str(value)) < 7 else 0
 
 
 def website(session, tour):

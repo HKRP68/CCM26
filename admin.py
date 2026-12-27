@@ -18738,6 +18738,16 @@ def admin_tournament_detail(tournament_id):
                     log_admin(db, action, "tournament", t.id, team.name if team else t.name)
                     db.commit()
                     return redirect(url_for("admin_tournament_detail", tournament_id=t.id, _anchor="home-grounds"))
+                elif action == "club_coaches":
+                    from services import club_coaches
+                    try:
+                        flash("✅ " + club_coaches.from_website(db, t, request.form), "success")
+                    except club_coaches.Refused as no:
+                        db.rollback()
+                        flash(f"Not saved. {no}", "error")
+                    log_admin(db, f"coaches_{request.form.get('do', '')}"[:40], "tournament", t.id, t.name)
+                    db.commit()
+                    return redirect(url_for("admin_tournament_detail", tournament_id=t.id, _anchor="coaches"))
                 elif action == "set_owner_news":
                     from services.stats_hub import owner_news
                     owner_news.switch_tournament(t.id, request.form.get("on") == "1")
@@ -19484,7 +19494,7 @@ def admin_tournament_detail(tournament_id):
         from services.knockout_service import qualifier_count
         from services import tournament_channels as _channels
         from services.stats_hub import owner_news as _owner_news
-        from services import home_ground as _home_ground, team_sheet as _team_sheet
+        from services import club_coaches as _club_coaches, home_ground as _home_ground, team_sheet as _team_sheet
         from models import TournamentChannelPost, TournamentPrizeCorrection, TournamentPrizeRedistribution
         from sqlalchemy.orm import defer
         prize_splits = {tt.id: _splits.split_settings(db, t, tt) for tt in teams}
@@ -19567,8 +19577,8 @@ def admin_tournament_detail(tournament_id):
                                tour_channels=_channels.channels(t),
                                owner_news=_owner_news.website(db, t),
                                team_sheets=_team_sheet.website(db, t, request.args.get("sheet"), request.args.get("plan")),
-                               home_grounds=_home_ground.website(db, t), ground_types=_home_ground.every_type(),
-                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind != "hq_owner").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
+                               home_grounds=_home_ground.website(db, t), ground_types=_home_ground.every_type(), club_coaches=_club_coaches.website(db, t),
+                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind.notin_(("hq_owner", "hq_coach", "hq_coach_dm"))).order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),
                                season_links_auto=not _sa.linked_refs(t),
