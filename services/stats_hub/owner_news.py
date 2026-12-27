@@ -90,13 +90,28 @@ def switch_tournament(tournament_id, on):
 
 
 def audience(session, tour):
-    """For the website: ``[(team, [(name or id, on | off | blocked)])]``."""
-    from models import StatsHubNote, TournamentTeam, User
+    """For the website: ``[(team, [(name or id, told | off | blocked | new)])]``."""
+    from models import StatsHubNote, TournamentChannelPost as Post, TournamentTeam, User
     teams = session.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.sort_order, TournamentTeam.id).all()
     ids = {i for t in teams for i in club.people(t)}
     names = dict(session.query(User.telegram_id, User.first_name).filter(User.telegram_id.in_(ids))) if ids else {}
     said = dict(session.query(StatsHubNote.key, StatsHubNote.value).filter(StatsHubNote.key.in_([f"dm:{i}" for i in ids]))) if ids else {}
-    return [(t, [(names.get(i) or str(i), said.get(f"dm:{i}", ON)) for i in club.people(t)]) for t in teams]
+    told = {i for i, in session.query(Post.chat_id).filter_by(tournament_id=tour.id, kind=KIND, status=A.SENT)}
+
+    def state(person):
+        choice = said.get(f"dm:{person}", ON)
+        return choice if choice != ON else "told" if str(person) in told else "new"
+    return [(t, [(names.get(i) or str(i), state(i)) for i in club.people(t)]) for t in teams]
+
+
+def website(session, tour):
+    """What the tournament's page shows: the switch, whether Stats HQ runs, and whom it reaches."""
+    from services.stats_hub import shared_commands
+    try:
+        return dict(on=tournament_on(tour.id), hub=shared_commands.running(), teams=audience(session, tour))
+    except Exception as exc:
+        logger.warning("The team news list could not be read (%s).", type(exc).__name__)
+        return None
 
 
 # ── What it says ─────────────────────────────────────────────────────

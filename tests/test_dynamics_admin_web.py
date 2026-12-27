@@ -146,6 +146,25 @@ class DynamicsAdminWebTests(unittest.TestCase):
         page = self.client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True)
         self.assertIn('<option value="strong" selected>', page)
 
+    def test_messages_to_team_owners_are_switched_here(self):
+        from models import TournamentTeam, User
+        from services.stats_hub import owner_news
+        tag = 880000000 + self.tour.id * 10
+        self.session.add_all([User(telegram_id=tag, first_name="Asha <3"),
+                              TournamentTeam(tournament_id=self.tour.id, name="Alpha", owner_tg_id=tag),
+                              TournamentTeam(tournament_id=self.tour.id, name="Beta", owner_tg_id=tag + 1),
+                              TournamentTeam(tournament_id=self.tour.id, name="Gamma")])
+        self.session.commit()
+        owner_news.choose(tag + 1, owner_news.BLOCKED)
+        page = " ".join(self.client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True).split())
+        self.assertIn("Asha &lt;3 (no message yet)", page)
+        self.assertIn(f"{tag + 1} (must press Start)", page)
+        self.assertIn("<strong>Gamma</strong>: no owner set", page)
+        self.assertIn("Stats HQ is not running now", page)
+        for on in ("0", "1"):
+            self.client.post(f"/tournaments/{self.tour.id}", data={"action": "set_owner_news", "on": on}, follow_redirects=True)
+            self.assertEqual(owner_news.tournament_on(self.tour.id), on == "1")
+
     def save(self, **fields):
         data = {"action": "save_dynamics"}
         data.update(fields)

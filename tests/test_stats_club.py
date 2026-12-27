@@ -145,7 +145,7 @@ def test_the_website_can_switch_a_tournament_off(hall):
     hall.look(hall.letters())
     assert hall.bot.sent
     listed = N.audience(hall.db, hall.tour)
-    assert [(t.name, who) for t, who in listed][0] == ("Mumbai Masters", [("Owner", "on")])
+    assert [(t.name, who) for t, who in listed][0] == ("Mumbai Masters", [("Owner", "told")])
 
 
 def test_a_place_in_the_playoffs_is_told_even_when_others_decide_it(hall):

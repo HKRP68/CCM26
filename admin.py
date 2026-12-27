@@ -18686,6 +18686,10 @@ def admin_tournament_detail(tournament_id):
                     from services.tournament_channels import set_channels
                     set_channels(t, request.form.get("channels") or "")
                     flash("Channel destinations saved. Add the bot as an admin with permission to post.", "success")
+                elif action == "set_owner_news":
+                    from services.stats_hub import owner_news
+                    owner_news.switch_tournament(t.id, request.form.get("on") == "1")
+                    flash("Stats HQ " + ("writes to team owners after each match." if request.form.get("on") == "1" else "no longer writes to team owners of this tournament."), "success")
                 elif action == "retry_channel_posts":
                     from models import TournamentChannelPost
                     db.query(TournamentChannelPost).filter_by(tournament_id=t.id, status='pending').update(
@@ -19427,6 +19431,7 @@ def admin_tournament_detail(tournament_id):
         from services import tournament_match_settings as _match_settings
         from services.knockout_service import qualifier_count
         from services import tournament_channels as _channels
+        from services.stats_hub import owner_news as _owner_news
         from models import TournamentChannelPost, TournamentPrizeCorrection, TournamentPrizeRedistribution
         from sqlalchemy.orm import defer
         prize_splits = {tt.id: _splits.split_settings(db, t, tt) for tt in teams}
@@ -19507,7 +19512,8 @@ def admin_tournament_detail(tournament_id):
                                prize_corrections=prize_corrections,
                                prize_redistributions=prize_redistributions,
                                tour_channels=_channels.channels(t),
-                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
+                               owner_news=_owner_news.website(db, t),
+                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind != "hq_owner").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),
                                season_links_auto=not _sa.linked_refs(t),
