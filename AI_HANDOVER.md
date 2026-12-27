@@ -27,6 +27,10 @@ Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script
 
 **Second review (CodeRabbit and Codex on `cb7efe1`), fixed:** "Pay" buttons after an early end of the draft and for a second angry coach; no letting go on credit; a removed coach leaves the owners' lists; `rev` starts at the seconds since 2026 (`first_rev`), so a new draft after off and on isn't taken for the old one; a pick that replaces an undone one is told; morale is folded again after a result is deleted and after an admin changes purses, undoes a pick or switches clubs off (`tournament_dynamics.refresh_morale`); a match abandoned after some play brings and costs nothing; three small things in `coaches.js` (redraw for guests, saved list, report button). Not changed: the Fielding Coach's points stay outside `combined_cap` on purpose (another scale, measured at 51.2%); the notes said otherwise and are corrected. `test_club_coaches.py` 34 passed, `test_club_coaches_hq.py` 19.
 
+**Third look (CodeRabbit), fixed:** an open club page wasn't drawn again when the first match was abandoned, or for a new sponsor or target. `sum` in `static/statshub/coaches.js` now compares everything the server says but the clock. Covered in `tests/statshub_coaches_ui_test.cjs` (fails on the old code). After it: `test_club_coaches_hq.py` 19 passed, `test_stats_club.py` 21, `test_stats_hub.py` 18, `test_home_ground_hq.py` 19.
+
+**Wide run on `1d2e862`:** 96 files, each alone: no failure that `main` doesn't have. Four are not among the 21 below but fail the same way on `main` (`93a7b41`, run in a `git worktree`): `test_bot_menu_commands` (1), `test_match_coaching` (1), `test_match_dynamics` (2). So 25 known failures in 15 files.
+
 **Next step:** merge #708 when the reviews are done (the owner asked for that). Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
 
 ## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)

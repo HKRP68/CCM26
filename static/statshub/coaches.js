@@ -19,7 +19,7 @@
   function screen(board, team, ov) {
     const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
     let busy = false, said = null, armed = null, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false;
-    const mine = () => board.mine, sum = () => JSON.stringify([board.rev, board.status, board.turn, board.clubs, board.mine && [board.mine.purse, board.mine.staff, board.mine.ticket, board.mine.book.length]]);
+    const mine = () => board.mine, sum = () => JSON.stringify({ ...board, left: 0, state: 0 }); // all but the clock
     const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
     let saved = JSON.stringify(wants);
     const dirty = () => JSON.stringify(wants) !== saved;
