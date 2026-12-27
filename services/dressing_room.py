@@ -13,8 +13,8 @@ from services import tournament_dynamics as TD
 from services.tournament_dynamics_config import get_config, match_power
 
 TALKS = {
-    "attack": ("🔥 Attack", "+{0} batting, −{0} bowling today. Morale moves more, win or lose."),
-    "calm": ("🧊 Stay calm", "+{0} bowling, −{0} batting today. Morale moves less, win or lose."),
+    "attack": ("🔥 Attack", "{bat} batting, {bowl} bowling today. Morale moves more, win or lose."),
+    "calm": ("🧊 Stay calm", "{bowl} bowling, {bat} batting today. Morale moves less, win or lose."),
     "together": ("🤝 Together", "No change today. Unity goes up after the match."),
 }
 
@@ -86,7 +86,8 @@ def brief(session, tour, first, second):
     worth = match_power(cfg, tour.dynamics_strength)["talk"]
     if worth:
         text += "\n\n🗣 <b>Captains, give your team talk.</b> Your choice stays secret until the match is over.\n" + "\n".join(
-            f"{label}: {what.format(f'{worth:g}')}" for label, what in TALKS.values())
+            f"{label}: {what.format(**{side: _points(worth * cfg['talks'][key][side]) for side in ('bat', 'bowl')})}"
+            for key, (label, what) in TALKS.items())
     return text, bool(worth)
 
 

@@ -69,11 +69,11 @@ class DressingRoomTests(_DynCase):
         self.assertEqual((points(fans=40000), points(home=True, fans=None)), (0, 0))
         self.assertTrue(0 < points(home=True, fans=10000) < points(home=True, fans=40000) == points(home=True, fans=10**7) == .6)
 
-    def test_a_talk_gives_as_much_as_it_takes(self):
-        for talk in ("attack", "calm", "together"):
-            got = self.snapshot("strong", talk=talk)["rating_deltas"][101]
-            self.assertEqual(got["bat"] + got["bowl"], 0)
-        self.assertEqual(self.snapshot("normal", talk="attack")["rating_deltas"][101], {"bat": 1, "bowl": -1})
+    def test_a_talk_is_a_trade_never_a_gift(self):
+        points = lambda talk: self.snapshot("normal", talk=talk)["rating_deltas"][101]
+        self.assertEqual(points("attack"), {"bat": 1, "bowl": -.7})
+        self.assertEqual(points("calm"), {"bat": -1, "bowl": .7})     # the exact opposite
+        self.assertEqual(points("together"), {"bat": 0, "bowl": 0})
         self.assertIsNone(self.snapshot("normal", talk="nonsense")["talk"])
 
     def test_the_match_reads_the_tournament_and_the_home_team(self):
@@ -87,7 +87,7 @@ class DressingRoomTests(_DynCase):
             {"challenge_team_id": self.b.challenge_team_id, "xi": _xi(200), "talk": "calm"},
             {"challenge_team_id": self.a.challenge_team_id, "xi": _xi(100)}], reserved_fixture_id=self.fx.id)
         away, home = snap["sides"]
-        self.assertEqual((away["talk"], away["rating_deltas"][201]), ("calm", {"bat": -1, "bowl": 1}))
+        self.assertEqual((away["talk"], away["rating_deltas"][201]), ("calm", {"bat": -1, "bowl": .7}))
         self.assertAlmostEqual(home["rating_deltas"][101]["bat"], 2 * .6 * .8 + .6, places=3)
 
     def test_a_talk_changes_what_the_result_does(self):
@@ -175,6 +175,8 @@ class DressingRoomTests(_DynCase):
         self.assertTrue(talks)
         self.assertIn(f"<b>{self.b.name}</b> 🏠", text)
         self.assertIn("No captain set, so no captain bonus", text)
+        self.assertIn("Attack: +1.0 batting, −0.7 bowling today", text)
+        self.assertIn("Stay calm: +0.7 bowling, −1.0 batting today", text)
         self.tour.dynamics_strength = "light"
         self.assertFalse(self.room.brief(self.session, self.tour, self.a.name, self.b.name)[1])
         self.assertIsNone(self.room.brief(self.session, self.tour, self.a.name, "Nobody"))

@@ -72,7 +72,7 @@ the values and `python3 -m tools.dynamics_impact` measures them.
 |---|---|---|---|
 | Morale and unity, at most | ±0.8 | ±2.0 | ±3.5 |
 | Home crowd, at most (40,000 fans) | none | +0.6 | +1.0 |
-| Team talk | none | ±1.0 | ±1.5 |
+| Team talk, batting / bowling | none | 1.0 / 0.7 | 1.5 / 1.05 |
 | Captain form, per ball | ±4% | ±8% | ±12% |
 | Limit for one player | 2 | 4 | 6 |
 | Happy team's wins against an equal, unhappy one | about 50% | 59% | 64% |

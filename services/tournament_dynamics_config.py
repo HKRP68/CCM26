@@ -77,10 +77,12 @@ DEFAULTS = {
 
     # ── Team talks: the captain's one choice before a match ──────────────────
     # bat / bowl are shares of match_power.talk; swing multiplies what the
-    # result does to morale; unity is added after the match.
+    # result does to morale; unity is added after the match. A bowling point
+    # wins more matches than a batting point, so the trade is not one for one:
+    # ``tools.dynamics_impact 3000 talk`` should stay near 50%.
     "talks": {
-        "attack": {"bat": 1.0, "bowl": -1.0, "swing": 1.5, "unity": 0.0},
-        "calm": {"bat": -1.0, "bowl": 1.0, "swing": 0.6, "unity": 0.0},
+        "attack": {"bat": 1.0, "bowl": -0.7, "swing": 1.5, "unity": 0.0},
+        "calm": {"bat": -1.0, "bowl": 0.7, "swing": 0.6, "unity": 0.0},
         "together": {"bat": 0.0, "bowl": 0.0, "swing": 1.0, "unity": 3.0},
     },
 
