@@ -27,6 +27,9 @@ TARGETS = (
 )
 #: What makes a club valuable, on top of its purse and the price of its coaches.
 WORTH = dict(win=40 * LAKH, fan=400, title=5 * CRORE)
+SEATS, MOST_SEATS = 40_000, 60_000
+MORE_SEATS, STAND = 5_000, 40 * LAKH        # what a new stand brings and costs. It stays for the next seasons
+PITCHES = (50 * LAKH, CRORE)                # the first and the second new pitch of a season
 
 
 def offers(team_id):
@@ -60,6 +63,6 @@ def count(marks, res, home, came, playoff, final):
 
 
 def value(club):
-    """What a club is worth: purse, coaches, the fans it draws, its wins and a title."""
+    """What a club is worth: purse, coaches, new stands, the fans it draws, its wins and a title."""
     fans = sum(club.crowds) / len(club.crowds) if club.crowds else 0
-    return round(club.purse + sum(s.price for s in club.staff) + fans * WORTH["fan"] + club.form.count(1) * WORTH["win"] + club.marks.get("title", 0) * WORTH["title"])
+    return round(club.purse + sum(s.price for s in club.staff) + (club.seats - SEATS) // MORE_SEATS * STAND + fans * WORTH["fan"] + club.form.count(1) * WORTH["win"] + club.marks.get("title", 0) * WORTH["title"])

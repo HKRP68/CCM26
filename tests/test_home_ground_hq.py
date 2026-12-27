@@ -196,10 +196,10 @@ def test_the_website_shows_every_team_and_sets_types(ground):  # noqa: F811
     ground.set()
     ground.play(ground.home()[0])
     with pytest.raises(G.Refused):
-        G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Hard", "Even"], only=ground.owner)
-    G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Hard", "Even"], force=True)
+        G.set_types(ground.db, ground.tour, ground.team, ["Bouncy", "Hard", "Even"], only=ground.owner)
+    G.set_types(ground.db, ground.tour, ground.team, ["Bouncy", "Hard", "Even"], force=True)
     ground.db.expire_all()
-    assert [p.type for p in ground.now()] == ["Dead", "Hard", "Even"]
+    assert [p.type for p in ground.now()] == ["Bouncy", "Hard", "Even"]
     ground.tour.pitch_mode = "host"
     assert G.website(ground.db, ground.tour) is None
 

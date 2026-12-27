@@ -6,16 +6,16 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from types import SimpleNamespace, SimpleNamespace as N
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from test_club_coaches import clubs, next_season  # noqa: F401  (fixtures)
+from test_club_coaches import clubs, fight, next_season  # noqa: F401  (fixtures)
 from test_team_sheet import empty, world  # noqa: F401
 from test_team_sheet_hq import Asked
 from handlers import stats_bot as S, stats_coaches as H
-from models import TournamentClubDeal as Deal, TournamentCoachDraft as Draft
+from models import Tournament, TournamentClubDeal as Deal, TournamentCoachDraft as Draft, TournamentTeam
 from services import club_coaches as C
 from services.stats_hub import club, coach_desk as D, owner_news
 from test_stats_hub import TOKEN, signed
@@ -414,6 +414,99 @@ def test_a_new_season_with_coaches_who_stayed(next_season, desk):  # noqa: F811
     C.finish(tour)
     (over,), _ = desk.now()
     assert "draft is over" in over[1] and over[2]
+
+
+def test_a_counter_in_the_group(fight, desk):  # noqa: F811
+    s, tour = fight, fight.tour
+    desk.now()
+    C.pick(tour, s.picker, s.fleming.id)
+    (post,), private = desk.now()
+    assert "Delta</b> want <b>Stephen Fleming" in post[1] and "/counter 4.25" in post[1] and "Counter: 4.25 Cr" in str(post[3]) and private == []
+    assert desk.now() == ([], [])
+    C.counter(tour, s.team.id, 5 * C.CRORE)
+    (post,), private = desk.now()
+    assert "Alpha</b> offer <b>5 Cr</b>" in post[1] and "Delta can answer too" in post[1] and "your turn" not in post[1]
+    assert private and all("Alpha</b> offer" in p[1] for p in private) and s.owner not in {p[0] for p in private}      # the club that was beaten
+    s.late()
+    (post,), _ = desk.now()
+    assert "Alpha</b> take <b>Stephen Fleming</b> ⭐⭐⭐ from Delta for 5 Cr" in post[1] and "Delta</b>, it's your turn" in post[1] and "/sign" in post[1] and post[2]
+    C.pick(tour, s.picker, s.coach("Tom Moody").id)
+    desk.now()
+    C.undo(tour)
+    assert "called off" in desk.now()[0][0][1]
+
+
+def test_every_offer_that_is_beaten_is_told(fight):  # noqa: F811
+    s, tour, keys = fight, fight.tour, set()
+    C.pick(tour, s.picker, s.fleming.id)
+    for n, team in enumerate((s.others[0], s.picker, s.others[0])):
+        C.counter(tour, team, (5 + n) * C.CRORE)
+        s.db.query(Draft).update(dict(ends_at=datetime(2030, 1, 1)))                      # all within one second
+        s.db.commit()
+        keys.add(D.CoachDesk.ask(s.now())[0])
+    assert len(keys) == 3 and all(len(k) <= 80 for k in keys)
+
+
+def test_the_buttons_of_a_counter(fight):  # noqa: F811
+    s, tour = fight, fight.tour
+    buyer = s.db.get(TournamentTeam, s.picker).owner_tg_id
+    _, sure = press(s, H.turn_rows(s.now()), "Fleming", by=buyer)
+    said, _ = press(s, sure, "for 5 Cr", by=buyer)
+    assert "20 seconds to offer more" in said and s.now().bid.p == 5 * C.CRORE
+    rows = H.turn_rows(s.now())
+    assert "highest" in press(s, rows, "5.25 Cr", by=buyer)[0]
+    said, drawn = press(s, rows, "5.75 Cr")
+    assert said == "You offer 5.75 Cr for Stephen Fleming." and not drawn and s.now().bid.t == s.team.id
+    assert "at least 6 Cr" in press(s, rows, "5.25 Cr", by=buyer)[0]
+    assert "Only the owner" in press(s, rows, "6.25 Cr", by=987654321)[0]
+    s.late()
+    assert "over" in press(s, rows, "6.25 Cr", by=buyer)[0]
+
+
+def test_countering_by_button_command_and_app(fight, web):  # noqa: F811
+    s, tour = fight, fight.tour
+    C.pick(tour, s.picker, s.fleming.id)
+    bid = s.now().bid
+    assert re.fullmatch(H.PRESS, f"co:c425:{tour.id}:{bid.n}") and re.fullmatch(H.PRESS, f"co:y7-550:{tour.id}:0") and not re.fullmatch(H.PRESS, f"co:p7-5:{tour.id}:0")
+    assert [b.callback_data for row in H.turn_rows(s.now()) for b in row][0] == f"co:c425:{tour.id}:{bid.n}"
+    said, held = [], {}
+
+    def command(run, who, *words):
+        update = SimpleNamespace(effective_message=SimpleNamespace(reply_text=AsyncMock(side_effect=lambda text: said.append(text))), effective_user=SimpleNamespace(id=who))
+        asyncio.run(run(update, SimpleNamespace(args=list(words), chat_data=held)))
+        s.db.expire_all()
+        return said[-1]
+    held["tournament"] = 10 ** 6                                                         # a chat that looks at another one, with no draft
+    assert command(H.counter, s.owner, "5") == "Alpha offer 5 Cr for Stephen Fleming."
+    here = N(id=tour.id, status="active")
+    other = N(id=tour.id + 1, status="active")
+    with patch("services.stats_hub.club.mine", return_value=[(other, "b"), (here, "a")]), patch.object(H, "_now", side_effect=lambda t: N(draft=N(status="live"), of=t.id)):
+        assert [row[0].id for row in H._drafting(None, 1)] == [other.id, here.id] and [row[0].id for row in H._drafting(None, 1, here.id)] == [here.id]
+    away = Tournament(name="Other Cup", status="active", kind="challenge")
+    s.db.add(away)
+    s.db.commit()
+    held["tournament"], now = away.id, H._now
+    with patch.object(H, "_now", side_effect=lambda t: N(draft=N(status="live")) if t.id == away.id else now(t)):      # its draft is on, and they have no club there
+        for told in (command(H.counter, s.rival, "9"), command(H.sign, s.rival, "Moody", "5")):
+            assert told == "This chat is on Other Cup, and you have no club there. Choose your tournament with /tournaments first."
+    assert s.now().bid.p == 5 * C.CRORE
+    assert "at least 5.25 Cr" in command(H.counter, s.rival, "5") and "/counter 5.25" in command(H.counter, s.rival, "lots")
+    assert "no pick to counter" in command(H.counter, 987654321, "6")
+    mine = web(s.owner).json
+    assert mine["bid"]["team"] == s.team.id and "highest" in mine["mine"]["counter"]["no"] and mine["bid"]["least"] == 525 * C.LAKH
+    C.counter(tour, s.picker, 6 * C.CRORE)
+    assert web(s.owner).json["mine"]["counter"] == dict(no=None, left=1)
+    assert web(s.owner, dict(do="counter", price=6 * C.CRORE, n=bid.n)).status_code == 400
+    done = web(s.owner, dict(do="counter", price=7 * C.CRORE, n=bid.n))
+    assert done.status_code == 200 and done.json["bid"]["price"] == 7 * C.CRORE
+    s.late()
+    assert "isn't your turn" in command(H.sign, s.owner, "Moody", "5")
+    C.skip(tour, s.picker)
+    until_mine(s)
+    assert s.now().clubs[s.team.id].staff and "already" not in said[-1]
+    pick = next(c for c in C.options(s.now(), s.team.id) if c.stars == 3)
+    assert "on the table" not in command(H.sign, s.owner, "Nobody") and "No free coach" in said[-1]
+    assert "seconds to offer more" in command(H.sign, s.owner, *pick.name.split(), "5", "cr") and s.now().bid.p == 5 * C.CRORE
 
 
 def test_the_app_draws_it(clubs, web):  # noqa: F811

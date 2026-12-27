@@ -1076,6 +1076,9 @@ def _migrate_add_columns():
     # Clubs and coaches (their three tables come from create_all).
     _try_add("tournament_teams", "club_purse", "BIGINT")
     _try_add("tournament_teams", "coach_wishes_json", "TEXT")
+    _try_add("tournament_coach_drafts", "counter_seconds", "INTEGER DEFAULT 20 NOT NULL")
+    _try_add("tournament_coach_drafts", "bid_json", "TEXT")
+    _try_add("tournament_club_deals", "note", "VARCHAR(40)")
     _try_add("tournament_matches", "ground_slot", "INTEGER")
     _try_add("tournament_matches", "ground_wear", "INTEGER")
     _try_add("tournament_matches", "ground_damp", "BOOLEAN")

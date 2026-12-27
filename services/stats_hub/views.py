@@ -195,8 +195,8 @@ def overview(session, tour):
     head["season"] = tour.league_name
     from models import TournamentTeam
     from services.stats_hub import club
-    from services import club_coaches
-    base["coaches"] = club_coaches.on(session, tour)
+    from services import club_coaches, home_ground
+    base["coaches"], base["pitches"] = club_coaches.on(session, tour), bool(home_ground.on(tour) and home_ground.drafted(session, tour))
     base["rooms"] = club.rooms(session, tour, session.query(TournamentTeam).filter_by(tournament_id=tour.id).all())
     base.update(race=race(tour, book), trends=trends(book), honours=honours(session, tour),
                 stories=stories(book, head), leaders=leaders(book), updated=int(book.built))

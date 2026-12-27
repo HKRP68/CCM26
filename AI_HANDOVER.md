@@ -1,4 +1,36 @@
-## 2026-12-27 — Coaches and sponsors carry over to the next season
+## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (pull request #710 open, first reviews answered)
+
+**Asked for:** a pitch draft (7 types x 7 = 49 pitches, three for each of 15 teams; "Dead" is out), changing pitches during the season for club money, more seats for club money, and `/counter 21` on a coach another club picks. A club can also name its own price when it picks. The owner saw and answered this proposal: counters for Head Coaches and 3-star coaches, 20 seconds, 25 lakh a step, two picks of others in a draft; pitch picks are free, a first change costs 50 lakh, the second 1 crore, two at most; 5,000 seats for 40 lakh, up to 60,000.
+
+**Completed**
+- **Counters and own price:** `services/club_coaches.py` (`_offer`, `counter`, `_award`, `no_counter`, `contested`, `rupees`): a contested pick goes on the table (`tournament_coach_drafts.bid_json`), `ends_at` is then the time to counter, `tick` awards it. When nobody could counter, the coach is signed at once. A coach taken from the club that picked him is logged as `counter`, its deal gets a turn below zero, and the same turn goes on. `counter_seconds` is a setting on the website (0 = no counters). Group posts and private messages in `coach_desk.py`, `/counter`, `/sign` and buttons in `handlers/stats_coaches.py`, the app in `coaches.js`.
+- **Pitch draft:** `services/pitch_draft.py` (new; table `tournament_pitch_drafts`), posts `services/stats_hub/pitch_desk.py` (a `CoachDesk` with other rules), buttons `handlers/stats_pitches.py`, page `static/statshub/pitches.js`, picture `services/s7/pitch_draft.py`, website section under Home grounds (`admin.py` action `pitch_draft`). The order is the coach draft's the other way round. Teams get their pitches when the draft ends. While a draft exists, owners can't set types for free; an admin can once it is over.
+- **A new pitch:** `pitch_draft.relay`, a deal `pitch` with `note` "2:Green". `home_ground._laid/_state` start that slot fresh at the deal's time; a groundstaff job done before it no longer counts. Spare pitches are counted from what the teams have.
+- **More seats:** `club_coaches.add_seats`, a deal `seats` (`fee` = how many), counted in the club's value at cost and carried to the next season.
+- **"Dead"** is no longer offered (`home_ground.every_type`). A team that has it keeps it until it changes.
+- New columns by `_try_add` in `database.py`: `counter_seconds`, `bid_json`, `tournament_club_deals.note`. Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`.
+
+**Tests:** `tests/test_pitch_draft.py` (new) 16, `test_club_coaches.py` 52, `test_club_coaches_hq.py` 24, `test_dynamics_admin_web.py` 11 passed. 102 related files, each alone: 2157 passed, 14 failed. 13 of them fail on `origin/main` too, checked in a separate worktree: `test_admin_fixture_delete_and_reset` 1, `test_bot_menu_commands` 1, `test_challenge_league_commands` 1, `test_concussion_substitute` 2, `test_league_seasons_command` 4, `test_tournament_injuries` 1, `test_webapp_tournament` 1, `test_tournament_studio` 2. The 14th was `test_stats_bot`: `/sign` and `/counter` answer in words, so they joined that test's list of exceptions, and it passes. PostgreSQL 16: eight clubs countering at once, eight wanting the last spare pitch, double taps on seats: one wins each time. App looked at in Chromium at 390 px.
+
+**Review fixes** (Codex 3 comments, CodeRabbit 12, two of them the same; all were right):
+- A home match can't be announced, played or typed in while a pitch draft is on or paused (`home_ground.closed`, asked by `take`, `challenge._fixture_block_reason` and `cipl_play` before the fixture is reserved). Starting a draft holds the home matches it checks.
+- A pick is named by draft and turn (`pitch_draft.token`), so a button of an earlier draft does nothing.
+- `pitch_draft.options` looks ahead (`_enough`): no type is ever given out more often than there are copies, and everybody can still get three.
+- `set_types` checks the draft behind the tournament's lock. `put` writes matches before the team, the order `choose` locks in.
+- Wear counts the type a match was really played on (`pitch_type` of the match). Before, a type changed by an admin during the season also changed the wear of earlier matches.
+- The least counter is rounded up to a whole lakh. `/counter` and `/sign` use the tournament the chat has chosen. Every beaten offer has its own message key. The pitch posts notice a pick that replaced another.
+- App: prices that can't be read aren't sent, "sure?" is cleared at the next pick, late answers are dropped, the public pages load when the sign-in fails.
+- Second look (Codex found nothing, CodeRabbit two smaller cases): when a pitch draft starts while two teams are being picked, the setup is called off with "wait" and the host isn't asked for a pitch (`challenge._resolve_fixture_venue` lets `Refused` through, `_call_off`). When it starts before the toss is over, the launch is rolled back, so the fixture stays open (`cipl_play`). `/counter` and `/sign` refuse when the chat's tournament has a draft on in which the person has no club.
+- Tests after the second look: `test_pitch_draft` 28, `test_club_coaches` 53, `test_club_coaches_hq` 25, `test_stats_bot` 16 passed. 186 files that touch matches or this change, each alone: 4063 passed, 34 failed, every one of them an old failure that is on `main` too.
+- Tests after the first look: `test_pitch_draft` 26, `test_club_coaches` 53, `test_club_coaches_hq` 25 passed. The same 102 files: 2169 passed, 14 failed: the 13 below, and `test_realism_approaches::test_pitches_shift_totals_without_fixing_them` once (12 random innings; 10 of 10 runs pass here and on `main`). 203 files that touch matches, before the CodeRabbit fixes: 35 failed, 34 of them on `main` too; the other, `test_live_event_gameplay_registration::test_telegram_keeps_completed_overs_beside_a_fresh_picker[T20-solo-bat]`, fails when a random dropped catch is the last message (1 of 13 whole runs here, 0 of 12 on `main`).
+
+**Known limits:** turning Clubs and coaches off deletes its deals, so a paid pitch is worn from the season's start again. The guide video doesn't show these features.
+
+**Pending:** the reviewers' second look at #710, then the owner's word to merge. Deploy the main bot and the website first, then Stats HQ.
+
+**Exact next step:** answer what the reviews of #710 still find. Merge only when the owner says so.
+
+## 2026-12-27 — Coaches and sponsors carry over to the next season (pull request #709 merged)
 
 **Asked for:** "Carry over", the owner's answer to whether coaches and sponsors stay for the next season or every season starts fresh.
 
@@ -19,9 +51,9 @@ Deals made before the draft get a turn below zero, so `undo` still works after t
 
 **Known, by design:** if last season's tournament was deleted, nothing carries over. A club that keeps all six coaches has nothing to draft and keeps its 10 crore; lower "Extra for every club" on the website if that is too much. If every club is full, the draft ends at once without a post. The guide video doesn't show this.
 
-**Pending:** nothing here. The owner said to fix what CodeRabbit finds on pull request #709 and then merge it. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
+**Pending:** nothing here: pull request #709 is merged (`787d707`). Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
 
-**Exact next step:** merge #709 if it is still open, then deploy the main bot and website first, then Stats HQ.
+**Exact next step:** the owner deploys the main bot and website first, then Stats HQ. New work starts on this branch from `main`.
 
 ## 2026-12-27 — Guide video for team owners (no code changed)
 

@@ -8,8 +8,10 @@
   const stars = (n) => h("span", { class: "stars", role: "img", "aria-label": plural(n, "star") }, "★".repeat(n), h("i", null, "★".repeat(3 - n)));
   const time = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   const buzz = () => { if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success"); };
-  const SAID = { sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick" };
-  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees" };
+  const SAID = { counter: "won with a counter", sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick" };
+  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees" };
+  /* Crore typed by hand, in rupees. NaN when that isn't a price of whole lakhs. */
+  const whole = (text) => { const said = String(text).trim().replace(",", "."); return /^\d{1,5}(\.\d{1,2})?$/.test(said) ? Math.round(+said * 100) * LAKH : NaN; };
   const face = (kind) => h("span", { class: "kind-mark", "aria-hidden": "true" }, { head: "HC", bat: "BAT", pace: "PACE", spin: "SPIN", field: "FLD", mental: "MIND" }[kind]);
 
   /* For everyone, on a team's page. */
@@ -18,7 +20,7 @@
   /* The whole page. `board` is replaced whenever the server says something new. */
   function screen(board, team, ov) {
     const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
-    let busy = false, said = null, armed = null, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false;
+    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false, reads = 0;
     const mine = () => board.mine, sum = () => JSON.stringify({ ...board, left: 0, state: 0 }); // all but the clock
     const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
     let saved = JSON.stringify(wants);
@@ -28,11 +30,15 @@
 
     async function send(body, done) {
       if (busy) return;
-      busy = true; draw();
+      if ("price" in body && Number.isNaN(body.price)) { said = "Give the price in crore, for example 5 or 5.25."; draw(); return; }
+      busy = true; reads++; draw();
       try { const fresh = await HQ.private(address, body); if (body.do === "list") saved = JSON.stringify(body.coaches); take(fresh); said = null; HQ.toast(done); buzz(); }
       catch (e) { said = e.message; try { take(await load()); } catch (x) { /* the next look tries again */ } }
-      busy = false; armed = null; draw();
+      busy = false; armed = null; own = {}; draw();
     }
+    /* A price in crore, typed by the owner. It stays while the page is drawn again. */
+    const price = (key, start, words) => h("input", { type: "text", inputmode: "decimal", class: "price", "data-at": key, "aria-label": words, value: own[key] === undefined ? trim(start / CR) : own[key], oninput: (e) => { own[key] = e.target.value; } });
+    const typed = (key, start) => own[key] === undefined ? start : whole(own[key]);
     /* What costs money asks once more. */
     const sure = (key, text, again, go, given) => { const on = armed === key;
       return h("button", Object.assign({ type: "button", class: "btn" + (on ? "" : " soft"), "data-at": key, disabled: busy, onclick: () => { if (on) return go(); armed = key; draw(); } }, given), on ? again : text); };
@@ -46,21 +52,37 @@
         mine() && mine().staff.length > 0 && h("p", null, "Your coaches from last season stay with you. The draft fills the places that are free."),
         mine() && h("p", { class: "muted" }, "Make your list now: tap the hearts below. When you are away, the draft picks from your list, best first."));
       if (!t) return null;
+      if (board.bid) return table();
       const me = mine() && t.team === mine().team, who = HQ.teams[t.team] || {};
       return h("div", { class: "onclock" + (me ? " me" : ""), style: { "--c": who.colour || "#0f2a6b" } }, crest(who, "l"),
         h("div", null, h("small", null, `Round ${t.round} of ${board.rounds}, pick ${t.pick}`), h("b", null, me ? "Your turn" : who.name), h("small", null, board.next.length ? "Next: " + board.next.slice(0, 3).map((i) => (HQ.teams[i] || {}).short || name(i)).join(", ") : "The last pick")),
         h("strong", { class: "left", role: "timer" }, board.status === "paused" ? "Paused" : time(left())));
     }
+    /* A coach on the table: who offers what, and the way to offer more. */
+    function table() {
+      const b = board.bid, c = board.coaches.find((x) => x.id === b.coach), m = mine(), who = HQ.teams[b.team] || {}, me = m && b.team === m.team, mayI = m && m.counter && !m.counter.no;
+      const go = (v) => send({ do: "counter", price: v, n: b.n }, `You offer ${money(v)}`);
+      return [h("div", { class: "onclock" + (me ? " me" : ""), style: { "--c": who.colour || "#0f2a6b" } }, crest(who, "l"),
+        h("div", null, h("small", null, me ? "Your offer is the highest" : who.name), h("b", null, `${money(b.price)} for ${c.name}`), h("small", null, b.team !== b.by ? `Picked by ${name(b.by)}` : "Other clubs can offer more now")),
+        h("strong", { class: "left", role: "timer" }, board.status === "paused" ? "Paused" : time(left()))),
+        mayI ? h("div", { class: "panel bid" }, h("p", null, h("b", null, "Offer more. "), `At least ${money(b.least)}, you have ${money(m.purse)}.`),
+          h("div", { class: "actions" }, [0, 5e6, 1e7].map((x) => b.least + x).filter((v) => v <= m.purse).map((v) => h("button", { type: "button", class: "btn", disabled: busy, "data-at": "c" + v, onclick: () => go(v) }, money(v)))),
+          h("div", { class: "actions" }, price("bid" + b.n, b.least, "Your offer in crore"), h("span", { class: "muted" }, "Cr"), h("button", { type: "button", class: "btn soft", disabled: busy, "data-at": "cown", onclick: () => go(typed("bid" + b.n, b.least)) }, "Offer this")),
+          b.by !== m.team && h("p", { class: "muted" }, `You can counter ${plural(m.counter.left, "more pick")} of other clubs in this draft.`))
+          : m && m.counter && !me && h("p", { class: "note" }, m.counter.no)];
+    }
     const turnNo = () => board.turn ? board.turn.n : undefined;
     function row(c) {
-      const m = mine(), can = m && m.can.includes(c.id), up = can && (board.status === "done" || (board.status === "live" && board.turn && board.turn.team === m.team)), place = wants ? wants.indexOf(c.id) : -1;
-      return h("div", { class: "row coach" + (c.team ? " gone" : "") + (up ? " can" : "") }, h("span", { class: "who" }, h("b", null, c.name, " ", stars(c.stars)), h("small", null, c.team ? name(c.team) : `${money(c.price)} · ${money(c.fee)} a home match`)),
+      const m = mine(), can = m && m.can.includes(c.id), up = can && !board.bid && (board.status === "done" || (board.status === "live" && board.turn && board.turn.team === m.team)), place = wants ? wants.indexOf(c.id) : -1;
+      const fight = up && board.status === "live" && board.counter > 0 && (c.kind === "head" || c.stars === 3), key = "p" + c.id, open = fight && armed === "s" + c.id;
+      return h("div", { class: "row coach" + (open ? " open" : "") + (c.team ? " gone" : "") + (up ? " can" : "") }, h("span", { class: "who" }, h("b", null, c.name, " ", stars(c.stars)), h("small", null, c.team ? name(c.team) : `${money(c.price)} · ${money(c.fee)} a home match`)),
         !c.team && m && !m.over && board.status !== "done" && h("button", { type: "button", class: "wish" + (place >= 0 ? " on" : ""), "data-at": "w" + c.id, "aria-pressed": String(place >= 0), "aria-label": place >= 0 ? `${c.name}: number ${place + 1} on your list` : `Put ${c.name} on your list`, onclick: () => { if (place >= 0) wants.splice(place, 1); else wants.push(c.id); draw(); } }, place >= 0 ? `♥ ${place + 1}` : "♡"),
-        up && sure("s" + c.id, "Sign", `${money(c.price)}: sure?`, () => send({ do: "sign", coach: c.id, turn: board.status === "live" ? turnNo() : undefined }, `${c.name} signed`)));
+        open && h("span", { class: "own" }, price(key, c.price, `Your price for ${c.name}, in crore`), h("small", null, "Cr. Offer more to keep others away.")),
+        up && sure("s" + c.id, "Sign", fight ? "Offer this" : `${money(c.price)}: sure?`, () => send({ do: "sign", coach: c.id, price: fight ? typed(key, c.price) : undefined, turn: board.status === "live" ? turnNo() : undefined }, fight ? `Your offer for ${c.name} is in` : `${c.name} signed`)));
     }
     function market() {
       const m = mine(), kinds = board.kinds, now = kind || (m && m.can.length ? board.coaches.find((c) => m.can.includes(c.id)).kind : "head"), about = kinds.find((k) => k.key === now), list = board.coaches.filter((c) => c.kind === now), free = list.filter((c) => !c.team), gone = list.filter((c) => c.team);
-      const me = m && board.status === "live" && board.turn && board.turn.team === m.team;
+      const me = m && !board.bid && board.status === "live" && board.turn && board.turn.team === m.team;
       return section(board.status === "done" ? "Coaches" : "Choose a coach", null, choice(kinds.map((k) => [k.key, k.name.replace(" Coach", "")]), now, (k) => { kind = k; armed = null; draw(); }, "Kind of coach"),
         h("p", { class: "note about" }, about.about), h("div", { class: "list" }, free.map(row), gone.map(row)),
         me && h("div", { class: "actions" }, sure("pass", "Pass this round", "Pass: sure?", () => send({ do: "pass", turn: turnNo() }, "You passed"))));
@@ -83,7 +105,10 @@
           m.offers.length > 0 && [m.sponsor && note("Your sponsor stayed from last season. Until your first match you can still change to one of these."), h("div", { class: "offers" }, m.offers.map((o) => h("div", { class: "panel offer" }, h("small", null, o.title), h("b", null, o.name), h("p", null, terms(o)), h("p", { class: "muted" }, o.about), sure("o" + o.key, "Take this offer", "For the season: sure?", () => send({ do: "sponsor", sponsor: o.key }, `${o.name} is your sponsor`))))), note("One sponsor for the whole season. It pays for every match after you sign.")]]),
         section("Targets", null, h("div", { class: "list" }, m.targets.map((t) => h("div", { class: "row" + (t.done ? " reached" : "") }, h("span", { class: "who" }, h("b", null, t.title), h("small", null, t.done ? "Reached" : t.need > 1 ? `${t.now.toLocaleString("en")} of ${t.need.toLocaleString("en")}` : "Not yet")), h("span", { class: t.done ? "up" : "muted" }, `${t.done ? "✓ " : ""}+${money(t.bonus)}`))))),
         !m.over && section("Ticket price", null, h("div", { class: "panel" }, h("div", { class: "slots tickets", role: "group", "aria-label": "Ticket price" }, m.tickets.map((p) => h("button", { type: "button", class: "slot" + (p === m.ticket ? " on" : ""), "aria-pressed": String(p === m.ticket), disabled: busy, "data-at": "t" + p, onclick: () => p !== m.ticket && send({ do: "ticket", price: p }, `A ticket costs ${p}`) }, h("b", null, p)))),
-          h("p", { class: "muted", style: { "margin-top": "10px" } }, `Your ground has ${board.seats.toLocaleString("en")} seats. A higher price brings more for each fan, but fewer come. Winning fills the ground, and a playoff at home is nearly full.`))),
+          h("p", { class: "muted", style: { "margin-top": "10px" } }, `Your ground has ${m.seats.now.toLocaleString("en")} seats. A higher price brings more for each fan, but fewer come. Winning fills the ground, and a playoff at home is nearly full.`))),
+        !m.over && section("Stadium", null, h("div", { class: "panel" }, h("p", null, h("b", null, `${m.seats.now.toLocaleString("en")} seats`), m.seats.now >= m.seats.most ? ": as big as it can be." : ""),
+          m.seats.now < m.seats.most && [h("p", { class: "muted" }, `${m.seats.more.toLocaleString("en")} more seats cost ${money(m.seats.price)}. They bring about ${money(Math.round(m.seats.brings / LAKH) * LAKH)} more a home match at your ticket price, and they stay for the next season.`),
+            h("div", { class: "actions" }, over || board.status === "setup" ? sure("seats", "Build a stand", `${money(m.seats.price)}: sure?`, () => send({ do: "seats", seats: m.seats.now }, "Your stand is built"), m.seats.price > m.purse ? { disabled: true, title: "Your purse is too small" } : null) : h("span", { class: "muted" }, "You can build after the draft."))])),
         m.book.length > 0 && section("Money", null, h("div", { class: "list" }, (all ? m.book : m.book.slice(0, 8)).map((b) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, BOOK[b.what]), h("small", null, [b.name, b.coaches > 1 ? plural(b.coaches, "coach", "coaches") : b.coach, b.crowd && `${b.crowd.toLocaleString("en")} fans at ${b.ticket}`, HQ.when(b.at)].filter(Boolean).join(" · "))), h("span", { class: b.amount < 0 ? "down" : "up" }, (b.amount > 0 ? "+" : "") + money(b.amount)), h("small", { class: "muted purse" }, money(b.purse))))),
           !all && m.book.length > 8 && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", onclick: () => { all = true; draw(); } }, `All ${m.book.length}`)))];
     }
@@ -92,7 +117,7 @@
       board.clubs.slice().sort((a, b) => b.value - a.value).map((r) => Object.assign({ $: mine() && r.team === mine().team ? "mine" : null }, r)), { class: "grid standings" }),
       note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), board.played && h("div", { class: "actions" }, report(0, "The richest clubs")));
     const story = () => { const steps = board.log.filter((e) => e.what !== "skip").slice(-8).reverse(); return steps.length > 0 && section("Last picks", null, h("div", { class: "list" }, steps.map((e) => { const c = board.coaches.find((x) => x.id === e.coach);
-      return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(c.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
+      return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(e.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
 
     function draw() {
       const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.at : null, live = board.status === "live" || board.status === "paused";
@@ -110,7 +135,7 @@
       if (clock && board.status === "live") { clock.textContent = time(left()); clock.classList.toggle("soon", left() <= 15); }
       if (busy || document.hidden || Date.now() - asked < (board.status === "live" ? 3000 : board.status === "done" ? 6e4 : 1e4)) return;
       asked = Date.now();
-      try { const fresh = await load(); if (busy || fresh.error) return; const was = board.turn && board.turn.team; take(fresh); if (sum() !== drawn) { armed = null; draw(); if (mine() && board.turn && board.turn.team === mine().team && was !== mine().team) { buzz(); HQ.toast("It's your turn"); } } } catch (e) { /* the next look tries again */ }
+      const read = ++reads; try { const fresh = await load(); if (busy || read !== reads || fresh.error) return; const was = board.turn && board.turn.team, pick = turnNo(); if (!board.bid !== !fresh.bid || fresh.bid && fresh.bid.n !== board.bid.n) own = {}; take(fresh); if (sum() !== drawn) { if (turnNo() !== pick || !board.turn || !mine() || board.turn.team !== mine().team) armed = null; draw(); if (mine() && board.turn && board.turn.team === mine().team && was !== mine().team) { buzz(); HQ.toast("It's your turn"); } } } catch (e) { /* the next look tries again */ }
     }, 1000);
     return box;
   }

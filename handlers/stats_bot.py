@@ -23,6 +23,7 @@ BOT_COMMANDS = [
     ("myclub", "Your team: place, dressing room, next match"), ("spirit", "Morale, unity and captains of every team"),
     ("teamsheet", "Your Playing XI and Impact options for the next match"), ("ground", "Your three home pitches: wear, next match, groundstaff"),
     ("coaches", "Your club's coaches and purse, and the coach draft"),
+    ("sign", "Pick a coach at your own price: /sign Fleming 5.5"), ("counter", "Offer more for a coach another club picks: /counter 5"),
     ("teamnews", "Private messages about your team: on or off"),
     ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players, teams or managers side by side"),
     ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
@@ -902,8 +903,9 @@ def register(application):
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))
-    from handlers import stats_club, stats_coaches, stats_commands, stats_reports
+    from handlers import stats_club, stats_coaches, stats_commands, stats_pitches, stats_reports
     stats_club.register(application)
     stats_coaches.register(application)
+    stats_pitches.register(application)
     stats_reports.register(application)
     stats_commands.register(application)

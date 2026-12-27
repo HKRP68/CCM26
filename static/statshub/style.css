@@ -373,6 +373,11 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .onclock{display:flex;align-items:center;gap:14px;padding:16px;margin-bottom:18px;border-radius:var(--r);background:linear-gradient(105deg,var(--c) 0 104px,#fff 104px 109px,var(--panel) 109px);overflow:hidden}
 .onclock>div{flex:1;min-width:0;display:grid;gap:3px;padding-left:28px}.onclock b{font:italic 800 27px/1.05 var(--big);text-transform:uppercase;overflow-wrap:anywhere}.onclock small{color:var(--ink-2)}
 .onclock .left{font:italic 800 38px/1 var(--big);font-variant-numeric:tabular-nums}.onclock .left.soon{color:var(--bad)}.onclock.me{outline:3px solid var(--pink)}
+.price{width:92px;min-height:44px;border:1px solid var(--line);border-radius:4px;background:var(--panel-2);color:var(--ink);padding:0 12px;font-size:16px;font-variant-numeric:tabular-nums}
+.swatch{flex:none;width:34px;height:40px;clip-path:polygon(0 0,100% 0,calc(100% - 8px) 100%,0 100%);background:var(--ice) center/120px auto,var(--soil);background-blend-mode:soft-light,normal}.row.gone{opacity:.5}
+.spare{color:var(--ink-2);font-size:14px;white-space:nowrap}.spare b{font:italic 800 26px/1 var(--big);color:var(--ink)}
+.lots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:6px}.lots span{padding:5px 6px;background:var(--soil,transparent);color:#0b1330;font:italic 800 16px/1 var(--big);text-transform:uppercase;text-align:center;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%)}.lots .open{background:var(--panel-2);color:var(--ink-2)}
+.bid{margin:-10px 0 18px}.bid .actions{align-items:center;margin-top:10px}.row.coach.open{flex-wrap:wrap}.row.coach .own{order:9;flex-basis:100%;display:flex;align-items:center;gap:10px}
 .coach{flex-wrap:wrap}.coach .who{flex:1;min-width:128px}.coach .who b,.coach .who small{white-space:normal}.note.about{margin:10px 0}
 .tiles.four{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:700px){.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr))}}.coach.gone{opacity:.55}.coach .btn{min-height:44px;padding:0 14px}.coach.angry{box-shadow:inset 5px 0 var(--pink)}
 .kind-mark{flex:none;display:grid;place-items:center;width:46px;height:34px;font:italic 800 16px/1 var(--big);background:var(--blue);color:#fff;clip-path:polygon(0 0,100% 0,calc(100% - 8px) 100%,0 100%);padding-right:5px}

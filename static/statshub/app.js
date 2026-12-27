@@ -7,7 +7,7 @@
   /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
   const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
   const CLUB = ["club", "My club", "shield"];
-  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club", ground: "club", coaches: "club" };
+  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club", ground: "club", coaches: "club", pitches: "club" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
   let home = null, depth = 0, turn = 0, timer = 0, touched = false, redraw = 0, early = 0, gone = false;
@@ -285,6 +285,6 @@
   paint();
   history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
   render(first());
-  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi", "ground", "coaches"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); else if (HQ.route.name !== "league") row(); }).catch(() => { HQ.mine = HQ.mine || []; });
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi", "ground", "coaches", "pitches"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); else if (HQ.route.name !== "league") row(); }).catch(() => { const waited = !HQ.mine; HQ.mine = HQ.mine || []; if (waited && ["pitches", "coaches"].includes(HQ.route.name)) render(HQ.route.path, 0, true); /* anyone can see these */ });
   if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
 })();

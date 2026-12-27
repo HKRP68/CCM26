@@ -717,9 +717,22 @@
 <section class="section-card" id="home-grounds">
   <h2>🏟 Home grounds</h2>
   <p>Every team has three home pitches. In Stats HQ (<code>/ground</code> or the Mini App) its owner chooses their types before the first home match, picks one for each home match, and gives the groundstaff one job after each match. Every match wears its pitch. Without a choice the freshest one is used. Playoffs are on a neutral, fresh pitch. To fix the pitch of one match yourself, use the schedule page.</p><br>
+  {% macro pitch_form(do) %}<form method="POST" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="pitch_draft"><input type="hidden" name="do" value="{{ do }}">{{ caller() }}</form>{% endmacro %}
+  {% set d = pitch_draft.draft %}
+  <h3>Pitch draft</h3>
+  <p>{% if not d %}Teams can pick their three types in turns instead: there is only a fixed number of each type. Who picked first in the coach draft picks last here. It runs in Stats HQ and in the tournament's group. Start it after the coach draft and before the first home match.
+    {% elif d.status == 'done' %}The pitch draft is over. A club with money can lay a new pitch during the season: 50 lakh, then 1 crore, two at most. Spare now: {% for kind, n in pitch_draft.left.items() %}{{ kind }} {{ [n, 0] | max }}{{ ', ' if not loop.last }}{% endfor %}.
+    {% else %}The pitch draft is <strong>{{ 'on' if d.status == 'live' else 'paused' }}</strong>: pick {{ d.turn + 1 }}, <strong>{{ pitch_draft.up }}</strong> to choose. The table shows the pitches from before until it is over.{% endif %}</p>
+  <div style="display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0">
+  {% if not d or d.status == 'done' and not pitch_draft.began %}{% call pitch_form('start') %}<label>Seconds for a pick <input type="number" name="seconds" min="20" max="86400" value="{{ pitch_draft.seconds }}" required></label> <button class="btn btn-primary" type="submit" onclick="return confirm('Start the pitch draft now? The first team is on the clock at once.')">{{ 'Draft again' if d else 'Start the pitch draft' }}</button>{% endcall %}{% endif %}
+  {% if d and d.status == 'live' %}{% call pitch_form('pause') %}<button class="btn" type="submit">Pause</button>{% endcall %}{% endif %}
+  {% if d and d.status == 'paused' %}{% call pitch_form('resume') %}<button class="btn btn-primary" type="submit">Go on</button>{% endcall %}{% endif %}
+  {% if d and d.turn and not (d.status == 'done' and pitch_draft.began) %}{% call pitch_form('undo') %}<button class="btn" type="submit" onclick="return confirm('Take back the last pick? The draft stops there until you press Go on.')">Take back the last pick</button>{% endcall %}{% endif %}
+  {% if d and d.status in ('live', 'paused') %}{% call pitch_form('finish') %}<button class="btn" type="submit" onclick="return confirm('End the draft now? The picks that are left are made for the teams.')">End the draft</button>{% endcall %}{% endif %}
+  </div>
   <div class="table-wrap"><table><thead><tr><th>Team</th><th>Pitch 1</th><th>Pitch 2</th><th>Pitch 3</th></tr></thead><tbody>
-  {% for g in home_grounds %}<tr><td><strong>{{ g.team.name }}</strong><br><small>{{ g.stadium or 'no stadium set' }}{% if not g.chosen %} · types not chosen yet{% endif %}</small><form method="POST" style="margin-top:.4rem" id="ground-{{ g.team.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="set_home_pitches"><input type="hidden" name="team" value="{{ g.team.id }}"><button class="btn" type="submit">Save</button></form></td>
-    {% for p in g.pitches %}<td><select name="kind" style="min-width:7em" form="ground-{{ g.team.id }}" aria-label="Pitch {{ p.slot + 1 }} of {{ g.team.name }}">{% for kind in ground_types %}<option {{ 'selected' if kind == p.type }}>{{ kind }}</option>{% endfor %}</select><br><small>{{ p.level }}, {{ p.wear }}%{{ ', damp' if p.damp }}{{ ', resting' if p.resting }}</small></td>{% endfor %}</tr>{% endfor %}
+  {% for g in home_grounds %}<tr><td><strong>{{ g.team.name }}</strong><br><small>{{ g.stadium or 'no stadium set' }}{% if not g.chosen and not d %} · types not chosen yet{% endif %}</small><form method="POST" style="margin-top:.4rem" id="ground-{{ g.team.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="set_home_pitches"><input type="hidden" name="team" value="{{ g.team.id }}"><button class="btn" type="submit">Save</button></form></td>
+    {% for p in g.pitches %}<td><select name="kind" style="min-width:7em" form="ground-{{ g.team.id }}" aria-label="Pitch {{ p.slot + 1 }} of {{ g.team.name }}">{% for kind in ground_types if kind != p.type %}<option>{{ kind }}</option>{% endfor %}<option selected>{{ p.type }}</option></select><br><small>{{ p.level }}, {{ p.wear }}%{{ ', damp' if p.damp }}{{ ', resting' if p.resting }}</small></td>{% endfor %}</tr>{% endfor %}
   </tbody></table></div>
 </section>
 {% endif %}
@@ -746,7 +759,8 @@
   </div>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="club_coaches"><input type="hidden" name="do" value="settings">
     <p><label>Extra for every club, in crore <input type="number" name="grant" min="0" max="1000" step="0.01" value="{{ d.grant / club_coaches.crore }}" required></label>
-    <label>Seconds for a pick <input type="number" name="seconds" min="20" max="86400" value="{{ d.seconds }}" required></label></p>
+    <label>Seconds for a pick <input type="number" name="seconds" min="20" max="86400" value="{{ d.seconds }}" required></label>
+    <label>Seconds for others to offer more for a Head Coach or a 3-star coach (0 = never) <input type="number" name="counter" min="0" max="600" value="{{ d.counter_seconds }}" required></label></p>
     <div class="table-wrap"><table><thead><tr><th>Club</th><th>Left from the player auction, in crore</th><th>Purse now</th><th>Coaches</th></tr></thead><tbody>
     {% for c in club_coaches.clubs %}<tr><td><strong>{{ c.team.name }}</strong>{% if not c.owner %}<br><small>⚠️ no owner, so the draft passes it over</small>{% endif %}</td><td><input type="number" name="purse_{{ c.team.id }}" min="0" max="1000" step="0.01" style="width:8em" value="{{ (c.had or 0) / club_coaches.crore }}" aria-label="Left from the player auction, {{ c.team.name }}"></td><td>{{ c.purse }}</td><td style="min-width:13em">{{ c.staff | join(', ') or '–' }}</td></tr>{% endfor %}
     </tbody></table></div>

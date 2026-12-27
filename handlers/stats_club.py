@@ -188,6 +188,9 @@ def ground_card(session, tour, team, more=False):
         on = m["slot"] if m["slot"] is not None else m["auto"]
         where = f"{m['fixed']} pitch, set by the admin" if m["fixed"] else "not chosen, the freshest then" if on is None else f"pitch {on + 1}" + (", told to both captains" if m["locked"] else "" if m["slot"] is not None else ", the freshest (you chose none)")
         card.text(f"v {m['vs']}: {where}")
+    if board["draft"] in ("live", "paused"):
+        card.text("The pitch draft is on. Until it is over you see the pitches you had.")
+        card.path, card.button = f"/t/{tour.id}/pitches", "Open the draft"
     if board["open"] and not board["chosen"]:
         card.text("⚠️ You haven't chosen your pitches. Open the ground and pick three types before your first home match.")
     job = board["job"]

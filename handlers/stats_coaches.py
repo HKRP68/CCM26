@@ -1,4 +1,4 @@
-"""Stats HQ: /coaches, and the buttons to pick in the coach draft."""
+"""Stats HQ: /coaches, /sign and /counter, and the buttons to pick in the coach draft."""
 import logging
 
 from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup
@@ -8,8 +8,9 @@ from handlers import stats_bot as S
 from services import club_coaches as C
 
 logger = logging.getLogger(__name__)
-#: ``co:<what>:<tournament>:<turn or team>``. A button of an earlier pick is told so.
-PRESS = r"^co:(x|q|Q|k(?:head|bat|pace|spin|field|mental)|[pyf]\d{1,9}):\d{1,9}:\d{1,9}$"
+#: ``co:<what>:<tournament>:<turn, team, or pick on the table>``. A button of an earlier pick is told so.
+#: ``y<coach>-<lakh>``: at the club's own price, ``c<lakh>``: a counter.
+PRESS = r"^co:(x|q|Q|k(?:head|bat|pace|spin|field|mental)|[pf]\d{1,9}|y\d{1,9}(?:-\d{1,6})?|c\d{1,6}):\d{1,9}:\d{1,9}$"
 
 
 def _short(name):
@@ -23,11 +24,16 @@ def turn_rows(w, act="x"):
     if team_id is None or w.draft.status != "live":
         return []
     press = lambda words, what: Button(words, callback_data=f"co:{what}:{w.draft.tournament_id}:{w.draft.turn}")
+    if w.bid:
+        least = C.least(w.bid)
+        buttons = [Button(f"Counter: {C.money(price)}", callback_data=f"co:c{price // C.LAKH}:{w.draft.tournament_id}:{w.bid.n}") for price in (least, *C.raises(least))]
+        return [buttons[:2], buttons[2:]]
     can, back = C.options(w, team_id), press("‹ Back", "x")
     if act[0] == "p":
         coach = next((c for c in can if str(c.id) == act[1:]), None)
         if coach:
-            return [[press(f"✅ Sign {coach.name} for {C.money(coach.price)}", f"y{coach.id}")], [back]]
+            higher = [press(f"for {C.money(price)}", f"y{coach.id}-{price // C.LAKH}") for price in C.raises(coach.price) if C.contested(w, coach) and price <= w.clubs[team_id].purse]
+            return [[press(f"✅ Sign {coach.name} for {C.money(coach.price)}", f"y{coach.id}")], *([higher] if higher else []), [back]]
     if act == "q":
         return [[press("Pass this round: sure?", "Q")], [back]]
     kinds = [k for k in C.KINDS if any(c.kind == k for c in can)]
@@ -128,6 +134,15 @@ async def pressed(update, context):
                 C.pay(tour, int(given), act[1:], by=me, only=me)
                 return "Paid. Your coach is happy again.", True, pay_rows(_now(tour), int(given))
             w = _now(tour)
+            if act[0] == "c":
+                if w is None or w.bid is None or w.bid.n != int(given):
+                    return "Too late: that pick is over.", True, []
+                mine = [i for i in own if i in w.clubs]
+                if not mine:
+                    return "Only the owner and co-owners of a team can do that.", True, None
+                team_id, price = next((i for i in mine if C.no_counter(w, i, int(act[1:]) * C.LAKH) is None), mine[0]), int(act[1:]) * C.LAKH
+                coach = C.counter(tour, team_id, price, by=me, only=me, n=int(given))
+                return f"You offer {C.money(price)} for {coach.name}.", False, []
             if w is None or w.draft.status != "live" or w.draft.turn != int(given):
                 return "That pick is over." if w is None or w.draft.status != "paused" else "The draft is paused.", True, []
             team_id = C.on_turn(w)
@@ -136,15 +151,19 @@ async def pressed(update, context):
             if team_id not in own:
                 return f"It's {w.clubs[team_id].team.name}'s turn. Only its owner can pick.", True, None
             if act[0] == "y":
-                coach = C.pick(tour, team_id, act[1:], by=me, only=me, turn=int(given))
-                return f"{coach.name} signed!", False, []
+                coach_id, _, lakh = act[1:].partition("-")
+                coach = C.pick(tour, team_id, coach_id, price=int(lakh) * C.LAKH if lakh else None, by=me, only=me, turn=int(given))
+                return outcome(_now(tour), coach), False, []
             if act == "Q":
                 C.skip(tour, team_id, only=me, turn=int(given))
                 return "You passed.", False, []
         except C.Refused as no:
             return str(no), True, None
         about = next((c for c in C.options(w, team_id) if act[0] == "p" and str(c.id) == act[1:]), None)
-        return f"{about.name}: {C.KINDS[about.kind][1]} {C.money(about.fee)} a home match." if about else None, False, turn_rows(w, act)
+        words = f"{about.name}: {C.KINDS[about.kind][1]} {C.money(about.fee)} a home match." if about else None
+        if about and C.contested(w, about):
+            words += f" Others can counter, so you can offer more. Your own price: /sign {_short(about.name)} 5.5"[:190 - len(words)]
+        return words, False, turn_rows(w, act)
     try:
         said, loud, rows = await S._read(run)
     except Exception:
@@ -161,6 +180,85 @@ async def pressed(update, context):
         logger.info("The draft's buttons were not redrawn (%s).", type(exc).__name__)
 
 
+def outcome(w, coach):
+    """What a pick did: is he on the table, or signed?"""
+    return f"{coach.name}: other clubs have {w.draft.counter_seconds} seconds to offer more." if w and w.bid and w.bid.c == coach.id else f"{coach.name} signed!"
+
+
+def _drafting(session, person, held=None):
+    """``[(tournament, their teams, w)]`` of this person where the coach draft is on. Only of the
+    tournament this chat has chosen (``held``) when its draft is on, also when they have no club there."""
+    from models import Tournament
+    from services.stats_hub import club
+    found = {}
+    for tour, team in club.mine(session, person):
+        if tour.status == "active":
+            found.setdefault(tour.id, (tour, []))[1].append(team)
+    on = [(tour, teams, w) for tour, teams in found.values() if (w := _now(tour)) and w.draft.status == "live"]
+    here = [row for row in on if row[0].id == held]
+    if on and not here and held and (tour := session.get(Tournament, held)) and (w := _now(tour)) and w.draft.status == "live":
+        raise C.Refused(f"This chat is on {tour.name}, and you have no club there. Choose your tournament with /tournaments first.")
+    return here or on
+
+
+async def _say(update, run):
+    if update.effective_message is None or update.effective_user is None:
+        return
+    try:
+        words = await S._read(run)
+    except C.Refused as no:
+        words = str(no)
+    except Exception:
+        logger.exception("a coach command failed")
+        words = S.SORRY
+    await update.effective_message.reply_text(words)
+
+
+async def counter(update, context):
+    """/counter 5.25: offer more for the coach on the table."""
+    text, me, held = " ".join(context.args or []), update.effective_user.id if update.effective_user else None, context.chat_data.get("tournament")
+
+    def run(session):
+        price = C.rupees(text)
+        for tour, teams, w in _drafting(session, me, held):
+            if w.bid is None:
+                continue
+            if price is None:
+                return f"Give the price in crore, for example /counter {C.least(w.bid) / C.CRORE:g}"
+            team = next((t for t in teams if C.no_counter(w, t.id, price) is None), teams[0])
+            coach = C.counter(tour, team.id, price, by=me, only=me, n=w.bid.n)
+            return f"{team.name} offer {C.money(price)} for {coach.name}."
+        return "There is no pick to counter now. /counter works for owners and co-owners, while a coach draft is on and a coach is on the table."
+    await _say(update, run)
+
+
+async def sign(update, context):
+    """/sign Fleming 5.5: pick a coach on your turn, at your own price."""
+    words, me, held = list(context.args or []), update.effective_user.id if update.effective_user else None, context.chat_data.get("tournament")
+
+    def run(session):
+        name, price = " ".join(words), None
+        for n in (2, 1):        # "5.5 cr" or "5.5"
+            if len(words) > n and (price := C.rupees(" ".join(words[-n:]))) is not None:
+                name = " ".join(words[:-n])
+                break
+        if not name:
+            return "Name the coach and your price in crore, for example /sign Fleming 5.5"
+        on = _drafting(session, me, held)
+        for tour, teams, w in on:
+            team = next((t for t in teams if t.id == C.on_turn(w)), None)
+            if team is None:
+                continue
+            wanted = name.casefold().replace(".", " ").split()
+            found = [c for c in C.free(w) if all(any(part.startswith(x) for part in c.name.casefold().replace(".", " ").split()) for x in wanted)]
+            if len(found) != 1:
+                return f"No free coach is called {name[:40]}." if not found else "Which one? " + ", ".join(c.name for c in found[:6])
+            coach = C.pick(tour, team.id, found[0].id, price=price, by=me, only=me, turn=w.draft.turn)
+            return outcome(_now(tour), coach)
+        return "It isn't your turn." if on else "No coach draft of yours is on now."
+    await _say(update, run)
+
+
 def _now(tour):
     import database
     with database.engine.connect() as db:
@@ -169,4 +267,6 @@ def _now(tour):
 
 def register(application):
     application.add_handler(CommandHandler("coaches", coaches))
+    application.add_handler(CommandHandler("counter", counter))
+    application.add_handler(CommandHandler("sign", sign))
     application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))
