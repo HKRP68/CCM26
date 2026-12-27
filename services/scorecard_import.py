@@ -971,8 +971,10 @@ def record_import(session, plan):
 
     if fixture.status == "completed" and fixture.is_simulated:
         tournament_service._retract_simulated(session, fixture)
-    fixture.status = "completed"
     tour = session.get(Tournament, fixture.tournament_id)
+    from services import home_ground
+    home_ground.settle(session, tour, fixture, first["balls"])
+    fixture.status = "completed"
     fixture.season_number = tour.season_number if tour else LEGACY_TOURNAMENT_SEASON
     fixture.is_simulated = False
     fixture.replay_claimed_at = None

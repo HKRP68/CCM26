@@ -23,6 +23,12 @@
 
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed; `tests/test_home_ground_hq.py`: 18 passed; `tests/test_dynamics_admin_web.py`: 9 passed. The 173 test files that touch tournaments, schedules, pitches, simulation, leagues, challenges and Stats HQ, each file alone: 21 failures in 12 files, and the same 21 on `main` (each of the 12 run in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_challenge_league_commands` 1, `test_chase_model` 1, `test_concussion_substitute` 2, `test_event_studio` 1, `test_league_seasons_command` 4, `test_stats_fairness` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2, `test_tournament_summary_card` 2, `test_webapp_tournament` 1. `test_odi_engine_v2` is skipped on both.
 
+**Review of pull request #707 (Codex, five findings, all real, all fixed):**
+- `services/home_ground.py`: `take` gives back what the captains were told while it stands (`ground_wear` on the fixture), also when an admin changes the types meanwhile. `settle` wears the pitch for results that are typed in (`tournament_service.record_manual_result`) or imported (`scorecard_import.record_import`); a walkover wears nothing. `every_type` gives the website's editor all types, "Dead" too.
+- `models.TournamentGroundJob`: key is now `after_match_id`, not a count, so taking back another result doesn't move a job. `reopen` removes the jobs that followed the match. The table is not in production yet, so there is nothing to migrate.
+- `services/odi_approach.delivery_model`, and the street branch in `services/cipl_match.py`: wear reaches 50-over and ISPL balls too. Measured on 800 first innings each, wear 95% against fresh: 50 overs 280.6 to 257.3 (standard error 2.0), ISPL 106.1 to 100.4 (0.6).
+- Tests: `test_home_ground.py` 25 passed, `test_home_ground_hq.py` 18, `test_odi_approach.py` 65, `test_dynamics_admin_web.py` 9. `test_ispl_street_engine.py::LiveMatchTests::test_ai_captain_weighs_the_street_engine` fails now and then; with these fixes stashed it also failed once in three runs, so it is not from them. The wide run was repeated after the fixes; see the pull request for its result.
+
 **Next step:** the pull request is open; answer its reviewers. Merge only when the user says so. Deploy the main bot first (it makes the columns), then Stats HQ.
 
 ## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)

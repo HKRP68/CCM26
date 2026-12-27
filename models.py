@@ -4055,8 +4055,8 @@ class TournamentGroundJob(Base):
     __tablename__ = "tournament_ground_jobs"
 
     tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
-    #: How many matches the team had played.
-    after_matches = Column(Integer, primary_key=True, autoincrement=False)
+    #: The team's last match before the job. When its result is taken back, the job goes too.
+    after_match_id = Column(Integer, ForeignKey("tournament_matches.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
     slot = Column(Integer, nullable=False)
     job = Column(String(8), nullable=False)     # roll | water | rest
     done_by = Column(BigInteger, nullable=True)

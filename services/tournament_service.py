@@ -1579,7 +1579,7 @@ def delete_tournament_match(session, tournament_match_id):
         tm.scorecard_json = None
         tm.completed_at = None
         from services import home_ground
-        home_ground.reopen(tm)
+        home_ground.reopen(session, tm)
     else:
         # Fallback-recorded row (unscheduled tournament) — hard delete.
         session.delete(tm)
@@ -1655,6 +1655,8 @@ def record_manual_result(session, fixture_id, *,
         if i1b > max_balls or i2b > max_balls:
             raise ValueError(
                 f"Overs can't exceed this tournament's {max_overs}-over format.")
+    from services import home_ground
+    home_ground.settle(session, tour, tm, i1b)
 
     ws = (str(winner_slot).strip().lower() if winner_slot not in (None, "") else "")
     if ws == "1":

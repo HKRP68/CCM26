@@ -51,6 +51,12 @@ def level(wear):
 
 # ── The three types ──────────────────────────────────────────────────
 
+def every_type():
+    """All an owner can choose from. More than a host is offered in the chat."""
+    from engine.pitch_registry import PITCHES as ALL
+    return ALL
+
+
 def _listed(text):
     from engine.pitch_registry import PITCHES as ALL
     try:
@@ -112,13 +118,16 @@ def _slots(team, played):
     return [r.ground_slot if r.home_team_id == team.id and r.inn1_balls and (r.stage or "league") in LEAGUE else None for r in played]
 
 
-def _jobs(session, team):
+def _jobs(session, team, played):
+    """``{matches played before it: (slot, job)}``. A job belongs to the match it followed, whatever happens to the others."""
     from models import TournamentGroundJob as J
-    return {j.after_matches: (j.slot, j.job) for j in session.query(J).filter_by(tournament_team_id=team.id)}
+    place = {r.id: n for n, r in enumerate(played, 1)}
+    return {place[j.after_match_id]: (j.slot, j.job) for j in session.query(J).filter_by(tournament_team_id=team.id) if j.after_match_id in place}
 
 
 def pitches(session, tour, team):
-    return fold(types(team), _slots(team, _played(session, team)), _jobs(session, team), tour.overs)
+    played = _played(session, team)
+    return fold(types(team), _slots(team, played), _jobs(session, team, played), tour.overs)
 
 
 def freshest(state):
@@ -164,6 +173,10 @@ def take(session, tour, fixture, now=None):
         team = session.get(TournamentTeam, fixture.home_team_id)
         if fixture.status == "completed" and fixture.ground_slot is not None:       # played again after a simulation
             return _as_dict(team, Pitch(fixture.ground_slot, fixture.pitch_type, fixture.ground_wear or 0, bool(fixture.ground_damp), False, 0))
+        if fixture.ground_wear is not None and fixture.ground_slot is not None and told(fixture, now):      # what the captains were told is what they play on
+            fixture.pitch_shown_at = now
+            session.flush()
+            return _as_dict(team, Pitch(fixture.ground_slot, fixture.pitch_type, fixture.ground_wear, bool(fixture.ground_damp), False, 0))
         state, was = pitches(session, tour, team), fixture.ground_slot
         pitch = state[was] if was is not None and (not state[was].shut or told(fixture, now)) else freshest(state)
         new = {F.ground_slot: pitch.slot, F.pitch_type: pitch.type, F.ground_wear: pitch.wear, F.ground_damp: pitch.damp, F.pitch_shown_at: now}
@@ -182,8 +195,16 @@ def release(fixture):
     fixture.ground_slot = fixture.ground_wear = fixture.ground_damp = fixture.pitch_shown_at = None
 
 
-def reopen(fixture):
-    """Its result was taken back. The choice stays, and can be changed again."""
+def settle(session, tour, fixture, balls):
+    """A result is being written down without a match played here. If a ball was bowled, its pitch wears as in any other."""
+    if balls and hosted(tour, fixture):
+        take(session, tour, fixture)
+
+
+def reopen(session, fixture):
+    """Its result was taken back, and with it the jobs done after it. The choice stays, and can be changed again."""
+    from models import TournamentGroundJob as J
+    session.query(J).filter(J.after_match_id == fixture.id).delete(synchronize_session=False)
     fixture.ground_wear = fixture.ground_damp = fixture.pitch_shown_at = None
 
 
@@ -305,7 +326,8 @@ def set_types(session, tour, team, kinds, *, only=None, force=False):
         _still_theirs(db, team.id, only)
         db.execute(t.update().where(t.c.id == team.id).values(ground_pitches_json=json.dumps(kinds)))
         for slot, kind in enumerate(kinds):
-            db.execute(f.update().where(f.c.home_team_id == team.id, f.c.tournament_id == tour.id, f.c.status == "scheduled", f.c.ground_slot == slot).values(pitch_type=kind))
+            db.execute(f.update().where(f.c.home_team_id == team.id, f.c.tournament_id == tour.id, f.c.status == "scheduled", f.c.ground_slot == slot,
+                                                f.c.pitch_shown_at.is_(None) | (f.c.pitch_shown_at <= datetime.utcnow() - SHOWN)).values(pitch_type=kind))
 
 
 def choose(session, tour, team, fixture_id, slot, *, only=None):
@@ -342,7 +364,8 @@ def work(session, tour, team, slot, job, *, by=None, only=None):
     slot = _slot(slot)
     if not isinstance(job, str) or job not in JOBS:
         raise Refused("Choose roll, water or rest.")
-    played, done, games = _played(session, team), _jobs(session, team), _next(session, tour, team)
+    played, games = _played(session, team), _next(session, tour, team)
+    done = _jobs(session, team, played)
     if not played:
         raise Refused("The pitches are new. Your groundstaff start after your first match.")
     if len(played) in done:
@@ -365,7 +388,7 @@ def work(session, tour, team, slot, job, *, by=None, only=None):
     try:
         with database.engine.begin() as db:
             _still_theirs(db, team.id, only)
-            db.execute(TournamentGroundJob.__table__.insert().values(tournament_team_id=team.id, after_matches=len(played), slot=slot, job=job, done_by=by, done_at=datetime.utcnow()))
+            db.execute(TournamentGroundJob.__table__.insert().values(tournament_team_id=team.id, after_match_id=played[-1].id, slot=slot, job=job, done_by=by, done_at=datetime.utcnow()))
     except IntegrityError:      # the co-owner was first
         raise Refused("Your groundstaff have done their job. They can do the next one after your next match.") from None
 
@@ -389,7 +412,8 @@ def board(session, tour, team):
     seen = view(session, tour, team)
     if seen is None:
         return None
-    played, done, games = _played(session, team), _jobs(session, team), _next(session, tour, team)
+    played, games = _played(session, team), _next(session, tour, team)
+    done = _jobs(session, team, played)
     auto, last = freshest(pitches(session, tour, team)).slot, done.get(len(played))
     return dict(
         seen, team=team.id, chosen=len(_listed(team.ground_pitches_json)) == PITCHES, open=not _began(session, team),
@@ -413,7 +437,7 @@ def standing(session, tour, team):
         auto = freshest(state)
         return "match", f"Choose the pitch for your next home match. Without a choice it is on pitch {auto.slot + 1}, the freshest."
     played = _played(session, team)
-    if played and len(played) not in _jobs(session, team) and any(p.wear for p in state):
+    if played and len(played) not in _jobs(session, team, played) and any(p.wear for p in state):
         return "job", "Your groundstaff can do one job: roll, water or rest a pitch."
     return "ok", "Your next pitch is chosen."
 
@@ -422,8 +446,8 @@ def turned(session, tour, team):
     """Pitches that became worn or started to crumble in the team's last match: ``[Pitch]``."""
     if not on(tour):
         return []
-    played, jobs = _played(session, team), _jobs(session, team)
-    slots = _slots(team, played)
+    played = _played(session, team)
+    slots, jobs = _slots(team, played), _jobs(session, team, played)
     if not slots or slots[-1] is None:
         return []
     now = fold(types(team), slots, {k: v for k, v in jobs.items() if k < len(slots)}, tour.overs)

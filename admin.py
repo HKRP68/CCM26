@@ -19567,7 +19567,7 @@ def admin_tournament_detail(tournament_id):
                                tour_channels=_channels.channels(t),
                                owner_news=_owner_news.website(db, t),
                                team_sheets=_team_sheet.website(db, t, request.args.get("sheet"), request.args.get("plan")),
-                               home_grounds=_home_ground.website(db, t),
+                               home_grounds=_home_ground.website(db, t), ground_types=_home_ground.every_type(),
                                channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind != "hq_owner").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),

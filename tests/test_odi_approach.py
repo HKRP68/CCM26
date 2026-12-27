@@ -501,3 +501,15 @@ def test_odi_bowling_candidate_requires_six_legal_balls_left(state):
     state["bowl_stats"][str(bowler["roster_id"])]["balls"] = 59
     assert cm.overs_left(state, bowler) == 0
     assert bowler not in cm.eligible_bowlers(state)
+
+
+def test_a_worn_home_pitch_reaches_the_odi_ball(state):
+    from services.home_ground import effects
+    ready(state)
+    fresh = odi_approach.probabilities(odi_approach.delivery_model(state))
+    state["home_ground"] = dict(wear=0, damp=False)
+    assert odi_approach.probabilities(odi_approach.delivery_model(state)) == fresh
+    state["home_ground"] = dict(wear=95, damp=False)
+    worn = odi_approach.probabilities(odi_approach.delivery_model(state))
+    assert worn["Wicket"] > fresh["Wicket"] and worn["Six"] < fresh["Six"] and worn["Four"] < fresh["Four"]
+    assert effects(state["home_ground"], spin=True)["Wicket"] > effects(state["home_ground"], spin=False)["Wicket"]

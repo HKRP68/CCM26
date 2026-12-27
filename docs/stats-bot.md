@@ -126,7 +126,7 @@ Only in tournaments whose Pitch setting is **Home grounds**. An admin switches i
 
 - Every team has three home pitches. Their owner picks three different types under **My club** or with `/ground`, until the first home match. An admin can change them later on the website.
 - Every match wears the pitch it is played on: Fresh, Used (25%), Worn (50%), Crumbling (75%). Turning pitches wear faster, 50-over matches wear more. The others recover a little.
-- A worn pitch helps spinners and makes runs harder, for both teams. Fully worn costs about 4 to 6 percent of a first innings.
+- A worn pitch helps spinners and makes runs harder, for both teams. Fully worn costs about 4 to 8 percent of a first innings, most in 50-over matches.
 - For each home match the owner picks a pitch. Without a choice it is the freshest. The opponent sees the choice.
 - After each match, home or away, the groundstaff do one job: roll (10 off the wear), water (5 off, damp for the next match, which helps fast bowlers) or rest (20 off, closed for the next home match).
 - Before the toss both captains are told the pitch and its condition, with a picture. From then on it is locked.

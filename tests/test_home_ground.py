@@ -307,3 +307,55 @@ def test_every_ball_of_the_match_is_played_on_it(monkeypatch):
     was = dict(Dot=30.0, Single=30.0, Four=10.0, Six=5.0, Wicket=5.0)
     now = hook(was)
     assert now["Wicket"] > 5 and now["Six"] < 5 and now["Single"] == 30 and was["Wicket"] == 5
+
+
+def test_what_the_captains_were_told_is_what_they_play_on(ground):
+    ground.set()
+    first, second, _third = ground.home()
+    G.choose(ground.db, ground.tour, ground.team, first.id, 0)
+    G.choose(ground.db, ground.tour, ground.team, second.id, 0)
+    ground.db.expire_all()
+    told = G.take(ground.db, ground.tour, first)
+    ground.db.commit()
+    ground.play(second)                                         # another match on the same pitch ends before the toss
+    G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Green", "Flat"], force=True)
+    ground.db.expire_all()
+    first.status = "live"
+    assert G.take(ground.db, ground.tour, first) == told and (first.ground_wear, first.pitch_type) == (0, "Dry")
+    first.status, first.pitch_shown_at = "scheduled", datetime.utcnow() - timedelta(hours=4)        # called off, played another day
+    ground.db.commit()
+    assert G.take(ground.db, ground.tour, first)["wear"] > 0
+
+
+def test_a_result_typed_in_by_an_admin_wears_the_pitch_too(ground):
+    ground.set()
+    first, second, _third = ground.home()
+    score = dict(inn1_wickets=5, inn2_runs=150, inn2_wickets=8, inn2_overs="20")
+    TS.record_manual_result(ground.db, first.id, inn1_runs=160, inn1_overs="20", **score)
+    ground.db.commit()
+    assert first.ground_slot == 0 and first.pitch_type == "Dry" and ground.now()[0].wear == G.wears("Dry")
+    with pytest.raises(G.Refused, match="can't change any more"):
+        G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Hard", "Even"])
+    TS.record_manual_result(ground.db, second.id, inn1_runs=0, inn1_wickets=0, inn1_overs="0", inn2_runs=0, inn2_wickets=0, inn2_overs="0", winner_slot="1")
+    ground.db.commit()
+    assert second.ground_slot is None and not ground.now()[1].wear          # a walkover
+
+
+def test_a_job_stays_with_the_match_it_followed(ground):
+    ground.set()
+    first, second, third = ground.home()
+    ground.play(first, datetime(2026, 1, 1))
+    ground.play(second, datetime(2026, 1, 2))
+    G.work(ground.db, ground.tour, ground.team, 1, "water")
+    ground.db.expire_all()
+    assert ground.now()[1].damp
+    TS.delete_tournament_match(ground.db, first.id)             # an earlier result goes: the job is still done
+    ground.db.commit()
+    assert ground.now()[1].damp and G.board(ground.db, ground.tour, ground.team)["job"]["done"] == dict(slot=1, job="water")
+    with pytest.raises(G.Refused, match="have done their job"):
+        G.work(ground.db, ground.tour, ground.team, 0, "roll")
+    TS.delete_tournament_match(ground.db, second.id)            # its own match goes, and the job with it
+    ground.db.commit()
+    assert not ground.db.query(TournamentGroundJob).count() and not any(p.wear or p.damp for p in ground.now())
+    ground.play(third)
+    assert G.board(ground.db, ground.tour, ground.team)["job"]["ready"] and not any(p.damp for p in ground.now())

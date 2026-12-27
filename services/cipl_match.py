@@ -2640,6 +2640,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                            state.get("conditions"),
                            dict(_over_ctx, total_overs=overs_total)),
                        _make_dynamics_hook(state),
+                       _make_ground_hook(state, bowl_adapted.get("bowling_type")),
                        sledging.make_hook(state, srid)))
             if not (state.get("_planned_super_overs") or state.get("_planned_winner_user_id")):
                 oc = _resolve_running_wicket(oc, runs_needed)

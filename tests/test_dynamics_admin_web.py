@@ -224,6 +224,9 @@ class DynamicsAdminWebTests(unittest.TestCase):
             self.assertEqual(before, kinds())
         self.client.post(where, data={"action": "set_home_pitches", "team": team.id, "kind": ["Dry", "Green", "Flat"]})
         self.assertEqual(["Dry", "Green", "Flat"], kinds())
+        self.client.post(where, data={"action": "set_home_pitches", "team": team.id, "kind": ["Dead", "Green", "Flat"]})
+        self.assertEqual(["Dead", "Green", "Flat"], kinds())
+        self.assertIn("<option selected>Dead</option>", self.client.get(where).get_data(as_text=True))        # so that saving again keeps it
 
     def save(self, **fields):
         data = {"action": "save_dynamics"}
