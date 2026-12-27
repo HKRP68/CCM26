@@ -2,6 +2,9 @@
 import gzip
 import json
 import os
+from pathlib import Path
+import shutil
+import subprocess
 import sys
 import threading
 import unittest
@@ -192,6 +195,14 @@ class TextTests(unittest.TestCase):
             self.assertEqual(text, dbcache._unpack(dbcache._pack(text)))
         long = json.dumps([{"batter": "Player A", "runs": 4}] * 4000)
         self.assertLess(len(dbcache._pack(long)) * 10, len(long))
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node.js")
+class BusyScreenTests(unittest.TestCase):
+    def test_the_app_asks_again_while_the_server_starts(self):
+        script = Path(__file__).with_name("statshub_busy_ui_test.cjs")
+        done = subprocess.run([shutil.which("node"), str(script)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(0, done.returncode, done.stderr)
 
 
 if __name__ == "__main__":

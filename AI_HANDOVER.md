@@ -1,4 +1,4 @@
-## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (IN PROGRESS)
+## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)
 
 **Asked for:** the Stats HQ Mini App says "Something went wrong. The figures couldn't be loaded. Try again shortly." each time a tab is opened.
 
@@ -16,7 +16,13 @@
 
 **Tests:** 582 answers (all Mini App pages, reports, league pages, bot cards) compared between `1e80eb6` and this tree on that copy: identical except the "updated" clock. `pytest --asyncio-mode=auto`, each file alone: `test_stats_memory.py` (new) 17 passed; the 14 Stats HQ files 269 passed.
 
-**Exact next step:** `static/statshub/core.js` `request()`: ask again by itself after 429/502/503/504, and say "starting" instead of a dead end. Then the shared-helper tests against the baseline.
+**Done, step 2 (Mini App):** `static/statshub/core.js`: an answer of 429, 502, 503 or 504, or one that isn't JSON, is asked for again for about a minute (honouring `Retry-After`), with "Stats HQ is starting" at the bottom (`HQ.starting` in `app.js`); figures already held stay on the screen; what is only fetched ahead is asked once; leaving the screen stops it. The app's own 400, 404 and 500 are shown at once, as before. Tests: `tests/statshub_busy_ui_test.cjs`, run by `test_stats_memory.py` (18 passed). In a browser with three empty 503s: the old page shows the reported error, the new one opens by itself.
+
+**Shared-helper tests:** 28 more files, each alone. 6 tests fail, and the same 6 fail on `1e80eb6` (separate worktree): `test_stats_fairness` 1, `test_concussion_substitute` 2, `test_super_over_latency` 1, `test_webapp_tournament` 1, `test_live_event_gameplay_registration` 1.
+
+**Not proven:** Render's own log wasn't readable from here. If "Something went wrong" still shows after the deploy, look at the service's Events and logs: "Ran out of memory" means the limit is still passed (the log's `Memory was ... MB of 512` lines tell what was held); 429 from Cloudflare means too many requests.
+
+**Exact next step:** the owner approves a pull request into `main`, then Stats HQ is deployed. No database change; the main bot shares the readers in `services/`, so it takes the same code on its next deploy.
 
 ## 2026-12-27 — Review of pull request #705 worked through (branch `claude/confident-galileo-cdwhfd`)
 
