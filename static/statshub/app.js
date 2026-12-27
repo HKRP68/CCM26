@@ -244,6 +244,11 @@
     if (!answer.ok) throw Object.assign(new Error(data.message || "That didn't work. Try again shortly."), { status: answer.status });
     return data;
   };
+  let starting = null;
+  HQ.starting = (on) => {
+    if (starting) { starting.remove(); starting = null; }
+    if (on) document.body.append(starting = h("div", { class: "tip starting", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, "Stats HQ is starting. This screen opens by itself in a moment."));
+  };
   function toast(text) { const box = h("div", { class: "tip", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, text); document.body.append(box); setTimeout(() => box.remove(), 2200); }
 
   /* ── Colours and Telegram ──────────────────────────────────────── */

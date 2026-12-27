@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 _LOCK = threading.Lock()
 _CACHE = OrderedDict()
 _SLOTS = threading.BoundedSemaphore(2)
-MAX_BYTES = 48 * 1024 * 1024
+MAX_BYTES = 24 * 1024 * 1024
 KEEP = 1800  # seconds: a new badge or photo shows within half an hour
 _held = 0
 

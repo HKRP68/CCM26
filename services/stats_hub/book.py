@@ -21,13 +21,18 @@ import time
 from types import SimpleNamespace
 import zlib
 
+from sqlalchemy.orm import defer
+
+from services import scorecard_lines
+from services.stats_hub import room
+
 logger = logging.getLogger(__name__)
 
 VISIBLE = ("active", "paused", "completed")
 PHASES = ("powerplay", "middle", "death")
 SHORT = {"powerplay": "pp", "middle": "mid", "death": "dth"}
 LEAGUE_STAGES = ("league", "group")
-MAX_BOOKS = 12
+MAX_BOOKS = 10
 SIGNATURE_TTL = 4
 
 _LOCK = threading.Lock()
@@ -91,11 +96,11 @@ class Balls:
 
     Unpacked they take about forty times the room, and a small server has no
     space for several seasons of that. The latest ``OPEN`` matches stay
-    unpacked, so the tournament people are looking at costs nothing extra.
+    unpacked, so going back to one costs nothing extra.
     They are for reading only: a change to one would be lost.
     """
     __slots__ = ("packed", "count")
-    OPEN = 100
+    OPEN = 12
     _open, _lock = OrderedDict(), threading.Lock()
 
     def __init__(self, rows):
@@ -113,6 +118,11 @@ class Balls:
             while len(self._open) > self.OPEN:
                 self._open.popitem(last=False)
         return held
+
+    @classmethod
+    def close(cls):
+        with cls._lock:
+            cls._open.clear()
 
     def __len__(self):
         return self.count
@@ -140,9 +150,9 @@ def _plain(fx):
     return SimpleNamespace(**{c.key: getattr(fx, c.key) for c in fx.__mapper__.column_attrs if c.key != "scorecard_json"})
 
 
-def _match(fx, teams):
+def _match(fx, teams, raw=None):
     from services.record_telemetry import analyse
-    lines = _lines(fx.scorecard_json, fx.id)
+    lines = _lines(fx.scorecard_json if raw is None else raw, fx.id)
     detail = next((row["record_detail"] for row in lines
                    if isinstance(row.get("record_detail"), dict)), None)
     try:
@@ -156,6 +166,11 @@ def _match(fx, teams):
     winner = fx.winner_team_id if fx.winner_team_id in teams else None
     kind = fx.result_type or ("win" if winner else "tie")
     names = {t["id"]: norm(t["name"]) for t in (t1, t2) if t}
+    # For the totals: these lines keep the hat-tricks only the deliveries can prove.
+    short = scorecard_lines._short(lines)
+    for line in lines:  # ``balls`` keeps them, packed; a whole season unpacked is over 100 MB
+        if isinstance(line.get("record_detail"), dict) and "deliveries" in line["record_detail"]:
+            line["record_detail"] = {k: v for k, v in line["record_detail"].items() if k != "deliveries"}
     potm = next((row["match_potm"] for row in lines
                  if isinstance(row.get("match_potm"), dict) and row["match_potm"].get("name")), None)
     return SimpleNamespace(
@@ -166,9 +181,9 @@ def _match(fx, teams):
         pitch=next((row["played_pitch"] for row in lines if row.get("played_pitch")), None) or fx.pitch_type,
         r1=fx.inn1_runs, w1=fx.inn1_wickets, b1=fx.inn1_balls,
         r2=fx.inn2_runs, w2=fx.inn2_wickets, b2=fx.inn2_balls,
-        simulated=bool(fx.is_simulated), lines=lines, balls=Balls(balls) if balls else [], names=names,
-        stands=[] if not balls else evidence.get("partnerships") or [],
-        fielding=[] if not balls else evidence.get("fielding") or [],
+        simulated=bool(fx.is_simulated), lines=scorecard_lines.shared(lines), short=scorecard_lines.shared(short), balls=Balls(balls) if balls else [], names=names,
+        stands=[] if not balls else scorecard_lines.shared(evidence.get("partnerships") or []),
+        fielding=[] if not balls else scorecard_lines.shared(evidence.get("fielding") or []),
         ball_format=(detail or {}).get("ball_format"), potm=potm, fixture=_plain(fx))
 
 
@@ -327,10 +342,11 @@ def build(session, tour):
     by_name = {norm(t["name"]): t for t in teams.values()}
     completed = (session.query(TournamentMatch)
                  .filter_by(tournament_id=tour.id, status="completed")
-                 .order_by(TournamentMatch.completed_at, TournamentMatch.match_no, TournamentMatch.id).all())
-    matches = [_match(fx, teams) for fx in completed]
+                 .order_by(TournamentMatch.completed_at, TournamentMatch.match_no, TournamentMatch.id)
+                 .options(defer(TournamentMatch.scorecard_json)).all())
+    matches = [_match(fx, teams, raw) for fx, raw in zip(completed, scorecard_lines.texts(session, completed))]
 
-    cards = [(m.match_id, m.lines) for m in matches if m.lines]
+    cards = [(m.match_id, m.__dict__.pop("short")) for m in matches if m.lines]
     rows = TS._stat_rows(session, tour.id)
     if rows:
         rows = TS.recover_detailed_player_stats(session, rows, cards)
@@ -363,10 +379,6 @@ def build(session, tour):
         styles=defaultdict(lambda: defaultdict(lambda: [0, 0, 0, 0])))
     _logs(book)
     _ball_by_ball(book)
-    for match in matches:  # added up by now; ``match.balls`` keeps them, packed
-        for line in match.lines:
-            if isinstance(line.get("record_detail"), dict) and "deliveries" in line["record_detail"]:
-                line["record_detail"] = {k: v for k, v in line["record_detail"].items() if k != "deliveries"}
     return book
 
 
@@ -538,7 +550,11 @@ def read(session, tour):
         if held and time.monotonic() - held[1] < SIGNATURE_TTL:
             return held[0]
         mark = signature(session, tour)
-        book = held[0] if held and held[2] == mark else build(session, tour)
+        if held and held[2] == mark:
+            book = held[0]
+        else:
+            with room.heavy:
+                book = build(session, tour)
         with _LOCK:
             _BOOKS[scope] = (book, time.monotonic(), mark)
             _BOOKS.move_to_end(scope)
@@ -548,9 +564,15 @@ def read(session, tour):
         return book
 
 
+def forget(most):
+    """Keep only the ``most`` tournaments looked at last."""
+    with _LOCK:
+        while len(_BOOKS) > most:
+            _BOOKS.popitem(last=False)
+
+
 def clear():
     with _LOCK:
         _BOOKS.clear()
         _BUILDING.clear()
-    with Balls._lock:
-        Balls._open.clear()
+    Balls.close()

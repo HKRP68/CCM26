@@ -405,6 +405,8 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 2
     configure_logging(settings)
+    from services.stats_hub import room
+    room.settle()
     health, server = Health(), None
     try:
         import database
@@ -414,6 +416,8 @@ def main() -> int:
         from services.stats_hub.web import Server, create_app
         app = create_app(settings.token, health.snapshot, lambda: application.bot_data.get("stats_bot_link"))
         server = Server(app, settings.port).start()
+        guard = room.Guard().start()
+        logger.info("Keeping inside %s MB of memory.", guard.most >> 20)
         health.stage = "telegram"
         threading.Thread(target=_get_ready, args=(app, memory), name="stats-hq-ready", daemon=True).start()
         if not settings.site:

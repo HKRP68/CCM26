@@ -66,20 +66,21 @@ def create_app(token=None, health=None, bot=None):
     # ── Plumbing ─────────────────────────────────────────────────────
     def packed(data):
         body = json.dumps(data, separators=(",", ":"), ensure_ascii=False, default=str).encode()
-        return body, hashlib.sha1(body).hexdigest()[:20], gzip.compress(body, 5) if len(body) > 1400 else None
+        tag = hashlib.sha1(body).hexdigest()[:20]
+        return (None, tag, gzip.compress(body, 5)) if len(body) > 1400 else (body, tag, None)  # kept once, small
 
     def reply(data, status=200, seconds=0):
         return sent(packed(data), status, seconds)
 
     def sent(pack, status=200, seconds=0):
         body, tag, small = pack
-        response = Response(body, status=status, mimetype="application/json")
+        short = small is not None and "gzip" in request.headers.get("Accept-Encoding", "")
+        response = Response(small if short else gzip.decompress(small) if small else body, status=status, mimetype="application/json")
         response.headers["Cache-Control"] = f"public, max-age={seconds}" if seconds else "no-cache"
         response.set_etag(tag)
         if status == 200 and request.if_none_match.contains_weak(tag):
             return response.make_conditional(request)
-        if small and "gzip" in request.headers.get("Accept-Encoding", ""):
-            response.set_data(small)
+        if short:
             response.headers["Content-Encoding"] = "gzip"
             # The same figures in another encoding: a weak tag says so.
             response.set_etag(tag, weak=True)

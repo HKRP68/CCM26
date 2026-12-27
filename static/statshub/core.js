@@ -77,9 +77,34 @@
     }
     return ask(path);
   }
-  function ask(path) {
-    if (!asking.has(path)) asking.set(path, request(path).finally(() => asking.delete(path)));
-    return asking.get(path);
+  /* A server that is starting again or has too much to do answers 429, 502, 503 or
+     504, often with a page that isn't ours. For a screen someone waits for, it is
+     asked again for about a minute; what is only fetched ahead is left alone. */
+  const BUSY = [429, 502, 503, 504], PAUSES = [1500, 2500, 4000, 6000, 9000, 12000, 12000, 12000];
+  function ask(path, ahead) {
+    const going = asking.get(path);
+    if (going) return ahead || going.patient ? going.answer : going.answer.catch((e) => { if (e.busy) return ask(path); throw e; });
+    const mine = { patient: !ahead };
+    mine.answer = (ahead ? request(path) : patiently(path)).finally(() => { if (asking.get(path) === mine) asking.delete(path); });
+    asking.set(path, mine);
+    return mine.answer;
+  }
+  let waits = 0;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  async function patiently(path) {
+    let told = false;
+    try {
+      for (let tries = 0; ; tries++) {
+        try { return await request(path); }
+        catch (e) {
+          if (!e.busy || tries >= PAUSES.length) throw e;
+          if (!told) { told = true; if (!waits++ && HQ.starting) HQ.starting(true); }
+          /* A little apart, so that not everyone comes back in the same moment. */
+          await wait(Math.max(PAUSES[tries], Math.min(e.after || 0, 20000)) * (0.85 + Math.random() * 0.3));
+          if (!HQ.used.has(path)) throw e; /* they went to another screen */
+        }
+      }
+    } finally { if (told && !--waits && HQ.starting) HQ.starting(false); }
   }
   async function request(path) {
     const old = held.get(path);
@@ -89,8 +114,10 @@
     catch (e) { if (old) return old.data; throw new Error("No connection. Check your internet and try again."); }
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) {
-      const error = new Error((data && data.message) || "The figures couldn't be loaded. Try again shortly.");
-      error.status = response.status;
+      const busy = BUSY.includes(response.status) || response.ok;
+      if (busy && old) return old.data;
+      const error = new Error(busy ? "Stats HQ is starting again or very busy. Wait a minute, then try again." : (data && data.message) || "The figures couldn't be loaded. Try again shortly.");
+      error.status = response.status; error.busy = busy; error.after = 1000 * (parseInt(response.headers.get("Retry-After"), 10) || 0);
       if (error.status === 404) forget(path);
       throw error;
     }
@@ -127,7 +154,7 @@
   function ahead(path) {
     const m = /^\/t\/(\d+)(?:\/(\w+)(?:\/(\w+))?)?/.exec(path || "");
     if (!m) return;
-    const quiet = (url) => { if (!held.has(url)) ask(url).catch(() => {}); };
+    const quiet = (url) => { if (!held.has(url)) ask(url, true).catch(() => {}); };
     quiet("/api/t/" + m[1]);
     if (AHEAD[m[2]] && m[3]) quiet(`/api/t/${m[1]}/${AHEAD[m[2]]}/${m[3]}`);
     if (m[2] === "p" || m[2] === "stats") quiet(`/api/t/${m[1]}/players`);

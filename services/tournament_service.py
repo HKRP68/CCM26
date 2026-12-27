@@ -2474,6 +2474,7 @@ def match_scorecards(session, tournament_id, *, stage_id=None, short=False):
     take a whole leaderboard down with it. ``short`` leaves the ball-by-ball rows
     out, which is many times faster (see ``services.scorecard_lines``).
     """
+    from sqlalchemy.orm import defer
     from services import scorecard_lines
     tid = int(tournament_id)
     query = (session.query(TournamentMatch)
@@ -2481,16 +2482,16 @@ def match_scorecards(session, tournament_id, *, stage_id=None, short=False):
                .order_by(TournamentMatch.id))
     if stage_id is not None:
         query = query.filter_by(tournament_stage_id=stage_id, status="completed")
-    matches = query.all()
-    for m in matches:
-        if not m.scorecard_json:
+    matches = query.options(defer(TournamentMatch.scorecard_json)).all()
+    for m, raw in zip(matches, scorecard_lines.texts(session, matches)):
+        if not raw:
             continue
         try:
             if short:
-                card = scorecard_lines.card(m.scorecard_json)
+                card = scorecard_lines.card(raw)
                 lines = card and card["lines"]
             else:
-                lines = json.loads(m.scorecard_json)
+                lines = json.loads(raw)
         except Exception:
             logger.exception("Bad scorecard_json on tournament_match %s", m.id)
             continue
