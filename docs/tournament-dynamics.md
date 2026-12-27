@@ -90,8 +90,8 @@ The captain bonus is the same on every level.
   - *Together*: nothing today; +3 unity afterwards.
 - **After the match:** what moved for both teams, and why.
 - **Season 7 match-day picture:** a *Team spirit* row.
-- **Mini App, Teams** and the website's Team Management panel (which also names
-  teams without a captain: they get no captain bonus).
+- **The website's** Team Management panel (which also names teams without a
+  captain: they get no captain bonus). The main bot's Mini App does not show it.
 
 The sections below give the Light values.
 

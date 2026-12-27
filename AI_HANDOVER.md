@@ -1,3 +1,12 @@
+## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`, in progress)
+
+**Asked for:** nothing of the dressing room in the main bot's Mini App; put it in Stats HQ; Stats HQ Mini App in the CMU Season 7 look; team owners get told about their progress in the tournament and about morale, unity, fans and captains.
+
+**Completed**
+1. The block is out of `templates/webapp.html` and `services/tournament_webapp.py`; `test_dressing_room.py`, `test_dynamics_ui.py`, `test_dynamics_admin_web.py` and `test_webapp_tournament.py` pass.
+
+**Pending, in this order:** (2) the figures in Stats HQ, a "My team" screen and `/myteam`; (3) the Season 7 theme in `static/statshub/`; (4) private messages after each match from Stats HQ.
+
 ## 2026-12-27 — Morale, unity, captain, reputation and fans that are felt (branch `claude/confident-galileo-cdwhfd`)
 
 **Asked for:** these existed but had no effect and users did not care. Not merged, no pull request yet.
@@ -8,7 +17,7 @@
 1. `Tournament.dynamics_strength` (light, normal, strong), chosen on the website. Existing tournaments stay light, new ones are normal. Values in `tournament_dynamics_config.STRENGTHS`, measured by `tools/dynamics_impact.py`.
 2. `services/dressing_room.py`: message before the toss with a secret team talk (`cl_talk_` buttons), and what moved and why after the match.
 3. Home crowd from fans; reputation speeds up fan growth; the faults above fixed.
-4. Season 7 match-day picture has a Team spirit row; Mini App Teams and the website panel show every team.
+4. Season 7 match-day picture has a Team spirit row; the website panel shows every team. (The main Mini App showed it too; removed at the owner's request, see the Stats HQ section above.)
 
 **Modified files:** `models.py`, `database.py` (new column), `services/tournament_dynamics.py` (`FOLD_VERSION 2`), `tournament_dynamics_config.py`, `ctour_management.py`, `league_season_service.py`, `tournament_webapp.py`, `s7/matchday.py`, `s7/preview.py`, `handlers/challenge.py` (message and button), `handlers/cipl_play.py` (talk into the snapshot, news on the result), `bot.py`, `admin.py`, `templates/admin_tournament_detail.html`, `templates/webapp.html`, `docs/tournament-dynamics.md`, new `tests/test_dressing_room.py`, `tests/test_dynamics_admin_web.py`.
 

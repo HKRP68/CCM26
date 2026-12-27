@@ -184,15 +184,10 @@ class DressingRoomTests(_DynCase):
         self.session.commit()
         self.assertIsNone(self.room.brief(self.session, self.tour, self.a.name, self.b.name))
 
-    def test_the_mini_app_and_the_match_day_card_get_the_figures(self):
-        from services import tournament_webapp
+    def test_the_match_day_card_gets_the_figures(self):
         from services.s7 import matchday
         self.a.morale = 81
         self.session.commit()
-        payload = tournament_webapp.tournament_payload(self.session, self.tour, None)
-        row = next(r for r in payload["teams"] if r["id"] == self.a.id)["dynamics"]
-        self.assertEqual((row["morale"], row["captain"]), (81, None))
-        self.assertGreater(row["spirit"], 0)
         view = matchday.view_of(self.session, self.tour, self.a.name, self.b.name)
         self.assertEqual(view["spirit"][0][0], 81)
         tall = matchday.draw(view).height

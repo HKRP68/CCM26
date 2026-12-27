@@ -3,7 +3,7 @@
 ``services.tournament_dynamics`` keeps morale, unity, the captain's form and the
 fans, and puts them into the match. This is where captains see it: before the
 toss (:func:`brief`, with a secret team talk to choose), and after the match
-(:func:`news`, what moved and why). The website and the Mini App use
+(:func:`news`, what moved and why). The website and Stats HQ use
 :func:`standing` for the same figures.
 """
 
