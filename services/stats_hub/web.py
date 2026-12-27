@@ -1,8 +1,8 @@
 """The Mini App's web server: one page, a read-only JSON API and pictures.
 
-Every address is GET but two, both for a signed-in viewer: ``/api/me/news`` turns
-the bot's private messages on or off, and ``/api/me/team/T/TEAM`` saves the
-Playing XI of a team they run. The figures are public, like ``/stats`` on the main
+Every address is GET but three, all for a signed-in viewer: ``/api/me/news`` turns
+the bot's private messages on or off, ``/api/me/team/T/TEAM`` saves the Playing XI
+of a team they run and ``/api/me/ground/T/TEAM`` looks after its pitches. The figures are public, like ``/stats`` on the main
 website, so a shared link opens in any browser. Telegram's signed ``initData``
 is only used to say which teams are yours.
 """
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "ground", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -277,7 +277,7 @@ def create_app(token=None, health=None, bot=None):
         def own(session):
             teams = views.my_teams(session, user)
             for row in teams:
-                row["sheet"] = club.sheet(session, row["t"], row["id"])
+                row["sheet"], row["ground"] = club.sheet(session, row["t"], row["id"]), club.ground(session, row["t"], row["id"])
             try:
                 return dict(teams=teams, news=owner_news.wants(user) if teams else None)
             except Exception:
@@ -298,11 +298,10 @@ def create_app(token=None, health=None, bot=None):
         owner_news.choose(user, value)
         return private(dict(news=value))
 
-    @app.route("/api/me/team/<int:tid>/<int:team_id>", methods=["GET", "POST"])
-    def my_sheet(tid, team_id):
-        """The Playing XI and Impact options of a team the viewer runs: its editor, and saving it."""
-        from services import team_sheet
+    def owned(tid, team_id, change, show):
+        """An editor of a team the viewer runs. ``change(session, tour, team, asked, user)`` saves, ``show(session, tour, team)`` answers."""
         from services.stats_hub import book, club
+        from services.team_sheet import Refused
         user = viewer()
         if user is None:
             return private(signed_out, 403)
@@ -315,20 +314,53 @@ def create_app(token=None, health=None, bot=None):
                 return dict(error="not_yours", message="Only the owner and co-owners of a team can set it."), 403
             if request.method == "POST":
                 if not isinstance(asked, dict):
-                    return dict(error="invalid", message="That team could not be read. Open the page again."), 400
+                    return dict(error="invalid", message="That could not be read. Open the page again."), 400
                 try:
-                    if asked.get("clear"):
-                        team_sheet.clear(team.id, team_sheet.BOWL, only=user)
-                    else:
-                        team_sheet.save(session, tour, team, asked.get("xi") or [], asked.get("impact") or [], plan=asked.get("plan"), by=user, only=user)
-                except team_sheet.Refused as no:
+                    change(session, tour, team, asked, user)
+                except Refused as no:
                     return dict(error="refused", message=str(no)), 400
                 session.expire_all()
-            board = team_sheet.board(session, tour, team) if tour.status != "completed" else None
+            board = show(session, tour, team) if tour.status != "completed" else None
             if board is None:
-                return dict(error="not_used", message="Teams aren't named ahead in this tournament."), 404
-            return dict(board, state=club.sheet(session, tour.id, team.id)), 200
+                return dict(error="not_used", message="This tournament doesn't use that."), 404
+            return board, 200
         return private(*database(run))
+
+    @app.route("/api/me/team/<int:tid>/<int:team_id>", methods=["GET", "POST"])
+    def my_sheet(tid, team_id):
+        """The Playing XI and Impact options of a team the viewer runs."""
+        from services import team_sheet
+        from services.stats_hub import club
+
+        def change(session, tour, team, asked, user):
+            if asked.get("clear"):
+                team_sheet.clear(team.id, team_sheet.BOWL, only=user)
+            else:
+                team_sheet.save(session, tour, team, asked.get("xi") or [], asked.get("impact") or [], plan=asked.get("plan"), by=user, only=user)
+
+        def show(session, tour, team):
+            board = team_sheet.board(session, tour, team)
+            return board and dict(board, state=club.sheet(session, tour.id, team.id))
+        return owned(tid, team_id, change, show)
+
+    @app.route("/api/me/ground/<int:tid>/<int:team_id>", methods=["GET", "POST"])
+    def my_ground(tid, team_id):
+        """The three pitches of a team the viewer runs: their types, the next matches and the groundstaff."""
+        from services import home_ground
+        from services.stats_hub import club
+
+        def change(session, tour, team, asked, user):
+            if "types" in asked:
+                home_ground.set_types(session, tour, team, asked["types"], only=user)
+            elif "job" in asked:
+                home_ground.work(session, tour, team, asked.get("slot"), asked["job"], by=user, only=user, after=asked.get("after"))
+            else:
+                home_ground.choose(session, tour, team, asked.get("match"), asked.get("slot"), only=user)
+
+        def show(session, tour, team):
+            board = home_ground.board(session, tour, team)
+            return board and dict(board, state=club.ground(session, tour.id, team.id))
+        return owned(tid, team_id, change, show)
 
     @app.get("/api/t/<int:tid>")
     def overview(tid):

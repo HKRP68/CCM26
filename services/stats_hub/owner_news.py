@@ -230,6 +230,7 @@ def after(session, tour, team, fixtures, tell=False):
         parts.append(["🩹 Out: " + ", ".join(f"{escape(name or 'Player')} ({n} match{'' if n == 1 else 'es'})" for name, _what, n in state["hurt"][:6])])
     if state["next"]:
         parts.append([f"⏭ <b>Next</b> {escape(club.next_line(session, state['next'][0], team.id))}", *_sheet(session, tour, team)])
+    parts.append(_ground(session, tour, team, fixtures))
     return "\n\n".join("\n".join(p) for p in parts if p)
 
 
@@ -247,6 +248,16 @@ def _sheet(session, tour, team):
         return []
     return [{"ready": "📋 Your Playing XI is saved.", "none": "📋 <b>No Playing XI is saved.</b> Set it with /teamsheet: nobody picks after the toss.",
              "fix": f"📋 <b>Your Playing XI needs a change.</b> {escape(now['words'])} /teamsheet"}[now["state"]]]
+
+
+def _ground(session, tour, team, fixtures=None):
+    """Pitches these matches wore out, and what there is to do at the ground."""
+    from services import home_ground
+    now = home_ground.standing(session, tour, team)
+    if not now:
+        return []
+    said = [f"🏟 Pitch {p.slot + 1} ({p.type}) is now {home_ground.level(p.wear).lower()}: good for {home_ground.helps(p.type, p.wear, p.damp)}." for p in home_ground.turned(session, tour, team, fixtures)]
+    return said + ([f"🏟 {escape(now[1])} /ground"] if now[0] != "ok" else [])
 
 
 def fates(session, tour):

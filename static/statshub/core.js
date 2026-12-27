@@ -33,7 +33,7 @@
     grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", person: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.500 20c.8-4 3.800-6 7.500-6s6.700 2 7.500 6",
     help: "M12 3a9 9 0 100 18 9 9 0 000-18zM9.6 9.4a2.5 2.5 0 114 2c-.9.7-1.6 1.200-1.600 2.400M12 17h.01",
     down: "M6 9l6 6 6-6", right: "M9 5l7 7-7 7", back: "M15 5l-7 7 7 7", close: "M6 6l12 12M18 6L6 18",
-    share: "M12 15V4M8 7.500l4-4 4 4M5 12v8h14v-8", swap: "M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", check: "M5 12.500l4.500 4.500L19 7"
+    lock: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3", share: "M12 15V4M8 7.500l4-4 4 4M5 12v8h14v-8", swap: "M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", check: "M5 12.500l4.500 4.500L19 7"
   };
   const icon = (name) => s("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[name] }));
 

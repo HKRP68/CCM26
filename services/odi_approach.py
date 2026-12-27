@@ -250,7 +250,9 @@ def delivery_model(state, bowler=None, *, free_hit=None, workload=None, collecto
     cfg = odi.settings(state)
     ctx = context(state, bowler, free_hit=free_hit, workload=workload)
     base, node, meta = odi.baseline(ctx, cfg)
-    return ctx, cfg, base, node, meta, trait_hook(state, ctx, bowler, collector)
+    from services import cipl_match as cm
+    hook = cm._compose_hooks(trait_hook(state, ctx, bowler, collector), cm._make_ground_hook(state, ctx.bowling_type))
+    return ctx, cfg, base, node, meta, hook
 
 
 def probabilities(model, bat=None, bowl=None):

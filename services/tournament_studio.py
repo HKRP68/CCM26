@@ -673,7 +673,9 @@ def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
                                                         if round_usage[p] == low])
                 round_usage[shared[fixture.round_no]] += 1
             fixture.pitch_type = shared[fixture.round_no]
-        elif mode in {"fixture", "home"}:
+        elif mode == "ground" and is_playoff(fixture):
+            fixture.pitch_type = scheduler.pick_pitch("fixture", rng=rng)
+        elif mode in {"fixture", "home", "ground"}:
             fixture.pitch_type = scheduler.pick_pitch(mode, fixture.home_team_id, home_pitches, rng)
         elif mode in scheduler.PREFERRED_MODES:
             preferred.append(fixture)

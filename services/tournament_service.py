@@ -364,6 +364,8 @@ def reset_tournament(session, tournament_id):
         fx.host_user_id = fx.target_user_id = None
         fx.scorecard_json = None
         fx.completed_at = None
+    from services import home_ground
+    home_ground.forget(session, tid)
     session.query(TournamentPlayerStats).filter_by(tournament_id=tid).delete(synchronize_session=False)
     # Injuries were caused by the results being wiped here, so they go with them
     # — otherwise a replayed tournament starts with a treatment room full of
@@ -1576,6 +1578,8 @@ def delete_tournament_match(session, tournament_match_id):
         tm.host_user_id = tm.target_user_id = None
         tm.scorecard_json = None
         tm.completed_at = None
+        from services import home_ground
+        home_ground.reopen(session, tm)
     else:
         # Fallback-recorded row (unscheduled tournament) — hard delete.
         session.delete(tm)
@@ -1651,6 +1655,8 @@ def record_manual_result(session, fixture_id, *,
         if i1b > max_balls or i2b > max_balls:
             raise ValueError(
                 f"Overs can't exceed this tournament's {max_overs}-over format.")
+    from services import home_ground
+    home_ground.settle(session, tour, tm, i1b)
 
     ws = (str(winner_slot).strip().lower() if winner_slot not in (None, "") else "")
     if ws == "1":
@@ -1969,17 +1975,21 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
     quota = tour.overs if tour else None
     pitch, venue, conditions = (None, None, None)
     factor = 1.0
+    from services import home_ground
     if full_scorecard:
         pitch, venue, conditions = controlled.fixture_conditions(session, tour, tm, rng)
         from engine import pitch_registry
         # The conditional model keeps the requested margin, while the
         # canonical surface influences the ordinary first-innings total.
         factor = 0.80 + 0.065 * pitch_registry.effectiveness(pitch)[2]
+        factor *= home_ground.weight(conditions.get("home_ground"))
+    else:
+        factor = home_ground.weight(home_ground.take(session, tour, tm))
     first_slot = "1"
     if kind == "auto" and not full_scorecard:
         # Legacy automatic score-only: a missing/zero quota still defaults to 20.
         overs = quota or 20
-        totals1, totals2 = simulated_scoreline(overs, chaser_wins=(choice == "2"), rng=rng)
+        totals1, totals2 = simulated_scoreline(overs, chaser_wins=(choice == "2"), rng=rng, run_factor=factor)
         kind = "wickets" if choice == "2" else "runs"
         number = 10 - totals2[1] if kind == "wickets" else totals1[0] - totals2[0]
     else:

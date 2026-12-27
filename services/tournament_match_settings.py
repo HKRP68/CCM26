@@ -151,7 +151,7 @@ def apply_to_draft(session, fixture, draft):
         draft['pitch_type'] = fixture.pitch_type
     apply_format_to_draft(tour, draft)
     pitch = draft.get('pitch_type') or 'Hard'
-    _, draft['conditions'] = build_pitch_report(pitch, day_night=period)
+    _, draft['conditions'] = build_pitch_report(pitch, day_night=period, ground=draft.get('home_ground'))
 
 
 def tournament_overs(tour):

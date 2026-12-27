@@ -101,6 +101,7 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/team Mumbai` | A team's season |
 | `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
 | `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
+| `/ground` | For a team's owner: the three home pitches, how worn they are, buttons to pick one for the next home match and for the groundstaff |
 | `/spirit` | Morale, unity, captain and fans of every team |
 | `/teamnews on` · `/teamnews off` | The private messages after your matches |
 | `/compare Kohli v Rohit` | Two players side by side |
@@ -118,6 +119,19 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/help` | The list above, with examples |
 
 Add a season to look back: `/table S5`, or a tournament number: `/statstour #12`.
+
+### Your home ground
+
+Only in tournaments whose Pitch setting is **Home grounds**. An admin switches it on the tournament's page on the website; every other tournament plays as before. Switch it on only when the main bot, the website and Stats HQ all run a version that has it: an older one would record home matches without their pitch.
+
+- Every team has three home pitches. Their owner picks three different types under **My club** or with `/ground`, until the first home match. An admin can change them later on the website.
+- Every match wears the pitch it is played on: Fresh, Used (25%), Worn (50%), Crumbling (75%). Turning pitches wear faster, 50-over matches wear more. The others recover a little.
+- A worn pitch helps spinners and makes runs harder, for both teams. Fully worn costs about 4 to 8 percent of a first innings, most in 50-over matches.
+- For each home match the owner picks a pitch. Without a choice it is the freshest. The opponent sees the choice.
+- After each match, home or away, the groundstaff do one job: roll (10 off the wear), water (5 off, damp for the next match, which helps fast bowlers) or rest (20 off, closed for the next home match).
+- Before the toss both captains are told the pitch and its condition, with a picture. From then on it is locked.
+- Playoffs, neutral matches and matches whose pitch an admin fixed on the schedule page are on a fresh pitch and wear nothing.
+- Taking a result back takes its wear back. A match whose pitch both captains were already told is still played on exactly that.
 
 ### Your Playing XI before the match
 

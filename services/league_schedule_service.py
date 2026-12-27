@@ -43,8 +43,9 @@ PITCH_MODE_HOME = "home"        # ditto, seeded from the home team's home_pitch
 PITCH_MODE_ROUND = "round"      # one shared, balanced surface per league round
 PITCH_MODE_TOUR_PREF = "tour_preferred"  # a share of matches on the tournament's list
 PITCH_MODE_TEAM_PREF = "team_preferred"  # a share of matches on each team's list
+PITCH_MODE_GROUND = "ground"    # three pitches a team that wear (services.home_ground)
 PITCH_MODES = (PITCH_MODE_HOST, PITCH_MODE_FIXTURE, PITCH_MODE_HOME, PITCH_MODE_ROUND,
-               PITCH_MODE_TOUR_PREF, PITCH_MODE_TEAM_PREF)
+               PITCH_MODE_TOUR_PREF, PITCH_MODE_TEAM_PREF, PITCH_MODE_GROUND)
 PREFERRED_MODES = (PITCH_MODE_TOUR_PREF, PITCH_MODE_TEAM_PREF)
 
 # Defaults for the preferred-pitch settings (both editable per tournament).
@@ -55,7 +56,7 @@ DEFAULT_PREFERRED_LIMIT = 4
 def pitch_locked(tour):
     """True when fixtures — not the host — decide the surface for ``tour``."""
     return (getattr(tour, "pitch_mode", PITCH_MODE_HOST) or PITCH_MODE_HOST) \
-        in (PITCH_MODE_FIXTURE, PITCH_MODE_HOME, PITCH_MODE_ROUND) + PREFERRED_MODES
+        in (PITCH_MODE_FIXTURE, PITCH_MODE_HOME, PITCH_MODE_ROUND, PITCH_MODE_GROUND) + PREFERRED_MODES
 
 # NOTE: SQLAlchemy / model imports are intentionally deferred into the DB-facing
 # functions below so the pure ``round_robin_rounds`` helper (and its unit tests)
@@ -125,9 +126,12 @@ def pick_pitch(mode, home_team_id=None, home_pitches=None, rng=None):
 
     In ``home`` mode the home side's declared ``home_pitch`` wins; a team that
     never declared one falls back to a random surface, so a half-configured
-    tournament still produces a complete, playable schedule.
+    tournament still produces a complete, playable schedule. With home grounds
+    the home side's owner chooses later, so it stays open.
     """
     rng = rng or random
+    if mode == PITCH_MODE_GROUND and home_team_id:
+        return None
     if mode == PITCH_MODE_HOME and home_team_id and home_pitches:
         declared = home_pitches.get(home_team_id)
         if declared:
@@ -195,6 +199,9 @@ def team_preferred_pitches(team, limit=None):
 
 def team_pitch_label(tour, team):
     """``("Home pitch" | "Preferred pitches", "Green, Dusty")`` or ``None``."""
+    if tour is not None and tour.pitch_mode == PITCH_MODE_GROUND:
+        from services import home_ground
+        return "Home pitches", ", ".join(home_ground.types(team))
     pitches = team_preferred_pitches(team, preferred_limit(tour) if tour else None)
     if not pitches:
         return None
@@ -218,6 +225,8 @@ def pitch_rule_text(tour):
     elif mode == PITCH_MODE_TEAM_PREF:
         return "%d%% of each team's home matches on its preferred pitches%s" % (
             pct, tail)
+    elif mode == PITCH_MODE_GROUND:
+        return "every team has three home pitches that wear; its owner picks one for each home match"
     return "fixed per fixture" + tail
 
 
@@ -377,6 +386,7 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
     Returns the number of fields changed.
     """
     from models import Tournament, TournamentMatch
+    from services import home_ground
     tid = int(tournament_id)
     tour = session.get(Tournament, tid)
     if not tour:
@@ -398,6 +408,7 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
         if dangling or (fx.tournament_stage_id is None and fx.home_team_id is None and not overwrite):
             new_home = fx.team1_id or fx.team2_id
             if new_home != fx.home_team_id:
+                home_ground.release(fx)
                 fx.home_team_id = new_home
                 changed += 1
         from services.tournament_match_settings import playoff_settings, is_playoff
@@ -405,6 +416,14 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
         if is_playoff(fx) and playoff_pitches:
             if overwrite or not fx.pitch_type:
                 fx.pitch_type = random.choice(playoff_pitches)
+                changed += 1
+            continue
+        if mode != PITCH_MODE_GROUND and fx.ground_slot is not None:
+            home_ground.release(fx)
+        if mode == PITCH_MODE_GROUND and not is_playoff(fx) and fx.home_team_id:
+            # Its owner chooses. A re-roll takes back only what an admin fixed.
+            if overwrite and fx.pitch_type and fx.ground_slot is None:
+                fx.pitch_type = None
                 changed += 1
             continue
         if mode == PITCH_MODE_HOST:
@@ -421,7 +440,7 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
         if mode in PREFERRED_MODES:
             continue  # planned together below, so the quota spans the season
         if overwrite or not (fx.pitch_type or "").strip():
-            fx.pitch_type = pick_pitch(mode, fx.home_team_id, home_pitches)
+            fx.pitch_type = pick_pitch(PITCH_MODE_FIXTURE if mode == PITCH_MODE_GROUND else mode, fx.home_team_id, home_pitches)
             changed += 1
     if mode == PITCH_MODE_ROUND:
         changed += _assign_round_pitches(session, tour, overwrite=overwrite)
@@ -521,6 +540,8 @@ def set_fixture_pitch(session, fixture_id, pitch):
     if name and name not in FIXTURE_PITCHES:
         raise ValueError("Unknown pitch %r. Choose one of: %s"
                          % (pitch, ", ".join(FIXTURE_PITCHES)))
+    from services import home_ground
+    home_ground.release(fx)     # fixed by an admin: a fresh, neutral pitch
     fx.pitch_type = name or None
     session.flush()
     return fx
@@ -536,6 +557,11 @@ def set_fixture_home(session, fixture_id, team_id):
         raise ValueError("Home and away allocations are locked by the published stage plan.")
     if fx.status == "completed":
         raise ValueError("That match has already been played.")
+    from services import home_ground
+    if str(team_id or "") != str(fx.home_team_id or ""):
+        if fx.status != "scheduled" and fx.ground_slot is not None:
+            raise ValueError("That match is being played on its home team's pitch.")
+        home_ground.release(fx)
     if not team_id:
         fx.home_team_id = None
         session.flush()
@@ -602,11 +628,13 @@ def balance_homes(session, tournament_id):
     changed = [fx for fx in fixtures if before[fx.id] != fx.home_team_id]
     if changed:
         from models import TournamentTeam
+        from services import home_ground
         grounds = {t.id: t.home_stadium for t in
                    session.query(TournamentTeam).filter_by(tournament_id=tid).all()}
         for fx in changed:
             if (tour.pitch_mode or PITCH_MODE_HOST) in (PITCH_MODE_HOME, PITCH_MODE_TEAM_PREF):
                 fx.pitch_type = None
+            home_ground.release(fx)
             if fx.venue and fx.venue == grounds.get(before[fx.id]):
                 fx.venue = None
         session.flush()
@@ -636,7 +664,7 @@ def fixture_for_pair(session, tournament_id, name1, name2):
     return find_open_fixture(session, tid, a, b)
 
 
-def locked_pitch_for_pair(session, tour, name1, name2):
+def locked_pitch_for_pair(session, tour, name1, name2, draft=None):
     """``(pitch, home_team_name)`` fixed for this pairing, or ``(None, None)``.
 
     Returns nothing when the tournament lets the host choose, when there is no
@@ -650,9 +678,17 @@ def locked_pitch_for_pair(session, tour, name1, name2):
     fx = fixture_for_pair(session, tour.id, name1, name2)
     if fx is None:
         return None, None
+    from services import home_ground
     from services.tournament_match_settings import is_playoff
     if fx.tournament_stage_id is None and not pitch_locked(tour) and not is_playoff(fx):
         return None, None
+    # Home grounds: from here both captains know the pitch, so it is settled now.
+    ground = home_ground.take(session, tour, fx)
+    if home_ground.on(tour):
+        session.commit()
+    if draft is not None:
+        draft["home_ground"] = ground
+        draft["told_fixture_id"] = fx.id if ground else None
     pitch = (fx.pitch_type or "").strip() or None
     home = None
     if fx.home_team_id:

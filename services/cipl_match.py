@@ -1520,6 +1520,17 @@ def _make_dps_hook(state, pitch):
     return _mult_hook(mult)
 
 
+def _make_ground_hook(state, bowling_type):
+    """Home grounds: what earlier matches of the tournament left of this pitch
+    (``services.home_ground``). Frozen before the toss, the same for both sides."""
+    ground = state.get("home_ground")
+    if not ground:
+        return None
+    from services import home_ground
+    mult = home_ground.effects(ground, spin=approach_modifiers.is_spin(bowling_type), innings=state.get("innings", 1))
+    return _mult_hook(mult) if mult else None
+
+
 def _make_mpi_hook(state):
     """Momentum-Pressure Index (v3.0 section 8C).
 
@@ -2629,6 +2640,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                            state.get("conditions"),
                            dict(_over_ctx, total_overs=overs_total)),
                        _make_dynamics_hook(state),
+                       _make_ground_hook(state, bowl_adapted.get("bowling_type")),
                        sledging.make_hook(state, srid)))
             if not (state.get("_planned_super_overs") or state.get("_planned_winner_user_id")):
                 oc = _resolve_running_wicket(oc, runs_needed)
@@ -2814,6 +2826,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          bat_p_hook, bowl_p_hook, sledge_hook, maiden_hook,
                                          clutch_hook, chase_hook, finisher_hook,
                                          dynamics_hook, tape_hook,
+                                         _make_ground_hook(state, bowl_adapted.get("bowling_type")),
                                          _make_test_hook(state, striker, bowler,
                                                          bowl_adapted.get("bowling_type")))
             # Over-to-over variation: shape every ball of this over to its drawn

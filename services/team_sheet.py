@@ -124,7 +124,7 @@ def _still_theirs(db, team_id, person):
     from models import TournamentTeam
     from services.stats_hub.club import people
     table = TournamentTeam.__table__
-    row = db.execute(table.select().where(table.c.id == int(team_id)).with_for_update()).first()
+    row = db.execute(table.select().where(table.c.id == int(team_id)).with_for_update(key_share=True)).first()
     if row is None or int(person) not in people(row):
         raise Refused("You don't run this team any more.")
 

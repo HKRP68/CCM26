@@ -1,3 +1,53 @@
+## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)
+
+**Asked for:** "Team Stadium where they can manage pitches … as tournament goes ahead pitch gets worn". Agreed: home stadiums and pitch wear now. The coach system is only a suggestion and NOT approved yet.
+
+**How it works:** a tournament whose Pitch setting is "Home grounds" (`Tournament.pitch_mode = "ground"`, off everywhere until an admin picks it). Each team has three pitches. The owner chooses their types before the first home match, picks one per home match, and has one groundstaff job (roll, water, rest) after each match. Wear is never stored: `services/home_ground.fold` works it out from completed matches and jobs, so undoing a result undoes its wear. `home_ground.take` settles a match's pitch when both captains are told (locks it for three hours) and freezes wear on the fixture. Playoffs, neutral matches and pitches an admin fixed on the schedule page are fresh and never wear.
+
+**Done, step 1 (core and match):**
+- `services/home_ground.py` (new): all the rules. `models.py`, `database.py`: `tournament_ground_jobs` table, `tournament_teams.ground_pitches_json`, `tournament_matches.ground_slot/ground_wear/ground_damp/pitch_shown_at`.
+- `services/league_schedule_service.py`, `tournament_studio.py`, `league_season_service.py`: the new mode in the schedule; the types go to the next season.
+- `handlers/challenge.py`, `cipl_play.py`, `services/cipl_match.py` (`_make_ground_hook`), `pitch_report.py` (`ground=`), `challenge_rich.py`: told before the toss, frozen into `state["home_ground"]`, one small multiplier a ball, the same for both sides.
+- `services/tournament_controlled_sim.py`, `tournament_service.py`: simulated matches wear pitches too; reset and undo.
+- `services/stats_hub/dbcache.py` (`wrote`, `_tell`): what Stats HQ itself writes counts at once. Before, an owner who saved a team could be shown the old one for some seconds on PostgreSQL.
+
+**Done, step 2 (screens, website, picture, docs):**
+- Stats HQ bot: `/ground` and its buttons (`handlers/stats_club.py`; `gr:` callbacks edit the same message), `/start ground`. Mini App: `static/statshub/ground.js`, `/api/me/ground/T/TEAM` in `services/stats_hub/web.py` (shares `owned()` with the Playing XI editor), a reminder on My club, public pitches on a team's page.
+- `services/stats_hub/owner_news.py` (`_ground`): the owner is told when a pitch became worn or crumbling and what there is to do.
+- Website: Pitch setting "Home grounds" (`templates/admin_tournaments.html`, `admin_tournament_detail.html`), section "Home grounds" with each team's types, action `set_home_pitches` in `admin.py`.
+- Picture: `services/s7/pitch.py`, sent in the background by `handlers/named_teams.pitch_report` after the pitch is told, before the toss. The match never waits for it.
+- Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`, `docs/tournament-team-ownership-and-fixtures.md`.
+- Tests: `tests/test_home_ground_hq.py`, `tests/statshub_ground_ui_test.cjs`, one in `tests/test_dynamics_admin_web.py`; `test_s7_graphics.py` counts one more preview picture.
+
+**Measured** (700 full matches each, same seeds, `tools/pitch_calibration` with the hook): wear 95% lowers a first innings by about 8 to 10 runs (4-6%: Even 165.5 to 156.2, Dry 155.5 to 145.5, Flat 204.1 to 195.6). The chase win rate moved by -2.4 (Even), +1.2 (Dry) and -3.5 points (Flat); one standard error is 1.9. A watered Green pitch: no change in totals.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed; `tests/test_home_ground_hq.py`: 18 passed; `tests/test_dynamics_admin_web.py`: 9 passed. The 173 test files that touch tournaments, schedules, pitches, simulation, leagues, challenges and Stats HQ, each file alone: 21 failures in 12 files, and the same 21 on `main` (each of the 12 run in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_challenge_league_commands` 1, `test_chase_model` 1, `test_concussion_substitute` 2, `test_event_studio` 1, `test_league_seasons_command` 4, `test_stats_fairness` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2, `test_tournament_summary_card` 2, `test_webapp_tournament` 1. `test_odi_engine_v2` is skipped on both.
+
+**Review of pull request #707 (Codex, five findings, all real, all fixed):**
+- `services/home_ground.py`: `take` gives back what the captains were told while it stands (`ground_wear` on the fixture), also when an admin changes the types meanwhile. `settle` wears the pitch for results that are typed in (`tournament_service.record_manual_result`) or imported (`scorecard_import.record_import`); a walkover wears nothing. `every_type` gives the website's editor all types, "Dead" too.
+- `models.TournamentGroundJob`: key is now `after_match_id`, not a count, so taking back another result doesn't move a job. `reopen` removes the jobs that followed the match. The table is not in production yet, so there is nothing to migrate.
+- `services/odi_approach.delivery_model`, and the street branch in `services/cipl_match.py`: wear reaches 50-over and ISPL balls too. Measured on 800 first innings each, wear 95% against fresh: 50 overs 280.6 to 257.3 (standard error 2.0), ISPL 106.1 to 100.4 (0.6).
+- Tests: `test_home_ground.py` 25 passed, `test_home_ground_hq.py` 18, `test_odi_approach.py` 65, `test_dynamics_admin_web.py` 9. `test_ispl_street_engine.py::LiveMatchTests::test_ai_captain_weighs_the_street_engine` fails now and then; with these fixes stashed it also failed once in three runs, so it is not from them. The wide run was repeated after the fixes; see the pull request for its result.
+
+**Second review (CodeRabbit, 12 inline notes and 5 broader ones):** all inline notes were real and are fixed.
+- `services/home_ground.py`: whoever writes locks the match first and the team second (`_lock`, `HOLD`; a lock that lets other rows refer to it, also in `team_sheet._still_theirs`), and checks again inside the transaction. `work(after=)` ties a job to the match the owner was looking at. `turned(fixtures)` looks at every result of a message. `condition` and the board say what was announced.
+- `handlers/cipl_play.py`: a match only starts when the open fixture is the one whose pitch the captains were told (`draft["told_fixture_id"]`).
+- `league_schedule_service.set_fixture_home` refuses a match that is being played on a home pitch. Score-only simulations feel the wear. `owner_news` says a worn pitch also after the last match. `/ground` finds the tournament that has a ground.
+- `services/stats_hub/dbcache.py`: tells the memory again when the connection is given back, because SQLAlchemy announces a commit before the database has kept it.
+- Not changed, on purpose: a match whose pitch was already announced keeps it when an older result is taken back. Old and new versions side by side: switch the setting on only when all three programs are deployed (`docs/stats-bot.md`).
+- **Checked on PostgreSQL 16** (ten writers at once for 35 seconds: choose, types, jobs, setup, simulation): no deadlock, no pitch different from the one told, slowest 0.4 s. The first version did deadlock there; SQLite can't show that.
+- Tests: `test_home_ground.py` 32 passed, `test_home_ground_hq.py` 19, `test_stats_speed.py` 31, `test_stats_memory.py` 18, `test_team_sheet.py` 43, `test_team_sheet_hq.py` 13, `test_odi_approach.py` 65.
+
+**Third review (Codex, one finding, real, fixed):** `home_ground.work` reads the played matches again inside its transaction, so a job can't be counted for the match before one that ended at that very moment. `test_home_ground.py` now has 33 tests.
+
+**Decided by the user, to build after the merge: a club system with coaches ("pure IPL owner vibes").** Stats HQ and the website only (never the main bot's Mini App), S7 look, owners get messages, an admin switches it on per tournament.
+- Purse for each team (proposed 10,000,000), stadium income (user's numbers: 40,000 seats, 25,000 fans, ticket 100 = 2,500,000; Head Coach 2,100,000 a match), equal TV money.
+- Live coach auction in the group: sets (Head Coach first, then Batting, Pace, Spin, Fielding, Mental), base price plus a fixed fee per home match, one of each coach. Coaches have names from real life (names only, no photos). There are 15 teams: about 81 coaches, 20 of them Head Coaches.
+- A missed fee makes the coach angry: bonus off, team slightly worse, morale down. Paid before the next home match he calms down; a second miss in a row and he leaves.
+- Then shirt sponsors, owner targets, season report picture and club value table (all three approved).
+
+**Next step:** the pull request is open; answer its reviewers. Merge only when the user says so. Deploy the main bot first (it makes the columns), then Stats HQ.
+
 ## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)
 
 **Asked for:** the Stats HQ Mini App says "Something went wrong. The figures couldn't be loaded. Try again shortly." each time a tab is opened.

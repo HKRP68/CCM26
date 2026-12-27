@@ -77,6 +77,8 @@ def fixture_conditions(session, tour, fixture, rng):
     if not tour:
         raise ValueError("Tournament not found.")
     allowed = playoff_settings(tour).get("pitches") if is_playoff(fixture) else None
+    from services import home_ground
+    ground = home_ground.take(session, tour, fixture)
     raw = fixture.pitch_type
     pitch = next((p for p in pitch_registry.PITCHES if p.casefold() == str(raw or "").casefold()), None)
     if raw and not pitch:
@@ -93,6 +95,8 @@ def fixture_conditions(session, tour, fixture, rng):
     if playoff_venues and venue not in playoff_venues:
         venue = rng.choice(playoff_venues)
     conditions = generate_conditions(pitch, rng=rng, day_night=fixture_period(session, fixture))
+    if ground:
+        conditions.update(home_ground=ground, pitch_age=home_ground.AGE[ground["level"]])
     return pitch, venue, conditions
 
 
@@ -168,6 +172,8 @@ def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng
         from services.pitch_report import pitch_effectiveness
         eff = pitch_effectiveness(pitch, conditions)
         pace, spin, batting = (eff[key][0] for key in ("pacers", "spinners", "batters"))
+        ground = conditions.get("home_ground") or {}
+        spin, pace = spin + 1.5 * (ground.get("wear") or 0) / 100, pace + (.5 if ground.get("damp") else 0)
     runs, wickets, balls = totals
     # Five best eligible bowlers rotate; this honors the standard per-bowler
     # quota (ceil(overs/5)) and prevents consecutive overs by the same bowler.

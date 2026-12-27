@@ -32,7 +32,8 @@ class MemoryCase(unittest.TestCase):
         self.session.commit()
         self.engine, self.writes, self.asked = self.session.get_bind(), {}, []
         self.factory = stats_bot.read_only(sessionmaker(bind=self.engine, autoflush=False))
-        self.memory = dbcache.install(self.engine, self.factory, counts=lambda: {t: self.writes.get(t, 0) for t in database.Base.metadata.tables}, reads=self.engine)
+        with patch.object(dbcache, "_tell"):       # what the tests write comes from another program
+            self.memory = dbcache.install(self.engine, self.factory, counts=lambda: {t: self.writes.get(t, 0) for t in database.Base.metadata.tables}, reads=self.engine)
         real = self.memory.fetch
         self.memory.fetch = lambda statement, args: (self.asked.append(statement), real(statement, args))[1]
         for patcher in (patch.object(database, "SessionLocal", self.factory), patch.object(database, "get_session", self.factory), patch.object(book, "SIGNATURE_TTL", 0)):
@@ -64,6 +65,45 @@ class MemoryTests(MemoryCase):
         self.wrote("tournament_teams")
         self.assertEqual("New Name", self.names()[0])
         self.assertEqual(2, len(self.asked))
+
+    def test_what_this_program_saves_is_seen_at_once(self):
+        """The database's own count of a write can come seconds late."""
+        teams, kept = models.TournamentTeam.__table__, dbcache.Kept(9)
+        first = kept.get("names", self.names)
+        dbcache._tell(self.engine, self.memory)
+        with self.engine.begin() as db:
+            db.execute(teams.update().values(name="Mine"))
+        self.assertEqual({"Mine"}, set(self.names()))
+        self.memory.check()                             # the count is still the old one
+        self.assertEqual({"Mine"}, set(kept.get("names", self.names)))
+        self.assertNotEqual(first, self.names())
+        asked = len(self.asked)
+        self.names()
+        self.assertEqual(asked, len(self.asked))
+        with self.engine.connect() as db:
+            db.execute(teams.update().values(name="Undone"))
+            db.rollback()
+        self.assertEqual({"Mine"}, set(self.names()))
+        self.assertEqual(asked, len(self.asked))
+        self.wrote("tournament_teams")                  # it arrives: read once more
+        self.names()
+        self.assertEqual(asked + 1, len(self.asked))
+
+    def test_who_reads_while_it_is_being_kept_does_not_leave_the_old_answer(self):
+        """The commit is announced just before the database keeps it: someone can still read the old rows then."""
+        from sqlalchemy import event
+        teams = models.TournamentTeam.__table__
+        dbcache._tell(self.engine, self.memory)
+        counts = []
+        event.listen(self.engine, "commit", lambda _connection: counts.append(dict(self.memory.mine)))
+        with self.engine.begin() as db:
+            db.execute(teams.update().values(name="Mine"))
+        self.assertEqual(1, len(counts))
+        self.assertNotEqual(counts[0], dict(self.memory.mine))       # told once more when it was over
+        after = dict(self.memory.mine)
+        with self.engine.connect() as db:
+            db.execute(teams.select()).all()
+        self.assertEqual(after, dict(self.memory.mine))
 
     def test_other_values_are_another_question(self):
         with self.factory() as db:
