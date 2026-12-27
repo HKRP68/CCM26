@@ -1,3 +1,14 @@
+## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (in progress)
+
+**Asked for:** a pitch draft (7 types x 7 = 49 pitches, three for each of 15 teams; "Dead" is out), changing pitches during the season for club money, more seats for club money, and `/counter 21` on a coach another club picks. A club can also name its own price when it picks. The owner saw and answered this proposal: counters for Head Coaches and 3-star coaches, 20 seconds, 25 lakh a step, two picks of others in a draft; pitch picks are free, a first change costs 50 lakh, the second 1 crore, two at most; 5,000 seats for 40 lakh, up to 60,000.
+
+**Step 1 done, counters:** `services/club_coaches.py` (`_offer`, `counter`, `_award`, `no_counter`, `contested`, `rupees`): a contested pick goes on the table (`tournament_coach_drafts.bid_json`), `ends_at` is then the time to counter, `tick` awards it. A coach taken from the club that picked him is logged as `counter`, its deal gets a turn below zero, and the same turn goes on. `counter_seconds` is a setting (0 = no counters). Two new columns (`_try_add` in `database.py`). Group posts and private messages in `coach_desk.py`, `/counter`, `/sign` and buttons in `handlers/stats_coaches.py`, the app in `coaches.js`.
+**Tests:** `test_club_coaches.py` 52, `test_club_coaches_hq.py` 24 passed; app looked at in Chromium at 390 px.
+
+**Pending:** step 2 seats, step 3 pitch draft and paid changes, docs, wide test run, PostgreSQL.
+
+**Exact next step:** step 2, a deal `seats` in `club_coaches.fold`.
+
 ## 2026-12-27 — Coaches and sponsors carry over to the next season (pull request #709 merged)
 
 **Asked for:** "Carry over", the owner's answer to whether coaches and sponsors stay for the next season or every season starts fresh.

@@ -14,6 +14,10 @@ Only what clubs do is kept (``TournamentClubDeal``). Purses, unpaid fees and who
 has left are worked out from that and the completed matches, so taking a result
 back also takes its money back. Money is in whole rupees.
 
+A Head Coach or a coach with three stars who is picked in the draft is not signed at
+once: for some seconds any club can offer more (``counter``). The highest price gets
+him. A club that loses its pick that way picks again.
+
 A new season of a league starts with the coaches and the sponsor each club had
 at the end of the last one (``_carry``). The draft then fills the empty places.
 
@@ -24,6 +28,7 @@ so changes go through the engine.
 from datetime import datetime, timedelta
 import json
 import random
+import re
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -69,6 +74,7 @@ NAMES = {
 }
 WISHES = 30
 LATE = timedelta(seconds=60)    # a pick the bot slept through starts again
+COUNTER, STEP, COUNTERS = 20, 25 * LAKH, 2      # seconds to offer more, how much more at least, and for how many picks of others in a draft
 QUICK = 20                      # seconds for a club that let its last pick run out
 UNPAID, LEFT = -5.0, -8.0       # morale
 
@@ -248,7 +254,10 @@ def world(db, tour_id):
         clubs[team.id] = club = fold((team.club_purse or 0) + draft.grant, [(at, *rest) for at, _rank, *rest in rows], team.id)
         club.team, club.opening, club.on_now = team, (team.club_purse or 0) + draft.grant, team.id in on_now
     hired = {c.id: team_id for team_id, club in clubs.items() for c in club.staff}
-    return SimpleNamespace(draft=draft, coaches=coaches, clubs=clubs, hired=hired, deals=deals, order=json.loads(draft.order_json or "[]"), log=json.loads(draft.log_json or "[]"))
+    bid = json.loads(draft.bid_json) if draft.bid_json else None
+    if bid and not (bid["c"] in coaches and {bid["t"], bid["o"]} <= set(clubs)):     # a team was removed: ``tick`` calls the club again
+        bid = None
+    return SimpleNamespace(draft=draft, coaches=coaches, clubs=clubs, hired=hired, deals=deals, bid=bid and SimpleNamespace(**bid), order=json.loads(draft.order_json or "[]"), log=json.loads(draft.log_json or "[]"))
 
 
 def free(w, kind=None):
@@ -262,6 +271,44 @@ def options(w, team_id):
     can = [c for c in free(w) if c.kind not in have and c.price <= club.purse]
     heads = [c for c in can if c.kind == "head"]
     return heads or can
+
+
+def contested(w, coach):
+    """Can other clubs offer more for this coach when he is picked?"""
+    return bool(w.draft.counter_seconds) and (coach.kind == "head" or coach.stars == 3)
+
+
+def counters(w, team_id):
+    """For how many picks of others a club has offered more in this draft."""
+    return sum(team_id in e.get("x", ()) for e in w.log) + (w.bid is not None and team_id in w.bid.x)
+
+
+def no_counter(w, team_id, price=None):
+    """Why this club can't offer ``price`` (None: the least) for the coach on the table, or None."""
+    bid, club = w.bid, w.clubs[team_id]
+    if bid is None:
+        return "There is no pick to counter now."
+    coach, least = w.coaches[bid.c], bid.p + STEP
+    if bid.t == team_id:
+        return f"{money(bid.p)} for {coach.name} is your own offer, and it is the highest."
+    if any(s.kind == coach.kind for s in club.staff):
+        return f"You already have a {KINDS[coach.kind][0]}."
+    if team_id != bid.o and team_id not in bid.x and counters(w, team_id) >= COUNTERS:
+        return f"You have countered {COUNTERS} picks of other clubs. That is all in one draft."
+    if price is not None and price < least:
+        return f"The next offer for {coach.name} is at least {money(least)}."
+    if max(least, price or 0) > club.purse:
+        return f"You have {money(club.purse)}, and an offer for {coach.name} is at least {money(least)}." if price is None or least > club.purse else f"You have only {money(club.purse)}."
+    return None
+
+
+def rupees(text):
+    """"5", "5.25 cr", "550 lakh" as rupees, in whole lakh. None when it can't be read."""
+    found = re.fullmatch(r"(\d{1,5}(?:\.\d{1,2})?)\s*(c|cr|crore|crores|l|lakh|lakhs)?", str(text or "").strip().lower())
+    if not found:
+        return None
+    value = round(float(found[1]) * (LAKH if (found[2] or "c")[0] == "l" else CRORE))
+    return value if value % LAKH == 0 else None
 
 
 def _place(w, turn=None):
@@ -324,8 +371,11 @@ class _Change:
 
     def deal(self, team_id, what, **values):
         if self.w.draft.status == "setup":      # below zero: before the draft, so its picks can still be taken back
-            values["turn"] = min([0, *(d.turn for d in self.w.deals if d.turn is not None)]) - 1
+            values["turn"] = self.early()
         self.db.execute(_tables().deal.insert().values(tournament_id=self.tour_id, tournament_team_id=team_id, what=what, at=datetime.utcnow(), **values))
+
+    def early(self):
+        return min([0, *(d.turn for d in self.w.deals if d.turn is not None)]) - 1
 
     def moods(self, off=False):
         """Fees that count as paid now, or coaches that never came, change what earlier matches did
@@ -385,7 +435,7 @@ def last_season(session, tour):
     return before if on(session, before) else None
 
 
-def open_for(session, tour, *, grant=None, seconds=None, fresh=False):
+def open_for(session, tour, *, grant=None, seconds=None, counter=None, fresh=False):
     """Switch it on: the catalogue, and what each club had left. Coaches and sponsors of last season stay
     with their club, unless ``fresh``. Returns ``(coaches, sponsors)`` that stayed. The caller commits."""
     from models import Tournament, TournamentCoach, TournamentCoachDraft, TournamentTeam
@@ -397,7 +447,8 @@ def open_for(session, tour, *, grant=None, seconds=None, fresh=False):
     was = world(session, before.id) if before else None
     grant = grant if grant is not None else was.draft.grant if was else GRANT
     seconds = seconds if seconds is not None else was.draft.seconds if was else SECONDS
-    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, turn=0, rev=0, created_at=now))
+    counter = counter if counter is not None else was.draft.counter_seconds if was else COUNTER
+    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, counter_seconds=counter, turn=0, rev=0, created_at=now))
     if was:
         stayed = _carry(session, tour, was, now)
     else:
@@ -493,16 +544,16 @@ def _settle(c, now):
         log.append(dict(n=turn, t=team_id, w="skip", r=w.draft.rev + 1))
         turn += 1
     if team_id is None:
-        c.set(turn=turn, status="done", ends_at=None, left=None, log_json=json.dumps(log))
+        c.set(turn=turn, status="done", ends_at=None, left=None, bid_json=None, log_json=json.dumps(log))
         return
     before = next((e["w"] for e in reversed(log) if e["t"] == team_id), None)
-    c.set(turn=turn, status="live", ends_at=now + timedelta(seconds=min(QUICK, w.draft.seconds) if before == "time" else w.draft.seconds), left=None, log_json=json.dumps(log))
+    c.set(turn=turn, status="live", ends_at=now + timedelta(seconds=min(QUICK, w.draft.seconds) if before == "time" else w.draft.seconds), left=None, bid_json=None, log_json=json.dumps(log))
 
 
-def _after(c, what, now, coach=None):
+def _after(c, what, now, coach=None, **more):
     """This turn is over."""
     d = c.w.draft
-    entry = dict(n=d.turn, t=_place(c.w), w=what, r=d.rev + 1)
+    entry = dict(n=d.turn, t=_place(c.w), w=what, r=d.rev + 1, **more)
     if coach is not None:
         entry["c"] = coach.id
     t = _tables().draft
@@ -511,11 +562,61 @@ def _after(c, what, now, coach=None):
     _settle(c, now)
 
 
-def _sign(c, team_id, coach, *, by=None, turn=None):
+def _offer(c, team_id, coach, price, what, now, by=None):
+    """The club on the clock names its coach. He is on the table while others can offer more, or signed at once."""
     no = _why_not(c.w, team_id, coach)
     if no:
         raise Refused(no)
-    c.deal(team_id, "sign", coach_id=coach.id, price=coach.price, fee=coach.fee, turn=turn, done_by=by)
+    bid = dict(n=c.w.draft.rev + 1, c=coach.id, p=price, t=team_id, o=team_id, q=None, x=[], w=what, by=by)
+    if contested(c.w, coach):
+        c.w.bid = SimpleNamespace(**bid)
+        if any(_run_by(club.team) and no_counter(c.w, i) is None for i, club in c.w.clubs.items() if i != team_id):
+            c.set(bid_json=json.dumps(bid), ends_at=now + timedelta(seconds=c.w.draft.counter_seconds))
+            return
+    _sign(c, team_id, coach, by=by, turn=c.w.draft.turn, price=price)
+    c.look()
+    _after(c, what, now, coach, p=price)
+
+
+def _award(c, now):
+    """Nobody offers more: the highest price gets the coach. A club that lost its pick picks again."""
+    w, bid = c.w, c.w.bid
+    coach, club, took = w.coaches[bid.c], w.clubs[bid.t], bid.t != bid.o
+    if coach.id in w.hired or bid.p > club.purse or any(s.kind == coach.kind for s in club.staff):     # an admin or a result changed it meanwhile
+        return _settle(c, now)
+    turn = c.early() if took else w.draft.turn
+    c.deal(bid.t, "sign", coach_id=coach.id, price=bid.p, fee=coach.fee, turn=turn, done_by=bid.by)
+    if not took:
+        c.look()
+        return _after(c, bid.w, now, coach, p=bid.p, x=bid.x)
+    c.set(bid_json=None, log_json=json.dumps([*w.log, dict(n=w.draft.turn, t=bid.t, w="counter", r=w.draft.rev + 1, c=coach.id, p=bid.p, o=bid.o, x=bid.x, d=turn)]))
+    _settle(c, now)
+
+
+def counter(tour, team_id, price, *, by=None, only=None, n=None):
+    """Offer more for the coach on the table, also the club that picked him. ``n``: the pick they were looking at."""
+    with _Change(tour.id) as c:
+        _team(c, team_id, only)
+        team_id, now, bid = int(team_id), datetime.utcnow(), c.w.bid
+        if c.w.draft.status != "live":
+            raise Refused("The draft is paused." if c.w.draft.status == "paused" else "The draft isn't running.")
+        if bid is None or n is not None and n != bid.n or c.w.draft.ends_at <= now:
+            raise Refused("Too late: that pick is over." if bid is None or n is not None and n != bid.n else "Too late: the time is up.")
+        if not isinstance(price, int) or isinstance(price, bool) or price % LAKH:
+            raise Refused("Give the price in crore, for example 5 or 5.25.")
+        no = no_counter(c.w, team_id, price)
+        if no:
+            raise Refused(no)
+        new = dict(vars(bid), p=price, t=team_id, q=bid.t, x=sorted({*bid.x, team_id} - {bid.o}), by=by)
+        c.set(bid_json=json.dumps(new), ends_at=now + timedelta(seconds=c.w.draft.counter_seconds))
+        return c.w.coaches[bid.c]
+
+
+def _sign(c, team_id, coach, *, by=None, turn=None, price=None):
+    no = _why_not(c.w, team_id, coach)
+    if no:
+        raise Refused(no)
+    c.deal(team_id, "sign", coach_id=coach.id, price=price or coach.price, fee=coach.fee, turn=turn, done_by=by)
 
 
 def start(tour, rng=random):
@@ -539,8 +640,9 @@ def start(tour, rng=random):
         _settle(c, datetime.utcnow())
 
 
-def pick(tour, team_id, coach_id, *, by=None, only=None, turn=None):
-    """The club whose turn it is signs a coach. After the draft: any club signs one that is free.
+def pick(tour, team_id, coach_id, *, price=None, by=None, only=None, turn=None):
+    """The club whose turn it is picks a coach. After the draft: any club signs one that is free.
+    ``price``: what the club offers when that is more than he costs, to keep others away.
     ``turn``: the pick they were looking at, so one tap never counts for the next one."""
     with _Change(tour.id) as c:
         _team(c, team_id, only)
@@ -556,10 +658,23 @@ def pick(tour, team_id, coach_id, *, by=None, only=None, turn=None):
             raise Refused("The next club is being called. Try again in a moment.")
         if on_turn(c.w) != team_id:
             raise Refused(f"It's {c.w.clubs[on_turn(c.w)].team.name}'s turn.")
-        _sign(c, team_id, coach, by=by, turn=c.w.draft.turn)
-        c.look()
-        _after(c, "sign", datetime.utcnow(), coach)
+        _nothing_on_table(c)
+        if price is not None and price != coach.price:
+            if not isinstance(price, int) or isinstance(price, bool) or price % LAKH:
+                raise Refused("Give the price in crore, for example 5 or 5.25.")
+            if price < coach.price:
+                raise Refused(f"{coach.name} costs at least {money(coach.price)}.")
+            if not contested(c.w, coach):
+                raise Refused(f"Nobody can counter this pick, so {coach.name} costs you only {money(coach.price)}.")
+            if price > c.w.clubs[team_id].purse:
+                raise Refused(f"You have only {money(c.w.clubs[team_id].purse)}.")
+        _offer(c, team_id, coach, price or coach.price, "sign", datetime.utcnow(), by)
         return coach
+
+
+def _nothing_on_table(c):
+    if c.w.bid is not None:
+        raise Refused(f"{c.w.coaches[c.w.bid.c].name} is on the table. Wait until the time to counter is over.")
 
 
 def _same(c, turn):
@@ -574,29 +689,34 @@ def skip(tour, team_id, *, only=None, turn=None):
         if c.w.draft.status != "live" or on_turn(c.w) != int(team_id):
             raise Refused("It isn't your turn.")
         _same(c, turn)
+        _nothing_on_table(c)
         _after(c, "pass", datetime.utcnow())
 
 
 def tick(tour_id, now=None):
-    """Time is up: the club's own list picks, or it takes nobody. True when something happened."""
+    """Time is up: the coach on the table is signed, or the club's own list picks, or it takes nobody.
+    True when something happened."""
     now = now or datetime.utcnow()
     with _Change(tour_id) as c:
         d = c.w.draft
-        if d.status == "live" and on_turn(c.w) is None:         # that team was removed
+        if d.status == "live" and (on_turn(c.w) is None or d.bid_json and c.w.bid is None):         # that team was removed
             _settle(c, now)
             return True
         if d.status != "live" or d.ends_at is None or d.ends_at > now:
             return False
         if now - d.ends_at > LATE:
-            c.set(ends_at=now + timedelta(seconds=d.seconds))
+            c.set(ends_at=now + timedelta(seconds=d.counter_seconds or COUNTER if c.w.bid else d.seconds))
+            return True
+        if c.w.bid is not None:
+            _award(c, now)
             return True
         team_id = on_turn(c.w)
         can = {coach.id: coach for coach in options(c.w, team_id)}
         wish = next((can[i] for i in wishes(c.w.clubs[team_id].team) if i in can), None)
         if wish is not None:
-            _sign(c, team_id, wish, turn=d.turn)
-            c.look()
-        _after(c, "list" if wish is not None else "time", now, wish)
+            _offer(c, team_id, wish, wish.price, "list", now)
+        else:
+            _after(c, "time", now)
         return True
 
 
@@ -624,23 +744,27 @@ def undo(tour):
     """Take the last pick back, and stop there. The clubs between that couldn't pick are asked again too."""
     with _Change(tour.id) as c:
         w, log = c.w, c.w.log
+        if w.bid is not None:
+            return c.set(status="paused", left=w.draft.seconds, ends_at=None, bid_json=None)
         at = next((i for i in range(len(log) - 1, -1, -1) if log[i]["w"] != "skip"), None)
         if at is None or w.draft.status == "setup":
             raise Refused("There is no pick to take back.")
         last, deal = log[at], _tables().deal
         if w.draft.status == "done" and any(d.turn is None and d.what not in ("ticket", "sponsor") for d in w.deals):
             raise Refused("Clubs have signed, paid or let go of coaches since the draft, so its picks can't be taken back.")
-        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn == last["n"]))
-        c.set(status="paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None)
+        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn == last.get("d", last["n"])))
+        c.set(status="paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None, bid_json=None)
         c.moods()
 
 
 def finish(tour):
-    """End it early. Who is left can be signed by anyone."""
+    """End it early. Who is left can be signed by anyone. A coach on the table goes to the highest price."""
     with _Change(tour.id) as c:
         if c.w.draft.status not in ("live", "paused"):
             raise Refused("The draft isn't running.")
-        c.set(status="done", ends_at=None, left=None)
+        if c.w.bid is not None:
+            _award(c, datetime.utcnow())
+        c.set(status="done", ends_at=None, left=None, bid_json=None)
 
 
 # ── What an owner does ───────────────────────────────────────────────
@@ -734,18 +858,20 @@ def close(session, tour):
     session.execute(t.team.update().where(t.team.c.tournament_id == tour.id).values(club_purse=None, coach_wishes_json=None))
 
 
-def settings(tour, *, grant, seconds, purses):
-    """The grant, the seconds for a pick and what each club had left, in rupees."""
+def settings(tour, *, grant, seconds, purses, counter=None):
+    """The grant, the seconds for a pick and to counter one, and what each club had left, in rupees."""
     if not 0 <= grant <= 1000 * CRORE or any(not 0 <= v <= 1000 * CRORE for v in purses.values()):
         raise Refused("A purse is between 0 and 1,000 crore.")
     if not 20 <= seconds <= 86400:
         raise Refused("A pick takes between 20 seconds and a day.")
+    if counter is not None and counter != 0 and not 10 <= counter <= 600:
+        raise Refused("The time to counter is between 10 and 600 seconds, or 0 for no counters.")
     with _Change(tour.id) as c:
         t = _tables().team
         for team_id, value in purses.items():
             if team_id in c.w.clubs:
                 c.db.execute(t.update().where(t.c.id == team_id).values(club_purse=value))
-        c.set(grant=grant, seconds=seconds)
+        c.set(grant=grant, seconds=seconds, **({} if counter is None else dict(counter_seconds=counter)))
         poor = next((club.team.name for club in c.w.clubs.values() if club.purse < 0), None)
         if poor and c.w.draft.status != "setup":
             raise Refused(f"{poor} has already spent more than that.")
@@ -792,6 +918,8 @@ def _unsigned(c, coach_id):
     coach = _coach(c, coach_id)
     if any(d.what in ("sign", "keep") and d.coach_id == coach.id for d in c.w.deals):
         raise Refused(f"{coach.name} has been signed, so he can't be changed.")
+    if c.w.bid is not None and c.w.bid.c == coach.id:
+        raise Refused(f"A club wants {coach.name} at this moment, so he can't be changed.")
     return coach
 
 
@@ -803,7 +931,7 @@ def stars(n):
 
 def _entry(w, e):
     coach = w.coaches.get(e.get("c"))
-    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None)
+    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None, price=e.get("p") or (coach.price if coach else None), lost=e.get("o"))
 
 
 def board(session, tour, now=None):
@@ -812,10 +940,11 @@ def board(session, tour, now=None):
     if w is None:
         return None
     d, up = w.draft, on_turn(w) if w.draft.status in ("live", "paused") else None
-    n = len(w.order) or len(w.clubs)
+    n, bid = len(w.order) or len(w.clubs), w.bid
     return dict(
         status=d.status, grant=d.grant, seconds=d.seconds, rounds=ROUNDS, rev=d.rev, seats=SEATS, tv=TV,
         left=max(0, round((d.ends_at - (now or datetime.utcnow())).total_seconds())) if d.ends_at else d.left,
+        counter=d.counter_seconds, bid=bid and dict(n=bid.n, coach=bid.c, price=bid.p, team=bid.t, by=bid.o, least=bid.p + STEP),
         turn=dict(n=d.turn, team=up, round=d.turn // n + 1, pick=d.turn % n + 1) if up else None,
         order=w.order or sorted(w.clubs, key=lambda i: w.clubs[i].purse),
         next=[i for i in (on_turn(w, d.turn + k) for k in range(1, 6)) if i] if up else [],
@@ -848,6 +977,7 @@ def desk(session, tour, team):
         sponsor=club.sponsor, offers=[] if over or not Biz.may_sign(club) else Biz.offers(team.id), played=len(club.form),
         targets=[dict(key=t.key, title=t.title, need=t.need, bonus=t.bonus, now=min(t.need, club.marks.get(t.key, 0)), done=t.key in club.done) for t in Biz.TARGETS],
         fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" and not over else [],
+        counter=dict(no=no_counter(w, team.id), left=COUNTERS - counters(w, team.id)) if w.bid and w.draft.status == "live" else None,
         staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, price=s.price, fee=s.fee, owed=s.owed, kept=s.kept) for s in _sorted(club.staff)],
         book=_book(club)))
 
@@ -878,7 +1008,8 @@ def standing(session, tour, team):
         return "setup", f"The coach draft is coming. {have} {kept}"
     if status in ("live", "paused"):
         if on_turn(w) == team.id and status == "live":
-            return "pick", "It's your turn in the coach draft."
+            if w.bid is None:
+                return "pick", "It's your turn in the coach draft."
         return "draft", f"The coach draft is {'on' if status == 'live' else 'paused'}. {have}"
     if angry:
         return "unpaid", " ".join(f"{s.name} is angry: you owe {money(s.owed)}." for s in angry) + " If the next fee can't be paid either, the coach leaves."
@@ -954,7 +1085,7 @@ def from_website(session, tour, form):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
         return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
     if what == "settings":
-        settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")),
+        settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")), counter=_number(form["counter"]) if str(form.get("counter") or "").isdigit() else None,
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
         return "Purses saved."
     if what == "coach":
@@ -981,4 +1112,4 @@ def website(session, tour):
     return dict(on=True, spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
-                kept=sum(s.kept for c in w.clubs.values() for s in c.staff), picks=len([e for e in w.log if e["w"] in ("sign", "list")]))
+                kept=sum(s.kept for c in w.clubs.values() for s in c.staff), picks=len([e for e in w.log if e["w"] in ("sign", "list", "counter")]))

@@ -26,7 +26,7 @@ def clubs(world):  # noqa: F811
     everyone = db.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.id).all()
     for n, team in enumerate(everyone):
         team.club_purse = (4 - n) * CR          # the last one has the least left
-    C.open_for(db, tour)
+    C.open_for(db, tour, counter=0)         # one pick, one coach; the counters have their own tests
     db.commit()
     invalidate_cache()
     world.everyone = everyone
@@ -695,3 +695,150 @@ def test_a_league_without_coaches_stays_without(next_season):
     tour, _teams = s.go("Alpha", "Bravo")
     assert C.last_season(s.db, tour) is None and C.website(s.db, tour)["before"] is None
     assert C.open_for(s.db, tour) == (0, 0)
+
+
+# ── Counters ─────────────────────────────────────────────────────────
+
+@pytest.fixture
+def fight(clubs):
+    """The draft is on, others can counter, and the first club has picked a Head Coach for 4 crore."""
+    db, tour = clubs.db, clubs.tour
+    C.settings(tour, grant=20 * CR, seconds=90, purses={}, counter=20)
+    clubs.start()
+    clubs.picker = C.on_turn(clubs.now())
+    clubs.others = [t.id for t in clubs.everyone if t.id != clubs.picker]
+    clubs.fleming = clubs.coach("Stephen Fleming")
+
+    def late():
+        db.query(TournamentCoachDraft).update(dict(ends_at=datetime.utcnow() - timedelta(seconds=1)))
+        db.commit()
+        assert C.tick(tour.id)
+        return clubs.now()
+    clubs.late = late
+    return clubs
+
+
+def test_the_highest_price_gets_the_coach(fight):
+    tour, (one, two, _three) = fight.tour, fight.others
+    C.pick(tour, fight.picker, fight.fleming.id)
+    w = fight.now()
+    assert w.bid.c == fight.fleming.id and not w.hired and w.draft.turn == 0 and 15 < (w.draft.ends_at - datetime.utcnow()).total_seconds() <= 20
+    for wrong in (4 * CR, 4 * CR + 24 * LAKH, "5", True, 5 * CR + 1, 99 * CR):
+        with pytest.raises(C.Refused):
+            C.counter(tour, one, wrong)
+    with pytest.raises(C.Refused, match="your own offer"):
+        C.counter(tour, fight.picker, 5 * CR)
+    C.counter(tour, one, 5 * CR)
+    C.counter(tour, two, 6 * CR)
+    C.counter(tour, fight.picker, 7 * CR)                                               # the club that picked him answers
+    C.counter(tour, one, 8 * CR)
+    with pytest.raises(C.Refused, match="on the table"):
+        C.pick(tour, fight.picker, fight.coach("Tom Moody").id)
+    with pytest.raises(C.Refused, match="on the table"):
+        C.skip(tour, fight.picker)
+    before = w.clubs[one].purse
+    w = fight.late()
+    assert w.hired == {fight.fleming.id: one} and w.clubs[one].purse == before - 8 * CR and w.clubs[one].staff[0].price == 8 * CR
+    assert C.on_turn(w) == fight.picker and w.draft.turn == 0 and w.bid is None and w.clubs[fight.picker].purse == w.clubs[fight.picker].opening
+    assert 80 < (w.draft.ends_at - datetime.utcnow()).total_seconds() <= 90              # and picks again, with all its time
+    C.pick(tour, fight.picker, fight.coach("Tom Moody").id)
+    w = fight.late()
+    assert w.hired[fight.coach("Tom Moody").id] == fight.picker and w.draft.turn == 1
+    assert C.counters(w, one) == C.counters(w, two) == 1 and C.counters(w, fight.picker) == 0
+
+
+def test_a_club_names_its_own_price(fight):
+    tour = fight.tour
+    for wrong, why in ((3 * CR, "at least"), (99 * CR, "only"), (4 * CR + 1, "crore")):
+        with pytest.raises(C.Refused, match=why):
+            C.pick(tour, fight.picker, fight.fleming.id, price=wrong)
+    C.pick(tour, fight.picker, fight.fleming.id, price=6 * CR)
+    with pytest.raises(C.Refused, match="at least 6.25 Cr"):
+        C.counter(tour, fight.others[0], 6 * CR)
+    w = fight.late()
+    assert w.clubs[fight.picker].staff[0].price == 6 * CR and w.log[-1]["p"] == 6 * CR
+    for team in (C.on_turn(w), *[None] * 3):                                            # Head Coaches for the others
+        C.pick(tour, C.on_turn(fight.now()), C.options(fight.now(), C.on_turn(fight.now()))[0].id) if team else None
+    C.finish(tour)
+    assert len(fight.now().hired) == 2                                                  # the one on the table was signed too
+
+
+def test_a_coach_nobody_can_counter_is_signed_at_once(fight):
+    tour = fight.tour
+    for _ in range(4):
+        C.pick(tour, C.on_turn(fight.now()), next(c for c in C.options(fight.now(), C.on_turn(fight.now())) if c.stars == 3).id)
+        fight.late()
+    team = C.on_turn(fight.now())
+    small = next(c for c in C.options(fight.now(), team) if c.stars == 2)
+    with pytest.raises(C.Refused, match="Nobody can counter"):
+        C.pick(tour, team, small.id, price=small.price + CR)
+    C.pick(tour, team, small.id)
+    assert fight.now().bid is None and fight.now().hired[small.id] == team
+    C.settings(tour, grant=20 * CR, seconds=90, purses={t.id: 0 for t in fight.everyone}, counter=20)
+    fight.db.query(Deal).filter(Deal.tournament_team_id != C.on_turn(fight.now())).update(dict(price=20 * CR))      # nobody else has money
+    fight.db.commit()
+    big = next(c for c in C.options(fight.now(), C.on_turn(fight.now())) if c.stars == 3)
+    C.pick(tour, C.on_turn(fight.now()), big.id)
+    assert fight.now().bid is None and big.id in fight.now().hired
+
+
+def test_two_picks_of_others_in_a_draft(fight):
+    tour, raider = fight.tour, C.on_turn(fight.now(), 3)
+    for n in range(2):
+        C.pick(tour, C.on_turn(fight.now()), C.options(fight.now(), C.on_turn(fight.now()))[0].id)
+        C.counter(tour, raider, 5 * CR)
+        C.counter(tour, C.on_turn(fight.now()), 6 * CR)
+        assert fight.late().draft.turn == n + 1
+    assert C.counters(fight.now(), raider) == 2
+    third = C.on_turn(fight.now())
+    pick = C.options(fight.now(), third)[0]
+    w = fight.now()
+    w.bid = N(n=1, c=pick.id, p=pick.price, t=third, o=third, x=[])
+    assert "countered 2 picks" in C.no_counter(w, raider)
+    w.bid.x = [raider]
+    assert C.no_counter(w, raider) is None                                              # one that is going on can be finished
+    C.pick(tour, third, pick.id)
+    assert fight.now().bid is None and fight.now().hired[pick.id] == third              # the others have a Head Coach: no waiting
+
+
+def test_a_counter_is_taken_back_step_by_step(fight):
+    tour, raider = fight.tour, fight.others[0]
+    C.pick(tour, fight.picker, fight.fleming.id)
+    C.counter(tour, raider, 5 * CR)
+    C.pause(tour)
+    with pytest.raises(C.Refused, match="paused"):
+        C.counter(tour, raider, 6 * CR)
+    C.resume(tour)
+    fight.late()
+    C.pick(tour, fight.picker, fight.coach("Tom Moody").id)
+    C.undo(tour)                                                                        # the one on the table
+    w = fight.now()
+    assert w.bid is None and w.draft.status == "paused" and set(w.hired) == {fight.fleming.id}
+    C.undo(tour)                                                                        # and the one that was won
+    w = fight.now()
+    assert not w.hired and w.draft.turn == 0 and C.counters(w, raider) == 0 and w.clubs[raider].purse == w.clubs[raider].opening
+    C.resume(tour)
+    C.pick(tour, fight.picker, fight.fleming.id)
+    assert fight.late().hired == {fight.fleming.id: fight.picker}
+
+
+def test_a_club_that_is_removed_leaves_the_table(fight):
+    tour, raider = fight.tour, fight.others[0]
+    C.pick(tour, fight.picker, fight.fleming.id)
+    n = fight.now().bid.n
+    C.counter(tour, raider, 5 * CR, n=n)
+    fight.db.query(Deal).filter_by(tournament_team_id=raider).delete()
+    fight.db.delete(fight.db.get(TournamentTeam, raider))
+    fight.db.commit()
+    assert C.tick(tour.id)
+    w = fight.now()
+    assert w.bid is None and w.draft.bid_json is None and C.on_turn(w) == fight.picker and not w.hired
+    C.pick(tour, fight.picker, fight.fleming.id)
+    with pytest.raises(C.Refused, match="Too late"):
+        C.counter(tour, fight.others[1], 5 * CR, n=n)                                   # an old button
+    with pytest.raises(C.Refused, match="at this moment"):
+        C.remove_coach(tour, fight.fleming.id)
+
+
+def test_reading_a_price():
+    assert [C.rupees(x) for x in ("5", "5.25 cr", "21cr", "550 lakh", "50l", "", "x", "5.255", "-5", "1e3", None)] == [5 * CR, 525 * LAKH, 21 * CR, 550 * LAKH, 50 * LAKH, None, None, None, None, None, None]

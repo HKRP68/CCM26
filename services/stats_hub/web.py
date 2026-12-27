@@ -376,7 +376,9 @@ def create_app(token=None, health=None, bot=None):
         def change(session, tour, team, asked, user):
             what, coach, turn = asked.get("do"), asked.get("coach"), asked.get("turn")
             if what == "sign":
-                C.pick(tour, team.id, coach, by=user, only=user, turn=turn)
+                C.pick(tour, team.id, coach, price=asked.get("price"), by=user, only=user, turn=turn)
+            elif what == "counter":
+                C.counter(tour, team.id, asked.get("price"), by=user, only=user, n=asked.get("n"))
             elif what == "pass":
                 C.skip(tour, team.id, only=user, turn=turn)
             elif what == "list":

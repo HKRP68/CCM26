@@ -4080,6 +4080,8 @@ class TournamentCoachDraft(Base):
     turn = Column(Integer, default=0, nullable=False)
     ends_at = Column(DateTime, nullable=True)           # of the pick that is on
     left = Column(Integer, nullable=True)               # seconds it had left when paused
+    counter_seconds = Column(Integer, default=20, nullable=False)   # for other clubs to offer more; 0: they can't
+    bid_json = Column(Text, nullable=True)              # the coach they can offer more for now
     log_json = Column(Text, nullable=True)              # what happened on every turn
     rev = Column(Integer, default=0, nullable=False)    # goes up with every change, for the posts
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -4113,7 +4115,7 @@ class TournamentClubDeal(Base):
     coach_id = Column(Integer, ForeignKey("tournament_coaches.id", ondelete="CASCADE"), nullable=True)
     price = Column(BigInteger, nullable=True)           # of the signing, or of a ticket
     fee = Column(BigInteger, nullable=True)
-    turn = Column(Integer, nullable=True)               # of the draft, when it was signed there; below zero: before the draft
+    turn = Column(Integer, nullable=True)               # of the draft, when it was signed there; below zero: before the draft, or won with a counter in it
     done_by = Column(BigInteger, nullable=True)
     at = Column(DateTime, nullable=False, default=datetime.utcnow)
 

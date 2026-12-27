@@ -42,26 +42,42 @@ def _born(w):
 
 
 def _mark(w):
-    """What the group knows after a post: ``hq:coach:DRAFT:REV:STATUS:TURN``."""
-    return f"hq:coach:{_born(w)}:{w.draft.rev}:{w.draft.status}:{w.draft.turn}"
+    """What the group knows after a post: ``hq:coach:DRAFT:REV:STATUS:TURN``, and ``:PICK-LAKH`` with a coach on the table."""
+    return f"hq:coach:{_born(w)}:{w.draft.rev}:{w.draft.status}:{w.draft.turn}{_table(w) and ':' + _table(w)}"
+
+
+def _table(w):
+    return f"{w.bid.n}-{w.bid.p // C.LAKH}" if w.bid else ""
 
 
 def _last(posted, w):
-    """``(rev, status, turn)`` the group heard last of this draft, or None."""
-    marks = [key.split(":") for key in posted if key.startswith("hq:coach:")]
-    return max(((int(m[3]), m[4], int(m[5])) for m in marks if m[2] == _born(w)), default=None)
+    """``(rev, status, turn, coach on the table)`` the group heard last of this draft, or None."""
+    marks = [[*key.split(":"), ""] for key in posted if key.startswith("hq:coach:")]
+    return max(((int(m[3]), m[4], int(m[5]), m[6]) for m in marks if m[2] == _born(w)), default=None)
 
 
 def clock(w, names=None):
-    """Whose turn it is, for the group. ``names``: how to call the people of that club."""
+    """Whose turn it is, for the group, or what can be offered for the coach on the table. ``names``: how to call the people of that club."""
+    if w.bid:
+        return offer(w)
     team_id, n = C.on_turn(w), len(w.order)
     left = max(0, round((w.draft.ends_at - datetime.utcnow()).total_seconds())) if w.draft.ends_at else w.draft.seconds
+    own = next((c.name.split()[-1] for c in C.options(w, team_id) if C.contested(w, c)), None)
     after = [_team(w, i) for i in (C.on_turn(w, w.draft.turn + k) for k in (1, 2, 3)) if i]
     what = "Pick your Head Coach." if any(c.kind == "head" for c in C.options(w, team_id)) else "Pick any other coach, one of each kind."
     return "\n".join(filter(None, [
         f"⏱ <b>{_team(w, team_id)}</b>, it's your turn!" + (f" {names}" if names else ""),
         f"Round {w.draft.turn // n + 1} of {C.ROUNDS}, pick {w.draft.turn % n + 1} · {left} seconds · purse {C.money(w.clubs[team_id].purse)}",
-        what, f"Next: {', '.join(after)}" if after else None]))
+        what, f"Others can offer more for a Head Coach or a 3-star coach. To name a higher price at once: /sign {escape(own)} 5.5" if own else None, f"Next: {', '.join(after)}" if after else None]))
+
+
+def offer(w):
+    bid = w.bid
+    coach, least = w.coaches[bid.c], bid.p + C.STEP
+    first = f"🧢 <b>{_team(w, bid.o)}</b> want {_named(coach)}, {C.KINDS[coach.kind][0]}, for <b>{C.money(bid.p)}</b>{' (from their list)' if bid.w == 'list' else ''}."
+    if bid.q:
+        first = f"🔥 <b>{_team(w, bid.t)}</b> offer <b>{C.money(bid.p)}</b> for {_named(coach)}!"
+    return f"{first}\n⏱ {w.draft.counter_seconds} seconds to offer more: /counter {least / C.CRORE:g}" + (f"\n{_team(w, bid.o)} can answer too." if bid.t != bid.o else "")
 
 
 def news(w, last):
@@ -69,7 +85,7 @@ def news(w, last):
     d = w.draft
     since = last[0] if last else -1
     fresh = [e for e in w.log if e["r"] > since]
-    if d.status == "setup" or last is None and d.status == "done" or last and last[1:] == (d.status, d.turn) and not fresh:
+    if d.status == "setup" or last is None and d.status == "done" or last and last[1:] == (d.status, d.turn, _table(w)) and not fresh:
         return None
     lines, shown, skipped = [], None, []
     if last is None:
@@ -77,13 +93,19 @@ def news(w, last):
                      + (" Coaches from last season stay with their club, so it picks only for its free places." if any(deal.what == "keep" for deal in w.deals) else ""))
     elif d.turn < last[2] or any(e["n"] < last[2] for e in fresh):
         lines.append("↩️ The last pick was taken back.")
+    elif last[3] and not w.bid and not fresh:
+        lines.append("↩️ That pick was called off.")
     elif last[1] == "paused" and d.status == "live" and not fresh:
         lines.append("▶️ The coach draft goes on.")
     for e in fresh:
         coach = w.coaches.get(e.get("c"))
-        if e["w"] in ("sign", "list") and coach:
-            shown = (e["t"], coach, e["n"])
-            lines.append(f"✅ <b>{_team(w, e['t'])}</b> sign {_named(coach)}, {C.KINDS[coach.kind][0]}, for {C.money(coach.price)}" + (" (from their list)" if e["w"] == "list" else ""))
+        price = e.get("p") or (coach.price if coach else 0)
+        if e["w"] == "counter" and coach:
+            shown = (e["t"], coach, None, price)
+            lines.append(f"💥 <b>{_team(w, e['t'])}</b> take {_named(coach)} from {_team(w, e['o'])} for {C.money(price)}! {_team(w, e['o'])} pick again.")
+        elif e["w"] in ("sign", "list") and coach:
+            shown = (e["t"], coach, e["n"], price)
+            lines.append(f"✅ <b>{_team(w, e['t'])}</b> sign {_named(coach)}, {C.KINDS[coach.kind][0]}, for {C.money(price)}" + (" (from their list)" if e["w"] == "list" else ""))
         elif e["w"] == "skip":
             skipped.append(e["t"])
         else:
@@ -115,13 +137,13 @@ def _frame(tour, right):
     return dict(under=f"{brand.latin(tour.name, 'Tournament')}  ·  COACH DRAFT".upper(), seven=link.enabled(tour), right=right)
 
 
-def signed_picture(session, tour, w, team_id, coach, turn=None):
+def signed_picture(session, tour, w, team_id, coach, turn=None, price=None):
     from services.s7 import brand, coach as cards
     club_ = w.clubs[team_id]
-    right = f"ROUND {turn // len(w.order) + 1}, PICK {turn % len(w.order) + 1}" if turn is not None and w.order else "AFTER THE DRAFT"
+    right = f"ROUND {turn // len(w.order) + 1}, PICK {turn % len(w.order) + 1}" if turn is not None and w.order else "AFTER THE DRAFT" if price is None else "WON WITH A COUNTER"
     return brand.jpeg(cards.signed_card(dict(
         _frame(tour, right), who=_side(session, w, team_id), name=brand.latin(coach.name, "Coach"), kind=C.KINDS[coach.kind][0], stars=coach.stars,
-        facts=[("PRICE", _short(coach.price), ""), ("FEE, HOME MATCH", _short(coach.fee), ""), ("PURSE LEFT", _short(club_.purse), ""), ("COACHES", f"{len(club_.staff)} / {C.ROUNDS}", "")])))
+        facts=[("PRICE", _short(price or coach.price), ""), ("FEE, HOME MATCH", _short(coach.fee), ""), ("PURSE LEFT", _short(club_.purse), ""), ("COACHES", f"{len(club_.staff)} / {C.ROUNDS}", "")])))
 
 
 def start_picture(session, tour, w):
@@ -312,9 +334,11 @@ class CoachDesk:
         elif shown and shown[0] in w.clubs:
             pictures = self._picture(tid, lambda session, tour: signed_picture(session, tour, w, *shown))
         words = "\n".join(lines[-12:])
-        if live:
+        if live and w.bid:
+            words += "\n\n" * bool(words) + offer(w)
+        elif live:
             person = next(iter(club.people(w.clubs[C.on_turn(w)].team)), None)
-            words += "\n\n" + clock(w, person and f'<a href="tg://user?id={person}">Owner</a>')
+            words += "\n\n" * bool(words) + clock(w, person and f'<a href="tg://user?id={person}">Owner</a>')
         return pictures, words, live
 
     def _deal(self, tid, w, d):
@@ -338,9 +362,10 @@ class CoachDesk:
             await context.bot.send_message(chat, words[:4000], parse_mode="HTML", reply_markup=markup)
 
     async def _owners(self, context, engine, tid, w):
-        """The people whose turn it is, each once for each turn."""
+        """The people whose turn it is, or whose offer was just beaten, each once."""
         fine, key = True, f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
-        for person in club.people(w.clubs[C.on_turn(w)].team):
+        asked = w.bid.q if w.bid else C.on_turn(w)
+        for person in club.people(w.clubs[asked].team) if asked in w.clubs else ():
             note, told = await self._mine(engine, tid, key, person)
             fine = fine and told
             if note is None:
