@@ -173,5 +173,20 @@ def mine(session, telegram_id, tour=None):
     return sorted(rows, key=lambda r: (r[0].status != "active", -r[0].id))
 
 
+def run_by(session, tour, telegram_id):
+    """The teams of ``tour`` this person owns or co-owns."""
+    from models import TournamentTeam
+    return [t for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id) if int(telegram_id) in people(t)]
+
+
+def sheet(session, tour_id, team_id):
+    """``{state, words}`` of a team's saved Playing XI, or None where teams aren't named ahead."""
+    from models import Tournament, TournamentTeam
+    from services import team_sheet
+    tour = session.get(Tournament, tour_id)
+    found = team_sheet.standing(session, tour, session.get(TournamentTeam, team_id)) if tour and tour.status != "completed" else None
+    return dict(state=found[0], words=found[1]) if found else None
+
+
 def bold(value):
     return f"<b>{escape(str(value))}</b>"

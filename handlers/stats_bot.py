@@ -21,6 +21,7 @@ BOT_COMMANDS = [
     ("hub", "Open Stats HQ"), ("table", "Points table"), ("live", "Matches being played now"),
     ("fixtures", "Matches still to play"), ("results", "Latest results"), ("leaders", "Top players, or one stat"),
     ("myclub", "Your team: place, dressing room, next match"), ("spirit", "Morale, unity and captains of every team"),
+    ("teamsheet", "Your Playing XI and Impact options for the next match"),
     ("teamnews", "Private messages about your team: on or off"),
     ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players, teams or managers side by side"),
     ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
@@ -792,10 +793,10 @@ async def start(update, context):
         from handlers.stats_commands import ask
         await ask(update, context, asked.lower(), words)
         return
-    if (context.args or [""])[0] == "teamnews":  # the button under a table in a group
-        from handlers.stats_club import teamnews
-        context.args = []
-        await teamnews(update, context)
+    if (context.args or [""])[0] in ("teamnews", "teamsheet"):  # buttons in a group: under a table, and at the toss
+        from handlers import stats_club
+        asked, context.args = context.args[0], []
+        await getattr(stats_club, asked)(update, context)
         return
     path = path_for((context.args or [""])[0])
     if path:

@@ -26,6 +26,7 @@ Playing XI comes on for someone in it.
 | Batting position | `impact_player.cipl_batting_slots` / `insert_into_batting_order` |
 | Innings-break order rebuild | `impact_player.rebuild_batting_order`, called from `cipl_match.end_first_innings` |
 | Substitute pool (bench) | `state["bat_bench"]` / `state["bowl_bench"]`, filled at launch |
+| Tournament teams: only the five saved options | `services/team_sheet.py`, `cipl_play.build_bench_from_draft` / `keep_impact_options`, `state["impact_options"]` |
 | Chat UI | `handlers/cipl_play.py` — `cipl_imp*` callbacks, `_impact_button`, `/impact` |
 | Where the button rides | `_with_view_match` → `_view_and_impact_rows` — every prompt, beside View Match |
 | Marking a substitute | `impact_player.is_impact` / `display_name` / `IMPACT_SUFFIX` |

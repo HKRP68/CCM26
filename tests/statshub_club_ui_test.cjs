@@ -13,7 +13,7 @@ global.HQ = { h, icon: () => null, tid: ov.tournament.id, mine: null, news: "on"
   matchRow: (f) => h("a", null, String(f.id || f.no)), fixture: (f) => ({ ...f, no: f.match_no, t1: f.team1, t2: f.team2, home: f.home_team_id, day: f.day_night }), ordinal: (n) => n + ".", plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`,
   grid: (cols, rows) => h("table", null, rows.map((r) => cols.map((c) => c[1](r)))), vs: (name, a, b) => h("div", null, name, String(a), String(b)), toast: () => {}, choose: async (x) => x,
   charts: { legend: () => null, lines: (part) => { lines.push(part); return null; } } };
-require("../static/statshub/club.js");
+require("../static/statshub/sheet.js"); require("../static/statshub/club.js");
 (async () => {
   const route = { args: [] }, ownPage = () => HQ.pages.club(route, ov);
   assert.equal((await ownPage()).props.class, "sk tall");                      // still asking who this is
@@ -23,6 +23,9 @@ require("../static/statshub/club.js");
   for (const part of [team.team.name, "Next match", "Team spirit", "Morale", "Unity", "Captain", "Match by match", "What moved it", "Messages are on"]) assert.ok(text.includes(part), part);
   assert.equal(lines[0].series[0].values.length, team.room.path.length + 1);
   assert.equal(lines[0].series[0].values.at(-1), team.room.morale);
+  assert.ok(!text.includes("Playing XI"));                                      // teams aren't named ahead here
+  HQ.mine[0].sheet = { state: "fix", words: "Injured: Someone." };
+  assert.match(words(await ownPage()), /needs a change.*Injured: Someone/s);
   const button = find(page, (n) => n.tag === "button")[0], press = (now) => button.props.onclick({ currentTarget: {} });
   await press(); assert.equal(HQ.news, "off"); assert.ok(words(page).includes("Messages are off"));
   route.args = [String(ov.teams.find((t) => t.id !== id).id)];                 // someone else's club has no switch

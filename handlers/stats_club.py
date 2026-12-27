@@ -1,4 +1,4 @@
-"""Stats HQ for the people who run a team: /myclub, /spirit and /teamnews."""
+"""Stats HQ for the people who run a team: /myclub, /teamsheet, /spirit and /teamnews."""
 import asyncio
 import logging
 
@@ -92,6 +92,87 @@ async def myclub(update, context):
     await S._answer(update, context, build)
 
 
+def sheet_card(session, tour, team):
+    """The saved team of one side, for its owner only."""
+    from services import team_sheet as T
+    card = S.Card(f"{team.name}: Playing XI", f"/t/{tour.id}/xi/{team.id}", button="Set my team").text(tour.name)
+    board = T.board(session, tour, team) if tour.status != "completed" else None
+    if board is None:
+        return card.text("In this tournament the captains pick their Playing XI in the chat, after the toss."), ()
+    state, words = T.standing(session, tour, team)
+    names, sheet = {p["id"]: p["name"] for p in board["players"]}, board["saved"].get(T.MAIN)
+    said = lambda ids: [names.get(i, "left your squad") for i in ids]
+    if sheet:
+        card.text("\n".join(f"{n}. {name}" for n, name in enumerate(said(sheet["xi"]), 1)))
+        if sheet["impact"]:
+            card.text("Impact options: " + ", ".join(said(sheet["impact"])))
+    other = board["saved"].get(T.BOWL)
+    if other:
+        in_, out = [i for i in other["xi"] if i not in sheet["xi"]] if sheet else [], [i for i in sheet["xi"] if i not in other["xi"]] if sheet else []
+        card.text("When you bowl first: " + (f"{', '.join(said(in_))} for {', '.join(said(out))}." if in_ else "the same eleven in another order."))
+    card.text({"ready": "✅ Ready. After the toss this team plays by itself.", "none": "⚠️ No team is saved. After the toss nobody picks: your last Playing XI would play, or your best one."}.get(state, f"⚠️ {words}"))
+    card.note = "Only you see this before the toss. Your Impact Player can only be one of the five options." if board["options"] else "Only you see this before the toss."
+    if state == "ready":
+        return card, ()
+    return card, ((InlineKeyboardButton("Use my best team" if state == "none" else "Put it right for me", callback_data=f"xi:best:{tour.id}:{team.id}"),),)
+
+
+async def teamsheet(update, context):
+    """/teamsheet: the Playing XI and Impact options saved for the next match."""
+    if update.effective_message is None or update.effective_user is None:
+        return
+    person, text, held = update.effective_user.id, " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+    if update.effective_chat.type != "private":
+        name = getattr(context.bot, "username", None)
+        button = InlineKeyboardButton("📋 Set my team", url=f"https://t.me/{name}?start=teamsheet") if name else None
+        await update.effective_message.reply_text("Your team is a secret until the toss, so set it in our private chat.",
+                                                  reply_markup=InlineKeyboardMarkup([[button]]) if button else None)
+        return
+
+    def build(session):
+        from services.stats_hub import club, owner_news
+        owner_news.reached(person)
+        tour, _rest = S.choose(session, text, held)
+        if tour is None:
+            return None
+        own = club.mine(session, person)
+        here = [row for row in own if row[0].id == tour.id] or ([row for row in own if row[0].status == "active"] if not text else [])
+        if not here:
+            return S.Card("Your team", f"/t/{tour.id}", button="Open Stats HQ").text(NO_TEAM.format(tour.name)), ()
+        card, rows = sheet_card(session, *here[0])
+        card.extra = [(team.name[:40], f"/t/{t.id}/xi/{team.id}") for t, team in here[1:5]]
+        return card, rows
+    await S._answer(update, context, build)
+
+
+async def set_right(update, context):
+    """The button under /teamsheet that saves a legal team in one tap."""
+    query = update.callback_query
+    _, _, tour_id, team_id = query.data.split(":")
+
+    def run(session):
+        from services import team_sheet as T
+        from services.stats_hub import book, club
+        tour = book.visible(session, int(tour_id))
+        team = next((t for t in club.run_by(session, tour, query.from_user.id) if t.id == int(team_id)), None) if tour else None
+        if team is None:
+            return "Only the owner and co-owners of a team can set it.", None
+        try:
+            T.set_right(session, tour, team, by=query.from_user.id)
+        except T.Refused as no:
+            return str(no), None
+        return "Saved. You can still change it any time before the toss.", sheet_card(session, tour, team)
+    try:
+        said, made = await S._read(run)
+    except Exception:
+        logger.exception("the team could not be saved")
+        await query.answer(S.SORRY, show_alert=True)
+        return
+    await query.answer(said, show_alert=made is None)
+    if made:
+        await S._send(update, context, *made)
+
+
 async def spirit(update, context):
     if update.effective_message is None:
         return
@@ -166,6 +247,8 @@ def news_button(context):
 
 def register(application):
     application.add_handler(CommandHandler("myclub", myclub))
+    application.add_handler(CommandHandler("teamsheet", teamsheet))
     application.add_handler(CommandHandler("spirit", spirit))
     application.add_handler(CommandHandler("teamnews", teamnews))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^news:(on|off)$"))
+    application.add_handler(CallbackQueryHandler(set_right, pattern=r"^xi:best:\d{1,9}:\d{1,9}$"))

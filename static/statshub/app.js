@@ -7,7 +7,7 @@
   /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
   const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
   const CLUB = ["club", "My club", "shield"];
-  const OWNER = { m: "matches", p: "stats", team: "table", guide: "" };
+  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
   let home = null, depth = 0, turn = 0, timer = 0, touched = false, redraw = 0, early = 0, gone = false;
@@ -230,11 +230,17 @@
     toast(done ? said : text);
   };
   HQ.toast = (text) => toast(text);
-  /* The one thing this app writes: whether the bot may send you news about your team. */
-  HQ.choose = async (value) => {
-    const answer = await fetch("/api/me/news?to=" + value, { method: "POST", headers: { Authorization: "tma " + HQ.initData } }), data = await answer.json().catch(() => ({}));
-    if (!answer.ok) throw new Error(data.message || "That didn't work. Try again shortly.");
-    return data.news;
+  /* This app writes two things: whether the bot may send you news about your team, and that team. */
+  HQ.choose = async (value) => (await HQ.private("/api/me/news?to=" + value, {})).news;
+  /* Only for the person who asks, so never kept. With a body it is saved. */
+  HQ.private = async (path, body) => {
+    const headers = { Authorization: "tma " + HQ.initData }; if (body) headers["Content-Type"] = "application/json";
+    let answer;
+    try { answer = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers }); }
+    catch (e) { throw new Error("No connection. Check your internet and try again."); }
+    const data = await answer.json().catch(() => ({}));
+    if (!answer.ok) throw Object.assign(new Error(data.message || "That didn't work. Try again shortly."), { status: answer.status });
+    return data;
   };
   function toast(text) { const box = h("div", { class: "tip", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, text); document.body.append(box); setTimeout(() => box.remove(), 2200); }
 
@@ -272,6 +278,6 @@
   paint();
   history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
   render(first());
-  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (HQ.route.name === "club" || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); }).catch(() => { HQ.mine = HQ.mine || []; });
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); }).catch(() => { HQ.mine = HQ.mine || []; });
   if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
 })();

@@ -712,6 +712,33 @@
     </p>
     {% endif %}
   </section>
+{% if team_sheets %}
+<section class="section-card" id="team-sheets">
+  <h2>📋 Playing XIs before the match</h2>
+  <p>Owners save their Playing XI and five Impact Player options in Stats HQ, any time. After the toss nobody picks: both teams are posted as a picture. The Impact Player can only be one of the five. A team that saved nothing plays its last Playing XI, or its best one.</p>
+  <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="switch_team_sheets"><input type="hidden" name="on" value="{{ 0 if team_sheets.on else 1 }}">
+    <p>This is <strong>{{ 'on' if team_sheets.on else 'off' }}</strong> for this tournament.{% if not team_sheets.on %} Captains pick in the chat after the toss.{% endif %}</p>
+    <button class="btn" type="submit">{{ 'Turn off' if team_sheets.on else 'Turn on' }}</button>
+  </form>
+  {% if team_sheets.on %}
+  <ul style="margin:1rem 0;padding-left:1.2rem;">{% for team, state in team_sheets.teams %}<li><strong>{{ team.name }}</strong>: {% if state %}{{ {'ready': '✅', 'none': '⚠️', 'fix': '⚠️'}[state[0]] }} {{ state[1] }} <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id, sheet=team.id, _anchor='team-sheets') }}">Set team</a>{% else %}no squad{% endif %}</li>{% endfor %}</ul>
+  {% if team_sheets.team %}
+  <h3 style="margin-top:1.2rem;">{{ team_sheets.team.name }}: {{ team_sheets.plans[team_sheets.plan] }}</h3>
+  <p>{% for key, name in team_sheets.plans.items() if key != team_sheets.plan %}<a href="{{ url_for('admin_tournament_detail', tournament_id=t.id, sheet=team_sheets.team.id, plan=key, _anchor='team-sheets') }}">{{ name }}</a>{% endfor %}</p>
+  {% if not team_sheets.kept %}<p>Not saved yet. This is {{ 'the main team' if team_sheets.plan == 'bowl' else 'a suggestion' }}.</p>{% endif %}
+  <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="team" value="{{ team_sheets.team.id }}"><input type="hidden" name="plan" value="{{ team_sheets.plan }}">
+    <p>Give eleven players a place in the batting order{% if team_sheets.options %} and {{ team_sheets.options }} players “Impact”{% endif %}.</p>
+    <div class="table-wrap"><table><thead><tr><th>Player</th><th>Overall</th><th>Place</th></tr></thead><tbody>
+    {% for p, place in team_sheets.rows %}<tr><td>{{ p.name }}{{ ' ✈️' if p.overseas }}{% if p.hurt %} (injured, {{ p.hurt }}){% endif %}<br><small>{{ p.role }}</small></td><td>{{ p.rating or '–' }}</td>
+      <td><select name="p_{{ p.id }}" aria-label="Place of {{ p.name }}"><option value="">Not playing</option>{% for n in range(1, 12) %}<option value="{{ n }}" {{ 'selected' if place == n|string }}>{{ n }}</option>{% endfor %}{% if team_sheets.options %}<option value="I" {{ 'selected' if place == 'I' }}>Impact</option>{% endif %}</select></td></tr>{% endfor %}
+    </tbody></table></div>
+    <button class="btn" type="submit" name="action" value="save_team_sheet">Save team</button>
+    <button class="btn" type="submit" name="action" value="best_team_sheet">Best team by itself</button>
+    {% if team_sheets.kept %}<button class="btn" type="submit" name="action" value="clear_team_sheet">Remove saved team</button>{% endif %}
+  </form>
+  {% endif %}{% endif %}
+</section>
+{% endif %}
 </section>
 <section class="studio-panel" data-studio-panel id="discipline">
   {% if not strict_panel %}<div class="tour-card"><h3>Disciplinary centre</h3><p>Strict daily participation is not active or no review data is available. Configure the rule in <a href="#settings">Tournament settings</a>.</p></div>{% endif %}

@@ -18686,6 +18686,31 @@ def admin_tournament_detail(tournament_id):
                     from services.tournament_channels import set_channels
                     set_channels(t, request.form.get("channels") or "")
                     flash("Channel destinations saved. Add the bot as an admin with permission to post.", "success")
+                elif action in ("switch_team_sheets", "save_team_sheet", "best_team_sheet", "clear_team_sheet"):
+                    from services import team_sheet
+                    here = {"_anchor": "team-sheets"}
+                    team = db.query(TournamentTeam).filter_by(tournament_id=t.id, id=request.form.get("team", type=int)).first()
+                    plan = request.form.get("plan") or team_sheet.MAIN
+                    if action == "switch_team_sheets":
+                        t.team_sheets_enabled = request.form.get("on") == "1"
+                        flash("Teams are now saved before the match." if t.team_sheets_enabled else "Captains pick their Playing XI after the toss again.", "success")
+                    elif team is None:
+                        flash("That team isn't in this tournament.", "error")
+                    else:
+                        try:
+                            if action == "clear_team_sheet":
+                                team_sheet.clear(team.id, plan)
+                            elif action == "best_team_sheet":
+                                team_sheet.set_right(db, t, team)
+                            else:
+                                team_sheet.save(db, t, team, *team_sheet.from_form(request.form), plan=plan)
+                            flash(f"✅ {team.name}: " + ("removed." if action == "clear_team_sheet" else "team saved."), "success")
+                        except team_sheet.Refused as no:
+                            flash(f"{team.name}: not saved. {no}", "error")
+                            here.update(sheet=team.id, plan=plan)
+                    log_admin(db, action, "tournament", t.id, team.name if team else t.name)
+                    db.commit()
+                    return redirect(url_for("admin_tournament_detail", tournament_id=t.id, **here))
                 elif action == "set_owner_news":
                     from services.stats_hub import owner_news
                     owner_news.switch_tournament(t.id, request.form.get("on") == "1")
@@ -19432,6 +19457,7 @@ def admin_tournament_detail(tournament_id):
         from services.knockout_service import qualifier_count
         from services import tournament_channels as _channels
         from services.stats_hub import owner_news as _owner_news
+        from services import team_sheet as _team_sheet
         from models import TournamentChannelPost, TournamentPrizeCorrection, TournamentPrizeRedistribution
         from sqlalchemy.orm import defer
         prize_splits = {tt.id: _splits.split_settings(db, t, tt) for tt in teams}
@@ -19513,6 +19539,7 @@ def admin_tournament_detail(tournament_id):
                                prize_redistributions=prize_redistributions,
                                tour_channels=_channels.channels(t),
                                owner_news=_owner_news.website(db, t),
+                               team_sheets=_team_sheet.website(db, t, request.args.get("sheet"), request.args.get("plan")),
                                channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind != "hq_owner").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),

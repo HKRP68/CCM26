@@ -1,7 +1,8 @@
 """The Mini App's web server: one page, a read-only JSON API and pictures.
 
-Every address is GET but one: ``/api/me/news``, where a signed-in viewer turns
-the bot's private messages on or off. The figures are public, like ``/stats`` on the main
+Every address is GET but two, both for a signed-in viewer: ``/api/me/news`` turns
+the bot's private messages on or off, and ``/api/me/team/T/TEAM`` saves the
+Playing XI of a team they run. The figures are public, like ``/stats`` on the main
 website, so a shared link opens in any browser. Telegram's signed ``initData``
 is only used to say which teams are yours.
 """
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -253,17 +254,29 @@ def create_app(token=None, health=None, bot=None):
         return Response(found[0], mimetype=archive.KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{found[1]}"', "Access-Control-Allow-Origin": "https://web.telegram.org",
                                                                           "Cache-Control": "private, max-age=60"})
 
-    @app.get("/api/me")
-    def me():
+    def viewer():
+        """Who asks, by Telegram's signature. It is in a header other sites can't send, so the request is theirs."""
         from services.webapp_auth import get_user_id, verify_init_data
         raw = request.headers.get("Authorization", "").removeprefix("tma ")
-        user = get_user_id(verify_init_data(raw, token)) if raw and token else None
+        return get_user_id(verify_init_data(raw, token)) if raw and token else None
+
+    def private(data, status=200):
+        response = reply(data, status)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    signed_out = dict(error="signed_out", message="Open this from the bot in Telegram.")
+
+    @app.get("/api/me")
+    def me():
+        user = viewer()
         if user is None:
             return reply(dict(teams=[]))
-        from services.stats_hub import owner_news
+        from services.stats_hub import club, owner_news
 
         def own(session):
             teams = views.my_teams(session, user)
+            for row in teams:
+                row["sheet"] = club.sheet(session, row["t"], row["id"])
             try:
                 return dict(teams=teams, news=owner_news.wants(user) if teams else None)
             except Exception:
@@ -275,19 +288,46 @@ def create_app(token=None, health=None, bot=None):
 
     @app.post("/api/me/news")
     def my_news():
-        """The signature is in a header other sites can't send, so the request is theirs."""
         from services.stats_hub import owner_news
-        from services.webapp_auth import get_user_id, verify_init_data
-        raw = request.headers.get("Authorization", "").removeprefix("tma ")
-        user, value = get_user_id(verify_init_data(raw, token)) if raw and token else None, request.args.get("to")
+        user, value = viewer(), request.args.get("to")
         if user is None:
-            return reply(dict(error="signed_out", message="Open this from the bot in Telegram."), 403)
+            return reply(signed_out, 403)
         if value not in (owner_news.ON, owner_news.OFF):
             return reply(dict(error="invalid", message="Choose on or off."), 400)
         owner_news.choose(user, value)
-        response = reply(dict(news=value))
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
+        return private(dict(news=value))
+
+    @app.route("/api/me/team/<int:tid>/<int:team_id>", methods=["GET", "POST"])
+    def my_sheet(tid, team_id):
+        """The Playing XI and Impact options of a team the viewer runs: its editor, and saving it."""
+        from services import team_sheet
+        from services.stats_hub import book, club
+        user = viewer()
+        if user is None:
+            return private(signed_out, 403)
+        asked = request.get_json(silent=True) if request.method == "POST" and (request.content_length or 0) < 4000 else {}
+
+        def run(session):
+            tour = book.visible(session, tid)
+            team = next((t for t in club.run_by(session, tour, user) if t.id == team_id), None) if tour else None
+            if team is None:
+                return dict(error="not_yours", message="Only the owner and co-owners of a team can set it."), 403
+            if request.method == "POST":
+                if not isinstance(asked, dict):
+                    return dict(error="invalid", message="That team could not be read. Open the page again."), 400
+                try:
+                    if asked.get("clear"):
+                        team_sheet.clear(team.id, team_sheet.BOWL)
+                    else:
+                        team_sheet.save(session, tour, team, asked.get("xi") or [], asked.get("impact") or [], plan=asked.get("plan"), by=user)
+                except team_sheet.Refused as no:
+                    return dict(error="refused", message=str(no)), 400
+                session.expire_all()
+            board = team_sheet.board(session, tour, team) if tour.status != "completed" else None
+            if board is None:
+                return dict(error="not_used", message="Teams aren't named ahead in this tournament."), 404
+            return dict(board, state=club.sheet(session, tour.id, team.id)), 200
+        return private(*database(run))
 
     @app.get("/api/t/<int:tid>")
     def overview(tid):

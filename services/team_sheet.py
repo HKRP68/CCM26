@@ -100,7 +100,7 @@ def save(session, tour, team, xi, impact, *, plan=MAIN, by=None):
     side = club(session, tour, team)
     if side is None or tour.status == "completed":
         raise Refused("Teams can't be named in this tournament.")
-    if plan not in PLANS:
+    if not isinstance(plan, str) or plan not in PLANS:
         raise Refused("Choose the main team or the one for bowling first.")
     try:
         xi, impact = [int(i) for i in xi], [int(i) for i in impact]
@@ -226,6 +226,52 @@ def named(session, tour, team, *, bowling_first=False, last=()):
             return dict(xi=found, impact=best_options(side, found, [p for p in options if p.id not in here]), how=how, changes=changes)
     xi, impact = best(side)
     return dict(xi=xi, impact=impact, how="best", changes=[]) if xi else None
+
+
+def set_right(session, tour, team, *, by=None):
+    """Save a legal team in one go: what is saved with its gaps filled, or the best eleven."""
+    done = False
+    for plan in [MAIN, *(p for p in saved(session, team.id) if p == BOWL)]:
+        found = named(session, tour, team, bowling_first=plan == BOWL)
+        if found:
+            save(session, tour, team, [p.id for p in found["xi"]], [p.id for p in found["impact"]], plan=plan, by=by)
+            session.expire_all()
+            done = True
+    if not done:
+        raise Refused("Your squad can't make a legal Playing XI now.")
+
+
+def website(session, tour, open_team=None, plan=MAIN):
+    """What the tournament's page shows: every team's state, and one team's form."""
+    from models import TournamentTeam
+    if not tour.league_id or tour.status == "completed":
+        return None
+    teams = session.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.sort_order, TournamentTeam.id).all()
+    out = dict(on=enabled(tour), teams=[(t, standing(session, tour, t)) for t in teams], team=None)
+    team = next((t for t in teams if str(t.id) == str(open_team)), None)
+    found = board(session, tour, team) if team else None
+    if found:
+        plan = plan if plan in PLANS else MAIN
+        now = found["saved"].get(plan) or found["saved"].get(MAIN) or found["best"]
+        place = {**{i: str(n) for n, i in enumerate(now["xi"], 1)}, **{i: "I" for i in now["impact"]}}
+        rows = sorted(found["players"], key=lambda p: ((0, int(place[p["id"]])) if place.get(p["id"], "I") != "I" else (1, 0) if p["id"] in place else (2, -(p["rating"] or 0))))
+        out.update(team=team, plan=plan, plans=PLANS, kept=plan in found["saved"], options=found["options"], rows=[(p, place.get(p["id"], "")) for p in rows])
+    return out
+
+
+def from_form(form):
+    """``(xi, impact)`` from the website's form: ``p_<id>`` is 1 to 11, ``I`` or empty."""
+    places, impact = {}, []
+    for key, value in form.items():
+        if not key.startswith("p_") or not value:
+            continue
+        if value == "I":
+            impact.append(key[2:])
+        elif value in places:
+            raise Refused(f"Two players have number {value}.")
+        else:
+            places[value] = key[2:]
+    return [places[str(n)] for n in range(1, 12) if str(n) in places], impact
 
 
 # ── For the editors ──────────────────────────────────────────────────

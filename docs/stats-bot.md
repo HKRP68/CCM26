@@ -96,6 +96,7 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/player Kohli` | A player's figures, or a choice when several match |
 | `/team Mumbai` | A team's season |
 | `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
+| `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
 | `/spirit` | Morale, unity, captain and fans of every team |
 | `/teamnews on` · `/teamnews off` | The private messages after your matches |
 | `/compare Kohli v Rohit` | Two players side by side |
@@ -113,6 +114,20 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/help` | The list above, with examples |
 
 Add a season to look back: `/table S5`, or a tournament number: `/statstour #12`.
+
+### Your Playing XI before the match
+
+Owners and co-owners set their team under **My club** or with `/teamsheet`, at any time before the toss.
+
+- Eleven players in batting order, and five Impact Player options. Tap two players and they change places. The rules (keeper, bowling, overseas, ratings) are ticked off as you choose.
+- A second eleven for matches where you bowl first, if you want one.
+- It stays saved for every match until you change it. Nobody else sees it before the toss, also not in a group.
+- After the toss nobody picks. The main bot posts both teams as one picture and the match goes on.
+- The Impact Player can only be one of the five options.
+- If someone is injured by then, an Impact option takes the place and a squad player becomes the new option. A team that saved nothing plays its last Playing XI, or its best one.
+- One-day tournaments have no Impact options.
+
+The website has the switch, each team's state and a form for every team: the tournament's page, **Teams**, "Playing XIs before the match". It is on by default. Switched off, captains pick in the chat after the toss as before. Friendlies, drafts, bot matches and super overs always use the picker in the chat.
 
 ### From the `/cricinfo` website
 

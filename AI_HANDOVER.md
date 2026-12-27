@@ -7,15 +7,21 @@
 2. The match (`handlers/named_teams.py`): the toss message says whose team is saved, with a button to Stats HQ; after the toss both teams go on by themselves, the picture is posted, then Match Ready. Impact Player only from the five, also after a restart and on a new injury. A concussion may still bring on anyone of the squad.
 3. The picture `services/s7/lineups.py`, in the Graphics page preview.
 
-**Pending:** the editor in the Stats HQ Mini App and `/teamsheet`, a line in the owners' messages, the switch and a list on the website, docs.
+4. Stats HQ: `GET`/`POST /api/me/team/<tournament>/<team>` (signed by Telegram, owner and co-owners only), Mini App page `/t/ID/xi/TEAM` (`static/statshub/sheet.js`), a block on My club, `/teamsheet` and `?start=teamsheet`, a line in the owners' messages.
+5. Website: switch, every team's state and a form, section `team-sheets` in the Teams panel.
+6. Docs.
 
-**Modified files:** `models.py`, `database.py`, `league_season_service.py` (switch carried to the next season), `handlers/challenge.py` (`_send_toss_prompt`, `_after_toss_decided`, `_send_match_ready` split out, `/change` closed), `handlers/cipl_play.py` (`build_bench_from_draft`, `keep_impact_options`, toss wording), `services/injury_service.py` (`filter_impact_benches` keeps the five), `services/concussion_substitute.py` (`_squad`), `services/tournament_controlled_sim.py` (simulated matches use the saved team), `services/s7/preview.py`, `tests/test_team_sheet.py` (new), `tests/test_s7_graphics.py` (one more preview picture).
+**Pending:** nothing of this request.
+
+**Modified files:** `models.py`, `database.py`, `league_season_service.py` (switch carried to the next season), `handlers/challenge.py` (`_send_toss_prompt`, `_after_toss_decided`, `_send_match_ready` split out, `/change` closed), `handlers/cipl_play.py` (`build_bench_from_draft`, `keep_impact_options`, toss wording), `services/injury_service.py` (`filter_impact_benches` keeps the five), `services/concussion_substitute.py` (`_squad`), `services/tournament_controlled_sim.py` (simulated matches use the saved team), `services/s7/preview.py`, `tests/test_team_sheet.py` (new), `tests/test_s7_graphics.py` (one more preview picture). Second step: `services/team_sheet.py` (`set_right`, `website`, `from_form`), `services/stats_hub/web.py`, `club.py` (`run_by`, `sheet`), `owner_news.py` (`_sheet`), `handlers/stats_club.py`, `handlers/stats_bot.py`, `static/statshub/` (`sheet.js` new, `app.js` `HQ.private`, `club.js`, `style.css`), `admin.py` (four `*_team_sheet*` actions), `templates/admin_tournament_detail.html`, `tests/test_team_sheet_hq.py` and `statshub_sheet_ui_test.cjs` (new), `statshub_club_ui_test.cjs`, `test_dynamics_admin_web.py`.
 
 **Traps:** the picker after the toss stays for friendlies, bot matches, drafts and super overs, and in a tournament when Stats HQ is not running and a side has saved nothing. `state["impact_options"]` and `state["squad_reserves"]` are keyed by user id.
 
-**Tests:** `test_team_sheet` 35 pass. A baseline of 18 match, Impact, injury and graphics files was taken first; the same failures after, none new.
+**Tests:** each file alone (setup in `CLAUDE.md`). Pass: `test_team_sheet` 35, `test_team_sheet_hq` 11, `test_dynamics_admin_web` 8, `test_stats_club` 15, `test_stats_bot` 16, `test_stats_hub` 18, `test_stats_after_match` 20, `test_stats_commands` 39, `test_stats_two_bots` 18, `test_tournament_rounds_and_sim` 58, `test_tournament_planned_winner` 52, `test_captain_review` 15, `test_match_handover` 14, `test_impact_xi_rules` 19, `test_no_overseas_rule` 25. A baseline of 18 match, Impact, injury and graphics files was taken first; the same failures after, none new. The editor was used in Chromium at 390 and 1200 px (swap, save, reload, second eleven, remove) and the website form at 390 and 1200 px. **Not tried:** real Telegram, the production database.
 
-**Exact next step:** `GET`/`POST /api/me/team/<tournament>/<team>` in `services/stats_hub/web.py`, then the page in `static/statshub`.
+**Known bugs (pre-existing):** `test_bot_menu_commands` 1 (commands of the main bot without a menu entry; none of them new), and the failures listed in the sections below.
+
+**Exact next step:** the owner says whether to open a pull request to `main`. Deploy the main bot first (it adds the table and the column), then Stats HQ.
 
 ## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`)
 
