@@ -150,6 +150,12 @@ Only in tournaments where an admin turned on **Clubs and coaches** (the tourname
 - **Not paid**: a coach the purse can't cover gets angry. He helps no more, the team is slightly weaker and morale falls. The owner can pay what is owed at any time. If the next fee can't be paid either, he leaves, morale falls again, and the next match is harder.
 - **In a match**: with three stars, a Head Coach or a Batting Coach is worth about 3 wins in 100, a Pace Coach about 2, the others 1 to 2. All six with three stars beat a team without any in about 66 of 100 matches, but cost 14 crore. What they add to batting and bowling counts toward the same limit as morale and the captain, so no team can stack more than that. Fielding points have no such limit, because they do little.
 - Taking a result back takes its money back too.
+- **The next season**: when League Seasons creates the next tournament, or an admin turns this on in it, each club that is back keeps the coaches and the shirt sponsor it had at the end of last season. The coaches cost nothing to keep and get the same fee for a home match. A fee a club still owes comes along: that coach is angry until he is paid. The list of coaches, the extra money and the seconds for a pick are last season's too.
+  - New again: the purse (what the new player auction left, plus the extra), the ticket price, targets, crowds and wins.
+  - The draft fills only the free places. Before it starts, an owner can let a coach go to make room, or pay one.
+  - An owner can change a sponsor that stayed until the club's first match.
+  - A club is recognised by its team in the league, by the link an admin set in the player auction (also under a new name), or by its name. A new team starts without coaches, and the coaches of a team that is gone are free.
+  - The website can also start a season with no coaches from the last one: turn it off, then "Turn on, and every club starts without coaches".
 
 ### Your Playing XI before the match
 

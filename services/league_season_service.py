@@ -1412,6 +1412,10 @@ def create_season_tournament(session, season, *, name=None, activate=False,
 
     season.tournament_id = tour.id
     session.flush()
+    from services import club_coaches
+    if club_coaches.last_season(session, tour) is not None:
+        message = " ".join(filter(None, [message, club_coaches.stayed_words(club_coaches.open_for(session, tour)),
+                                         "Check the clubs' purses on the Manage page, then start the coach draft."]))
     link_season_stats(session, season)
     if activate:
         if prev_tour is not None and prev_tour.is_active:

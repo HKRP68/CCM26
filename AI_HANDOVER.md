@@ -1,3 +1,26 @@
+## 2026-12-27 — Coaches and sponsors carry over to the next season
+
+**Asked for:** "Carry over", the owner's answer to whether coaches and sponsors stay for the next season or every season starts fresh.
+
+**How it works:** when a season's tournament is made (`league_season_service.create_season_tournament`) or an admin turns clubs on in it (`club_coaches.open_for`), `last_season` finds the tournament of the season before. If its clubs had coaches, `_carry` copies its list of coaches and stores for each club that is back what it ended with, as deals: `keep` (a coach, at the same fee, no price paid), `owe` (what it still owes him, so he stays angry) and `sponsor` with `fee` = the number of the sponsor's name (names depend on the team id, which is new). `fold` reads them like the others. New again: purse (auction leftover + the same grant), ticket price, targets, crowds, wins.
+Deals made before the draft get a turn below zero, so `undo` still works after the draft. `_same_clubs` matches teams by league side, then the franchise link of the player auction (`previous_team_id`), then the name.
+
+**Modified files:**
+- `services/club_coaches.py`: the above; `pay` and `let_go` also work before the draft; `website` gets `before` and `kept`; "on" with `fresh` starts without last season.
+- `services/club_business.py`: `sponsor(..., name)`, `may_sign` (a sponsor that stayed can be changed until the club's first match).
+- `services/league_season_service.py`: turns it on in the new tournament and says so in the message.
+- `services/stats_hub/coach_desk.py`, `handlers/stats_coaches.py`, `static/statshub/coaches.js`, `templates/admin_tournament_detail.html`: show it. `models.py`: comments only, **no new column or table**.
+- `docs/stats-bot.md`, `docs/league-seasons.md`; tests in `test_club_coaches.py` (+8), `test_club_coaches_hq.py` (+1), `test_league_seasons.py` (+2), `statshub_coaches_ui_test.cjs`.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file alone, all 46 files that touch clubs, dynamics, seasons, Stats HQ or the tournament page: 906 passed, 5 failed (`test_bot_menu_commands` 1, `test_league_seasons_command` 4), all in the known list below, which fails on `main` too. Before the change the four closest files passed (89). On PostgreSQL 16: a season with a draft and sponsors, the next one, letting go, its draft, switching off. Stats HQ looked at in Chromium at 390 px and the website section at 1000 px, with a made-up season.
+**Not tried:** real Telegram, the production database.
+
+**Known, by design:** if last season's tournament was deleted, nothing carries over. A club that keeps all six coaches has nothing to draft and keeps its 10 crore; lower "Extra for every club" on the website if that is too much. If every club is full, the draft ends at once without a post. The guide video doesn't show this.
+
+**Pending:** a pull request, when the owner asks for one. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
+
+**Exact next step:** if the owner says yes, open a pull request from `claude/confident-galileo-cdwhfd` to `main`. After the merge deploy the main bot and website first, then Stats HQ.
+
 ## 2026-12-27 — Guide video for team owners (no code changed)
 
 **Asked for:** a guide video from a team owner's point of view about every new or upgraded tournament feature.

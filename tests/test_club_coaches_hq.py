@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from test_club_coaches import clubs  # noqa: F401  (fixtures)
+from test_club_coaches import clubs, next_season  # noqa: F401  (fixtures)
 from test_team_sheet import empty, world  # noqa: F401
 from test_team_sheet_hq import Asked
 from handlers import stats_bot as S, stats_coaches as H
@@ -395,6 +395,25 @@ def test_the_season_ends_with_a_report_and_the_richest_clubs(clubs, desk, web): 
     assert [s[0] for s in reports].count(clubs.owner) == 1 and reports[0][2][:3] == b"\xff\xd8\xff"
     desk.reported = None
     assert not [s for s in desk.now()[1] if "season report" in s[1]]                    # once
+
+
+def test_a_new_season_with_coaches_who_stayed(next_season, desk):  # noqa: F811
+    s = next_season
+    s.draft("Stephen Fleming")
+    desk.now()
+    tour, (alpha, bravo) = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    tour.announce_chat_id = "-1005"
+    s.db.commit()
+    card, rows = H.coaches_card(s.db, tour, alpha)
+    assert "Stephen Fleming" in str(vars(card)) and rows == []
+    assert [x["kept"] for x in C.desk(s.db, tour, alpha)["mine"]["staff"]] == [True]
+    C.start(tour)
+    posts = [p for p in desk.now()[0] if "stay with their club" in p[1]]
+    assert len(posts) == 1 and "The coach draft is on" in posts[0][1] and posts[0][2][:3] == b"\xff\xd8\xff"
+    C.finish(tour)
+    (over,), _ = desk.now()
+    assert "draft is over" in over[1] and over[2]
 
 
 def test_the_app_draws_it(clubs, web):  # noqa: F811

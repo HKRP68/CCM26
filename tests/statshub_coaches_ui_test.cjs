@@ -32,5 +32,16 @@ assert.ok(text(line).includes(mine.state.words) && JSON.stringify(line).includes
   await look({ ...board, left: 3 }); assert.equal(draws, 1);
   await look({ ...board, played: true }); assert.equal(draws, 2);
   assert.ok(text(box).includes("The richest clubs"));
+
+  /* A new season before the draft: who stayed, and a sponsor that can still be changed. */
+  hook = () => null;
+  const offer = { key: "safe", title: "Safe", name: "Crease Line Cement", match: 5e5, win: 0, playoff: 0, about: "" };
+  const own = { over: false, team: 1, purse: 1e8, fees: 21e5, gate: null, ticket: 100, tickets: [100], sponsor: { name: "Toss Up Games", match: 3e5, win: 0, playoff: 1e7 }, offers: [offer], played: 0, targets: [], wishes: [], can: [], book: [],
+    staff: [{ id: 5, name: "Stephen Fleming", kind: "head", stars: 3, fee: 21e5, owed: 0, kept: true }] };
+  const drawn = (mine) => { const page = { replaceChildren(...kids) { this.kids = kids; } }; hook = (tag, attrs) => attrs && attrs.class === "coaches" ? page : null; HQ.coaches.screen({ ...board, status: "setup", mine }, { id: 1 }, { tournament: { id: 1 } }); return text(page); };
+  const early = drawn(own);
+  for (const words of ["stay with you", "stayed from last season", "Let go", "Toss Up Games", "Take this offer"]) assert.ok(early.includes(words), words);
+  const played = drawn({ ...own, offers: [] });
+  assert.ok(played.includes("Toss Up Games") && !played.includes("Take this offer") && !played.includes("still change"));
   console.log("coaches: ok");
 })().catch((e) => { console.error(e); process.exit(1); });
