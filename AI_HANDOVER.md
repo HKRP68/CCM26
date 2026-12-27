@@ -1,4 +1,4 @@
-## 2026-12-27 — Coaches and sponsors carry over to the next season
+## 2026-12-27 — Coaches and sponsors carry over to the next season (pull request #709 merged)
 
 **Asked for:** "Carry over", the owner's answer to whether coaches and sponsors stay for the next season or every season starts fresh.
 
@@ -19,9 +19,9 @@ Deals made before the draft get a turn below zero, so `undo` still works after t
 
 **Known, by design:** if last season's tournament was deleted, nothing carries over. A club that keeps all six coaches has nothing to draft and keeps its 10 crore; lower "Extra for every club" on the website if that is too much. If every club is full, the draft ends at once without a post. The guide video doesn't show this.
 
-**Pending:** nothing here. The owner said to fix what CodeRabbit finds on pull request #709 and then merge it. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
+**Pending:** nothing here: pull request #709 is merged (`787d707`). Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
 
-**Exact next step:** merge #709 if it is still open, then deploy the main bot and website first, then Stats HQ.
+**Exact next step:** the owner deploys the main bot and website first, then Stats HQ. New work starts on this branch from `main`.
 
 ## 2026-12-27 — Guide video for team owners (no code changed)
 
