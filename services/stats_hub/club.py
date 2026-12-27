@@ -200,5 +200,13 @@ def ground(session, tour_id, team_id):
     return dict(state=found[0], words=found[1]) if found else None
 
 
+def coaches(session, tour_id, team_id):
+    """``{state, words}`` of a club's coaches and money, or None where they aren't used."""
+    from models import Tournament, TournamentTeam
+    from services import club_coaches
+    found = club_coaches.standing(session, session.get(Tournament, tour_id), session.get(TournamentTeam, team_id))
+    return dict(state=found[0], words=found[1]) if found else None
+
+
 def bold(value):
     return f"<b>{escape(str(value))}</b>"

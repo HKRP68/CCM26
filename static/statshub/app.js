@@ -7,7 +7,7 @@
   /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
   const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
   const CLUB = ["club", "My club", "shield"];
-  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club", ground: "club" };
+  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club", ground: "club", coaches: "club" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
   let home = null, depth = 0, turn = 0, timer = 0, touched = false, redraw = 0, early = 0, gone = false;
@@ -232,7 +232,7 @@
     toast(done ? said : text);
   };
   HQ.toast = (text) => toast(text);
-  /* This app writes three things: whether the bot may send you news about your team, that team, and its pitches. */
+  /* This app writes what an owner decides: news about the team, its Playing XI, its pitches, and its coaches and money. */
   HQ.choose = async (value) => (await HQ.private("/api/me/news?to=" + value, {})).news;
   /* Only for the person who asks, so never kept. With a body it is saved. */
   HQ.private = async (path, body) => {
@@ -285,6 +285,6 @@
   paint();
   history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
   render(first());
-  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi", "ground"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); else if (HQ.route.name !== "league") row(); }).catch(() => { HQ.mine = HQ.mine || []; });
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi", "ground", "coaches"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); else if (HQ.route.name !== "league") row(); }).catch(() => { HQ.mine = HQ.mine || []; });
   if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
 })();

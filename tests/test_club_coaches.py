@@ -351,10 +351,10 @@ def test_the_snapshot_holds_the_coaches_inside_the_limit(clubs):
     side = dict(challenge_team_id=clubs.team.challenge_team_id, xi=[dict(p) for p in XI])
     snap = TD.prepare_match_snapshot(clubs.tour.id, [side, dict(challenge_team_id=clubs.everyone[1].challenge_team_id, xi=[])])
     ours, theirs = snap["sides"]
-    assert json.loads(json.dumps(snap)) and ours["rating_deltas"][1]["bat"] == pytest.approx(.3 + .75) and ours["fielding"] == 18 and theirs["fielding"] == 0
-    assert ours["captaincy_band"]["lean"] == pytest.approx(.45 + theirs["captaincy_band"]["lean"])
+    assert json.loads(json.dumps(snap)) and ours["rating_deltas"][1]["bat"] == pytest.approx(3 * (C.POWER["head"] + C.POWER["bat"])) and ours["fielding"] == 18 and theirs["fielding"] == 0
+    assert ours["captaincy_band"]["lean"] == pytest.approx(.9 + theirs["captaincy_band"]["lean"])
     TD.apply_snapshot_to_xi(side["xi"], ours)
-    assert side["xi"][0]["fielding_rating"] == 98 and side["xi"][0]["bat_rating"] == 81.05 and side["xi"][0]["card_bat_rating"] == 80
+    assert side["xi"][0]["fielding_rating"] == 98 and side["xi"][0]["bat_rating"] == 82.55 and side["xi"][0]["card_bat_rating"] == 80
     huge = TD.build_match_snapshot(clubs.db, tournament_id=clubs.tour.id, ball_format="T20", strength="normal", sides=[dict(xi=XI, coaches=dict(bat=50, trouble=0))])
     assert max(d["bat"] for d in huge["sides"][0]["rating_deltas"].values()) <= match_power(DEFAULTS, "normal")["combined_cap"]
 

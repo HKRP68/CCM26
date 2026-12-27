@@ -486,13 +486,15 @@ def coach_deltas(xi, coaches, share, deltas):
     """Add what a club's coaches are worth to each player, in place."""
     from engine.approach_modifiers import is_spin
     from services.cipl_match import approach_bowling_type
+    from services.club_coaches import SAVES
     every = coaches.get("head", 0.0) - coaches.get("trouble", 0.0)
+    saved = coaches.get("field", 0.0) * SAVES
     for p in xi:
         if p.get("roster_id") is None:
             continue
         d, role = deltas.setdefault(p["roster_id"], {"bat": 0.0, "bowl": 0.0}), normalize_role(p.get("category"))
         d["bat"] += share * (every + (coaches.get("bat", 0.0) if role != "Bowler" else 0.0))
-        d["bowl"] += share * (every + (coaches.get("spin" if is_spin(approach_bowling_type(p)) else "pace", 0.0) if role in ("Bowler", "All-rounder") else 0.0))
+        d["bowl"] += share * (every + (coaches.get("spin" if is_spin(approach_bowling_type(p)) else "pace", 0.0) + saved if role in ("Bowler", "All-rounder") else 0.0))
 
 
 def _captaincy_band(cpi, is_knockout, mp):

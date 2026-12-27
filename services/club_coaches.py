@@ -147,8 +147,11 @@ def fold(opening, events):
 # ── What they do in a match ──────────────────────────────────────────
 
 #: Rating points for each star, on "normal". ``field``: points of fielding, ``mental``: lean of the captaincy band.
-POWER = {"head": .1, "bat": .25, "pace": .5, "spin": .5, "field": 6, "mental": .15}
-ANGRY, SHAKEN = .3, .4          # what an unpaid coach costs every player, and one who just left
+#: Measured with ``tools/dynamics_impact.py``.
+POWER = {"head": .35, "bat": .5, "pace": .8, "spin": .8, "field": 6, "mental": .3}
+#: Catches and stops save the bowlers runs: their points for each point of fielding.
+SAVES = 1 / 15
+ANGRY, SHAKEN = .5, .8          # what an unpaid coach costs every player, and one who just left
 
 
 def power(club):
@@ -408,8 +411,9 @@ def start(tour, rng=random):
         _settle(c, datetime.utcnow())
 
 
-def pick(tour, team_id, coach_id, *, by=None, only=None):
-    """The club whose turn it is signs a coach. After the draft: any club signs one that is free."""
+def pick(tour, team_id, coach_id, *, by=None, only=None, turn=None):
+    """The club whose turn it is signs a coach. After the draft: any club signs one that is free.
+    ``turn``: the pick they were looking at, so one tap never counts for the next one."""
     with _Change(tour.id) as c:
         _team(c, team_id, only)
         coach, status, team_id = _coach(c, coach_id), c.w.draft.status, int(team_id)
@@ -419,6 +423,7 @@ def pick(tour, team_id, coach_id, *, by=None, only=None):
             return coach
         if status != "live":
             raise Refused("The draft is paused." if status == "paused" else "The draft hasn't started yet.")
+        _same(c, turn)
         if on_turn(c.w) != team_id:
             raise Refused(f"It's {c.w.clubs[on_turn(c.w)].team.name}'s turn.")
         _sign(c, team_id, coach, by=by, turn=c.w.draft.turn)
@@ -427,12 +432,18 @@ def pick(tour, team_id, coach_id, *, by=None, only=None):
         return coach
 
 
-def skip(tour, team_id, *, only=None):
+def _same(c, turn):
+    if turn is not None and turn != c.w.draft.turn:
+        raise Refused("That pick is over.")
+
+
+def skip(tour, team_id, *, only=None, turn=None):
     """The club whose turn it is takes nobody this round."""
     with _Change(tour.id) as c:
         _team(c, team_id, only)
         if c.w.draft.status != "live" or on_turn(c.w) != int(team_id):
             raise Refused("It isn't your turn.")
+        _same(c, turn)
         _after(c, "pass", datetime.utcnow())
 
 
@@ -663,6 +674,12 @@ def _sorted(staff):
     return sorted(staff, key=lambda s: list(KINDS).index(s.kind))
 
 
+def staff(session, tour, team):
+    """A club's coaches for its page, or None."""
+    w = world(session, tour.id)
+    return [dict(id=s.id, name=s.name, kind=s.kind, about=KINDS[s.kind][0], stars=s.stars, unhappy=bool(s.owed)) for s in _sorted(w.clubs[team.id].staff)] if w and team.id in w.clubs else None
+
+
 def desk(session, tour, team):
     """The board, with what only the club's owner sees and does."""
     out = board(session, tour)
@@ -674,7 +691,18 @@ def desk(session, tour, team):
         team=team.id, purse=club.purse, opening=club.opening, had=club.team.club_purse, ticket=club.ticket, tickets=list(TICKETS), gate=club.gate,
         fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" else [],
         staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, price=s.price, fee=s.fee, owed=s.owed) for s in _sorted(club.staff)],
-        book=[dict(b, at=b["at"].isoformat() + "Z") for b in reversed(club.book[-60:])]))
+        book=_book(club)))
+
+
+def _book(club, most=60):
+    """The last of the money, newest first, with the fees of one match in one line."""
+    out = []
+    for b in club.book:
+        if out and b["what"] == "fee" == out[-1]["what"] and b["match"] == out[-1]["match"]:
+            out[-1].update(amount=out[-1]["amount"] + b["amount"], purse=b["purse"], coaches=out[-1]["coaches"] + 1)
+        else:
+            out.append(dict(b, at=b["at"].isoformat() + "Z", coaches=1))
+    return out[:-most - 1:-1]
 
 
 def standing(session, tour, team):

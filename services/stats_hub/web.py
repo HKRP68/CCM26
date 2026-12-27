@@ -1,8 +1,9 @@
 """The Mini App's web server: one page, a read-only JSON API and pictures.
 
-Every address is GET but three, all for a signed-in viewer: ``/api/me/news`` turns
+Every address is GET but four, all for a signed-in viewer: ``/api/me/news`` turns
 the bot's private messages on or off, ``/api/me/team/T/TEAM`` saves the Playing XI
-of a team they run and ``/api/me/ground/T/TEAM`` looks after its pitches. The figures are public, like ``/stats`` on the main
+of a team they run and ``/api/me/ground/T/TEAM`` looks after its pitches and
+``/api/me/coaches/T/TEAM`` its coaches and money. The figures are public, like ``/stats`` on the main
 website, so a shared link opens in any browser. Telegram's signed ``initData``
 is only used to say which teams are yours.
 """
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "ground", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "ground", "coaches", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -278,6 +279,7 @@ def create_app(token=None, health=None, bot=None):
             teams = views.my_teams(session, user)
             for row in teams:
                 row["sheet"], row["ground"] = club.sheet(session, row["t"], row["id"]), club.ground(session, row["t"], row["id"])
+                row["coaches"] = club.coaches(session, row["t"], row["id"])
             try:
                 return dict(teams=teams, news=owner_news.wants(user) if teams else None)
             except Exception:
@@ -361,6 +363,41 @@ def create_app(token=None, health=None, bot=None):
             board = home_ground.board(session, tour, team)
             return board and dict(board, state=club.ground(session, tour.id, team.id))
         return owned(tid, team_id, change, show)
+
+    @app.route("/api/me/coaches/<int:tid>/<int:team_id>", methods=["GET", "POST"])
+    def my_coaches(tid, team_id):
+        """The coaches and the money of a club the viewer runs, and their part in the draft."""
+        from services import club_coaches as C
+        from services.stats_hub import club
+
+        def change(session, tour, team, asked, user):
+            what, coach, turn = asked.get("do"), asked.get("coach"), asked.get("turn")
+            if what == "sign":
+                C.pick(tour, team.id, coach, by=user, only=user, turn=turn)
+            elif what == "pass":
+                C.skip(tour, team.id, only=user, turn=turn)
+            elif what == "list":
+                C.wish(tour, team.id, asked.get("coaches"), only=user)
+            elif what == "pay":
+                C.pay(tour, team.id, coach, by=user, only=user)
+            elif what == "release":
+                C.let_go(tour, team.id, coach, by=user, only=user)
+            elif what == "ticket":
+                C.set_ticket(tour, team.id, asked.get("price"), by=user, only=user)
+            else:
+                raise C.Refused("That could not be read. Open the page again.")
+
+        def show(session, tour, team):
+            board = C.desk(session, tour, team)
+            return board and dict(board, state=club.coaches(session, tour.id, team.id))
+        return owned(tid, team_id, change, show)
+
+    @app.get("/api/t/<int:tid>/coaches")
+    def coaches(tid):
+        """The draft and every club's coaches. Never kept: the clock of a pick is in it."""
+        from services import club_coaches
+        from services.stats_hub import book
+        return answer(lambda session: club_coaches.board(session, book.visible(session, tid)), personal=True)
 
     @app.get("/api/t/<int:tid>")
     def overview(tid):

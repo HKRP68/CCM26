@@ -1,0 +1,287 @@
+"""The coach draft in the chats: it watches the clock, and tells what happens.
+
+Every few seconds: a pick whose time is up is made from the club's list, or
+passed (``club_coaches.tick``). Then the group gets one message with what is new
+and whose turn it is, with the buttons to pick, and that club's owner gets the
+same in private. Free coaches signed after the draft are told too.
+
+What was posted is noted like the posts after a match (``after_match``), so a
+restart or two copies during a deploy never post twice.
+"""
+import asyncio
+from datetime import datetime, timedelta
+from html import escape
+import logging
+import time
+from types import SimpleNamespace
+
+from services import club_coaches as C
+from services.stats_hub import after_match as A, club
+
+logger = logging.getLogger(__name__)
+EVERY = 3
+KIND, PRIVATE = "hq_coach", "hq_coach_dm"
+WINDOW = timedelta(hours=6)     # signings after the draft that are older stay untold
+AGAIN = 60                      # seconds before a post that failed is tried again
+
+
+def _named(coach):
+    return f"<b>{escape(coach.name)}</b> {C.stars(coach.stars)}"
+
+
+def _team(w, team_id):
+    found = w.clubs.get(team_id)
+    return escape(found.team.name) if found else "A club"
+
+
+def _mark(w):
+    """What the group knows after a post: ``hq:coach:REV:STATUS:TURN``."""
+    return f"hq:coach:{w.draft.rev}:{w.draft.status}:{w.draft.turn}"
+
+
+def _last(posted):
+    marks = [key.split(":") for key in posted if key.startswith("hq:coach:")]
+    return max(((int(m[2]), m[3], int(m[4])) for m in marks), default=None)
+
+
+def clock(w, names=None):
+    """Whose turn it is, for the group. ``names``: how to call the people of that club."""
+    team_id, n = C.on_turn(w), len(w.order)
+    left = max(0, round((w.draft.ends_at - datetime.utcnow()).total_seconds())) if w.draft.ends_at else w.draft.seconds
+    after = [_team(w, i) for i in (C.on_turn(w, w.draft.turn + k) for k in (1, 2, 3)) if i]
+    what = "Pick your Head Coach." if any(c.kind == "head" for c in C.options(w, team_id)) else "Pick any other coach, one of each kind."
+    return "\n".join(filter(None, [
+        f"⏱ <b>{_team(w, team_id)}</b>, it's your turn!" + (f" {names}" if names else ""),
+        f"Round {w.draft.turn // n + 1} of {C.ROUNDS}, pick {w.draft.turn % n + 1} · {left} seconds · purse {C.money(w.clubs[team_id].purse)}",
+        what, f"Next: {', '.join(after)}" if after else None]))
+
+
+def news(w, last):
+    """What to tell a group that heard ``last``: ``(lines, the coach to draw, first post, over)``, or None."""
+    d = w.draft
+    if d.status == "setup" or last is None and d.status == "done" or last and last[1:] == (d.status, d.turn):
+        return None
+    since = last[0] if last else -1
+    fresh = [e for e in w.log if e["r"] > since]
+    lines, shown, skipped = [], None, []
+    if last is None:
+        lines.append(f"🧢 <b>The coach draft is on!</b>\n{len(w.order)} clubs, {C.ROUNDS} rounds. The smallest purse picks first, and every round turns round.")
+    elif d.turn < last[2]:
+        lines.append("↩️ The last pick was taken back.")
+    elif last[1] == "paused" and d.status == "live" and not fresh:
+        lines.append("▶️ The coach draft goes on.")
+    for e in fresh:
+        coach = w.coaches.get(e.get("c"))
+        if e["w"] in ("sign", "list") and coach:
+            shown = (e["t"], coach, e["n"])
+            lines.append(f"✅ <b>{_team(w, e['t'])}</b> sign {_named(coach)}, {C.KINDS[coach.kind][0]}, for {C.money(coach.price)}" + (" (from their list)" if e["w"] == "list" else ""))
+        elif e["w"] == "skip":
+            skipped.append(e["t"])
+        else:
+            lines.append(f"{_team(w, e['t'])} " + ("pass." if e["w"] == "pass" else "ran out of time."))
+    if skipped:
+        lines.append(f"Passed over, with no owner or no coach to sign: {', '.join(dict.fromkeys(_team(w, i) for i in skipped))}.")
+    if d.status == "paused":
+        lines.append("⏸ The draft is paused.")
+    if d.status == "done":
+        lines.append("🏁 <b>The coach draft is over.</b> Coaches who are left can still be signed in Stats HQ.")
+    return lines, shown, last is None, d.status == "done"
+
+
+# ── Pictures ─────────────────────────────────────────────────────────
+
+def _side(session, w, team_id):
+    from services.s7 import link
+    team = w.clubs[team_id].team
+    return link.side(session, team.name, code=team.short_name, tournament_team_id=team_id, tournament_id=w.draft.tournament_id)
+
+
+def _short(rupees):
+    value, unit = C.money(rupees).split()
+    return f"{value} {'CR' if unit == 'Cr' else 'L'}"
+
+
+def _frame(tour, right):
+    from services.s7 import brand, link
+    return dict(under=f"{brand.latin(tour.name, 'Tournament')}  ·  COACH DRAFT".upper(), seven=link.enabled(tour), right=right)
+
+
+def signed_picture(session, tour, w, team_id, coach, turn=None):
+    from services.s7 import brand, coach as cards
+    club_ = w.clubs[team_id]
+    right = f"ROUND {turn // len(w.order) + 1}, PICK {turn % len(w.order) + 1}" if turn is not None and w.order else "AFTER THE DRAFT"
+    return brand.jpeg(cards.signed_card(dict(
+        _frame(tour, right), who=_side(session, w, team_id), name=brand.latin(coach.name, "Coach"), kind=C.KINDS[coach.kind][0], stars=coach.stars,
+        facts=[("PRICE", _short(coach.price), ""), ("FEE, HOME MATCH", _short(coach.fee), ""), ("PURSE LEFT", _short(club_.purse), ""), ("COACHES", f"{len(club_.staff)} / {C.ROUNDS}", "")])))
+
+
+def start_picture(session, tour, w):
+    from services.s7 import brand, draft as cards
+    clubs = [w.clubs[i] for i in w.order]
+    view = dict(_frame(tour, f"{len(clubs)} CLUBS"), sides=[_side(session, w, i) for i in w.order],
+                facts=[("ROUNDS", C.ROUNDS, ""), ("COACHES", len(w.coaches), ""), ("PURSES", _short(max(c.opening for c in clubs)), f"from {_short(min(c.opening for c in clubs))}"), ("TIME PER PICK", f"{w.draft.seconds} SEC", "")])
+    return brand.jpeg(cards.start_card(view))
+
+
+SHORT = (("head", "HEAD"), ("bat", "BATTING"), ("pace", "PACE"), ("spin", "SPIN"), ("field", "FIELDING"), ("mental", "MENTAL"))
+
+
+def staff_picture(session, tour, w):
+    from services.s7 import brand, coach as cards
+    signed = [s for c in w.clubs.values() for s in c.staff]
+    dear = max(signed, key=lambda s: (s.price, s.stars))
+    order = sorted(w.clubs, key=lambda i: (-sum(s.stars for s in w.clubs[i].staff), w.clubs[i].team.name))
+    view = dict(_frame(tour, f"{len(signed)} COACHES"), kinds=SHORT,
+                facts=[("SIGNED", len(signed), ""), ("SPENT", _short(sum(s.price for s in signed)), ""), ("TOP PRICE", brand.latin(dear.name).upper(), _short(dear.price))],
+                rows=[dict(who=_side(session, w, i), left=_short(w.clubs[i].purse), staff={s.kind: (brand.latin(s.name), s.stars) for s in w.clubs[i].staff}) for i in order])
+    return brand.jpeg(cards.staff_card(view))
+
+
+# ── The job ──────────────────────────────────────────────────────────
+
+def _drafts(engine):
+    from models import TournamentCoachDraft
+    d = TournamentCoachDraft.__table__
+    with engine.connect() as db:
+        return [(r.tournament_id, r.rev, r.status, r.ends_at) for r in db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.rev, d.c.status, d.c.ends_at).where(d.c.status != "setup"))]
+
+
+def _look(tournament_id, view):
+    """``view(session, tour, w)`` with the tournament as it is this moment, never from memory."""
+    import database
+    with database.engine.connect() as db:
+        w = C.world(db, tournament_id)
+    return A.Desk._open(tournament_id, lambda session, tour: view(session, tour, w)) if w else None
+
+
+class CoachDesk:
+    """``chats``: where the posts go, as for the posts after a match. Without any, only owners hear of it."""
+
+    def __init__(self, chats=(), private=True, clock=time.monotonic):
+        self.chats, self.private, self.clock = tuple(chats), private, clock
+        self.done, self.wait = {}, {}
+
+    async def look(self, context):
+        """The job. Never raises: the next look tries again."""
+        import database
+        try:
+            drafts = await asyncio.to_thread(_drafts, database.engine)
+        except Exception as exc:
+            logger.warning("Coach drafts could not be looked up (%s).", type(exc).__name__)
+            return
+        for tid, rev, status, ends_at in drafts:
+            try:
+                if status == "live" and ends_at and ends_at <= datetime.utcnow() and await asyncio.to_thread(C.tick, tid):
+                    rev = None
+                if rev is not None and self.done.get(tid) == rev or self.clock() < self.wait.get(tid, 0):
+                    continue
+                told = await self.post(context, tid)
+                if told is None:
+                    self.wait[tid] = self.clock() + AGAIN
+                else:
+                    self.done[tid] = told
+            except Exception:
+                logger.exception("the coach draft of tournament %s could not be told", tid)
+                self.wait[tid] = self.clock() + AGAIN
+
+    async def post(self, context, tid):
+        """Tell what is new. Returns the ``rev`` that everyone now knows, or None to try again."""
+        import database
+        engine, fine = database.engine, True
+        found = await asyncio.to_thread(_look, tid, lambda session, tour, w: (w, tour.announce_chat_id))
+        if not found:
+            return -1
+        w, group = found
+        if w.draft.status == "live" and self.private:
+            fine = await self._owners(context, engine, tid, w)
+        for chat in A._places(self.chats, group):
+            out = await asyncio.to_thread(A._posted, engine, tid, chat)
+            for key, make in self._due(tid, w, out):
+                note = await asyncio.to_thread(A._claim, engine, tid, key, chat, KIND)
+                if note is None:
+                    continue
+                error = None
+                try:
+                    pictures, words, turn = await asyncio.to_thread(make)
+                    await self._send(context, chat, pictures, words, tid, w if turn else None)
+                except Exception as exc:
+                    if not A._maybe_sent(exc):
+                        error, fine = f"{type(exc).__name__}: {exc}", False
+                        logger.error("The coach draft could not be posted to %s (%s).", chat, error)
+                await asyncio.to_thread(A._finish, engine, note, "", (), error)
+        return w.draft.rev if fine else None
+
+    def _due(self, tid, w, out):
+        said = news(w, _last(out))
+        if said:
+            yield _mark(w), lambda: self._make(tid, w, *said)
+        if w.draft.status == "done":
+            for d in w.deals:
+                key = f"hq:coachdeal:{d.id}"
+                if d.what == "sign" and d.turn is None and key not in out and datetime.utcnow() - d.at < WINDOW and w.hired.get(d.coach_id) == d.tournament_team_id:
+                    yield key, lambda d=d: self._deal(tid, w, d)
+
+    @staticmethod
+    def _picture(tid, draw):
+        try:
+            return [A.Desk._open(tid, draw)]
+        except Exception:
+            logger.exception("a coach card could not be drawn")
+            return []       # the words matter more
+
+    def _make(self, tid, w, lines, shown, first, over):
+        live = w.draft.status == "live"
+        pictures = []
+        if first and not shown:
+            pictures = self._picture(tid, lambda session, tour: start_picture(session, tour, w))
+        elif over and w.hired:
+            pictures = self._picture(tid, lambda session, tour: staff_picture(session, tour, w))
+        elif shown and shown[0] in w.clubs:
+            pictures = self._picture(tid, lambda session, tour: signed_picture(session, tour, w, *shown))
+        words = "\n".join(lines[-12:])
+        if live:
+            person = next(iter(club.people(w.clubs[C.on_turn(w)].team)), None)
+            words += "\n\n" + clock(w, person and f'<a href="tg://user?id={person}">Owner</a>')
+        return pictures, words, live
+
+    def _deal(self, tid, w, d):
+        coach = w.coaches[d.coach_id]
+        words = f"✍️ <b>{_team(w, d.tournament_team_id)}</b> sign {_named(coach)}, {C.KINDS[coach.kind][0]}, for {C.money(d.price)}."
+        return self._picture(tid, lambda session, tour: signed_picture(session, tour, w, d.tournament_team_id, coach)), words, False
+
+    async def _send(self, context, chat, pictures, words, tid, w):
+        """``w``: with the buttons of the turn."""
+        import io
+        from telegram import InlineKeyboardMarkup
+        from handlers import stats_coaches
+        from handlers.stats_bot import link_button
+        rows = stats_coaches.turn_rows(w) if w else ()
+        button = link_button(context, SimpleNamespace(type="private" if str(chat).isdigit() else "channel"), "Open the draft" if w else "Coaches in Stats HQ", f"/t/{tid}/coaches")
+        markup = InlineKeyboardMarkup([*rows, *([[button]] if button else [])]) if rows or button else None
+        chat = int(chat) if str(chat).lstrip("-").isdigit() else chat
+        if pictures:
+            await context.bot.send_photo(chat, io.BytesIO(pictures[0]), caption=A._fit(words), parse_mode="HTML", reply_markup=markup)
+        else:
+            await context.bot.send_message(chat, words[:4000], parse_mode="HTML", reply_markup=markup)
+
+    async def _owners(self, context, engine, tid, w):
+        """The people whose turn it is, each once for each turn."""
+        from services.stats_hub import owner_news
+        fine, key = True, f"hq:coachturn:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
+        for person in club.people(w.clubs[C.on_turn(w)].team):
+            if await asyncio.to_thread(owner_news.wants, person) != owner_news.ON:
+                continue
+            note = await asyncio.to_thread(A._claim, engine, tid, key, str(person), PRIVATE)
+            if note is None:
+                continue
+            error = None
+            try:
+                await self._send(context, str(person), [], clock(w), tid, w)
+            except Exception as exc:
+                if owner_news._refused(exc):
+                    error = "They have not started the Stats HQ bot."
+                    await asyncio.to_thread(owner_news._blocked, person)
+                elif not A._maybe_sent(exc):
+                    error, fine = type(exc).__name__, False
+            await asyncio.to_thread(A._finish, engine, note, "", (), error)
+        return fine

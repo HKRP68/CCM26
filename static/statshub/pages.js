@@ -70,7 +70,7 @@
     const t = ov.tournament, view = route.args[0] || "", mine = new Set((HQ.mine || []).map((m) => m.id));
     const knock = ov.fixtures.map(fixture).filter((f) => f.stage && f.stage !== "league" && f.stage !== "group");
     const raced = ov.race && ov.race.rounds.length > 1, rooms = (ov.rooms || []).length > 0;
-    const bar = segments([[T("table"), "Standings", ""], raced && [T("table/race"), "Race", "race"], rooms && [T("table/spirit"), "Dressing rooms", "spirit"], [T("table/nrr"), "Net run rate", "nrr"], (knock.length || t.qualify) && [T("table/playoffs"), "Playoffs", "playoffs"]].filter(Boolean), view, "Table views");
+    const bar = segments([[T("table"), "Standings", ""], raced && [T("table/race"), "Race", "race"], rooms && [T("table/spirit"), "Dressing rooms", "spirit"], ov.coaches && [T("coaches"), "Coaches", "coaches"], [T("table/nrr"), "Net run rate", "nrr"], (knock.length || t.qualify) && [T("table/playoffs"), "Playoffs", "playoffs"]].filter(Boolean), view, "Table views");
     if (view === "spirit" && rooms) return [bar, HQ.club.rooms(ov)];
     if (!ov.table.length) return [bar, empty("No table yet", "It fills in as league matches are played.")];
     if (view === "race" && raced) return [bar, raceView(ov)];
