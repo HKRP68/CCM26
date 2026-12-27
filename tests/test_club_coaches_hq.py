@@ -255,7 +255,7 @@ def test_a_post_someone_else_is_sending_is_looked_at_again(clubs, desk):  # noqa
     C.skip(clubs.tour, clubs.team.id)
     until_mine(clubs)
     w = clubs.now()
-    note = A._claim(database.engine, clubs.tour.id, f"hq:coachturn:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", str(clubs.owner), D.PRIVATE)
+    note = A._claim(database.engine, clubs.tour.id, f"hq:coachturn:{D._born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", str(clubs.owner), D.PRIVATE)
     desk.now()
     assert clubs.tour.id not in desk.done or desk.done[clubs.tour.id] != w.draft.rev
     A._finish(database.engine, note, error="gone")
@@ -287,6 +287,22 @@ def test_a_new_draft_after_switching_off_is_told_from_the_start(clubs, desk):  #
     clubs.start()                                           # at once, so with the numbers the old one had
     (post,), _ = desk.now()
     assert "coach draft is on" in post[1] and "taken back" not in post[1]
+
+
+def test_the_owner_is_told_again_in_a_new_draft_with_the_same_deadline(clubs, desk):  # noqa: F811
+    ends = datetime.utcnow() + timedelta(seconds=80)
+    for again in (False, True):
+        if again:
+            C.from_website(clubs.db, clubs.tour, dict(do="off"))
+            C.open_for(clubs.db, clubs.tour)
+            for n, team in enumerate(clubs.everyone):
+                team.club_purse = (4 - n) * C.CRORE         # so the order is the same too
+            clubs.db.commit()
+        clubs.start()
+        until_mine(clubs)
+        clubs.db.query(Draft).update(dict(ends_at=ends))
+        clubs.db.commit()
+        assert len(desk.now()[1]) == 1
 
 
 def test_both_angry_coaches_can_be_paid_in_a_row(clubs):  # noqa: F811

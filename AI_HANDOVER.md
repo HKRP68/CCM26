@@ -31,10 +31,10 @@ Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script
 
 **Wide run on `1d2e862`:** 96 files, each alone: no failure that `main` doesn't have. Four are not among the 21 below but fail the same way on `main` (`93a7b41`, run in a `git worktree`): `test_bot_menu_commands` (1), `test_match_coaching` (1), `test_match_dynamics` (2). So 25 known failures in 15 files.
 
-**Fourth look (CodeRabbit's answers), fixed:** posts carry the draft's own mark (`coach_desk._born`, from `created_at`) and `rev` starts at 0 again (`first_rev` is gone). Morale is folded again inside the same transaction as undo, settings and off (`_Change.moods`), so both are saved or neither.
+**Fourth look (CodeRabbit's answers), fixed:** posts to the group and to the owner on the clock carry the draft's own mark (`coach_desk._born`, from `created_at`) and `rev` starts at 0 again (`first_rev` is gone). Morale is folded again inside the same transaction as undo, settings and off (`_Change.moods`), so both are saved or neither.
 
 **Deadlock found and fixed:** on PostgreSQL an owner's action and a result saved at the same moment could wait for each other (one held the team and wanted the tournament, the other the reverse), and one was thrown out, sometimes the result. `_Change` now locks the tournament first, then the draft, then teams: keep that order. Checked on PostgreSQL 16 with 8 threads for 35 seconds (three saving and deleting results, three clubs, two admins): 34 deadlocks in 25 seconds before, none after in about 1,250 actions, stored morale right for every team, slowest 0.34 s. The earlier race (owners, clocks, admin) again: nothing wrong. SQLite can't show this. `services/home_ground.py` never locks the tournament, so it isn't affected.
-Each file alone: `test_club_coaches.py` 35 passed, `test_club_coaches_hq.py` 19, and ten related files, all passed.
+Each file alone: `test_club_coaches.py` 35 passed, `test_club_coaches_hq.py` 20, and ten related files, all passed.
 
 **Next step:** merge #708 when the reviews are done (the owner asked for that). Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
 

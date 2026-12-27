@@ -338,7 +338,7 @@ class CoachDesk:
 
     async def _owners(self, context, engine, tid, w):
         """The people whose turn it is, each once for each turn."""
-        fine, key = True, f"hq:coachturn:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
+        fine, key = True, f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
         for person in club.people(w.clubs[C.on_turn(w)].team):
             note, told = await self._mine(engine, tid, key, person)
             fine = fine and told
