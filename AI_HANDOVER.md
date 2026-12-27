@@ -19,7 +19,7 @@
 - Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`, `docs/tournament-team-ownership-and-fixtures.md`.
 - Tests: `tests/test_home_ground_hq.py`, `tests/statshub_ground_ui_test.cjs`, one in `tests/test_dynamics_admin_web.py`; `test_s7_graphics.py` counts one more preview picture.
 
-**Measured** (700 full matches each, same seeds, `tools/pitch_calibration` with the hook): wear 95% lowers a first innings by 9 to 10 runs (5-6%) and the chase win rate by 0 to 3.5 points (one standard error is 1.9). A watered Green pitch: no change in totals.
+**Measured** (700 full matches each, same seeds, `tools/pitch_calibration` with the hook): wear 95% lowers a first innings by about 8 to 10 runs (4-6%: Even 165.5 to 156.2, Dry 155.5 to 145.5, Flat 204.1 to 195.6). The chase win rate moved by -2.4 (Even), +1.2 (Dry) and -3.5 points (Flat); one standard error is 1.9. A watered Green pitch: no change in totals.
 
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed; `tests/test_home_ground_hq.py`: 18 passed; `tests/test_dynamics_admin_web.py`: 9 passed. The 173 test files that touch tournaments, schedules, pitches, simulation, leagues, challenges and Stats HQ, each file alone: 21 failures in 12 files, and the same 21 on `main` (each of the 12 run in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_challenge_league_commands` 1, `test_chase_model` 1, `test_concussion_substitute` 2, `test_event_studio` 1, `test_league_seasons_command` 4, `test_stats_fairness` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2, `test_tournament_summary_card` 2, `test_webapp_tournament` 1. `test_odi_engine_v2` is skipped on both.
 
