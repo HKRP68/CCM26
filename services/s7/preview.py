@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, caps, day, matchday, milestone, playoffs, summary
+from services.s7 import award, board, brand as B, caps, day, lineups, matchday, milestone, playoffs, summary
 
 
 def _sides(sides):
@@ -51,6 +51,20 @@ def matchday_view(sides=(), tournament="CMU Season 7", final=False):
     return dict(a=a, b=b, final=final, title=("PLAYOFFS", "FINAL") if final else ("MATCH DAY", "ROUND 6"), right=("MATCH 24", "20 OVERS"),
                 rows=(dict(place="2ND", line="12 points  ·  6 won, 2 lost  ·  NRR +0.84"), dict(place="11TH", line="6 points  ·  3 won, 5 lost  ·  NRR -0.31")),
                 form=(list("LWWLW"), list("LLWTW")), met=(4, 2, 1), spirit=((78, 66), (41, 58)), spirit_note="DRESSING ROOM", foot=f"{B.latin(tournament)}  ·  Sample Stadium  ·  Dusty pitch")
+
+
+def lineups_view(sides=(), tournament="CMU Season 7"):
+    a, b = _sides(sides)
+    bat, keep, both, bowl = "Batsman", "Wicket Keeper", "All-rounder", "Bowler"
+    man = lambda name, role, rating, marks="": dict(name=name, role=role, rating=rating, overseas="o" in marks, captain="c" in marks)
+    first = [man("Phil Salt", keep, 89, "o"), man("Virat Kohli", bat, 94), man("Devdutt Padikkal", bat, 84), man("Rajat Patidar", bat, 88, "c"), man("Jitesh Sharma", keep, 83), man("Tim David", bat, 87, "o"),
+             man("Krunal Pandya", both, 85), man("Romario Shepherd", both, 84, "o"), man("Bhuvneshwar Kumar", bowl, 87), man("Josh Hazlewood", bowl, 91, "o"), man("Yash Dayal", bowl, 83)]
+    second = [man("Priyansh Arya", bat, 82), man("Prabhsimran Singh", keep, 84), man("Shreyas Iyer", bat, 91, "c"), man("Nehal Wadhera", bat, 80), man("Shashank Singh", bat, 83), man("Marcus Stoinis", both, 87, "o"),
+              man("Azmatullah Omarzai", both, 85, "o"), man("Marco Jansen", both, 86, "o"), man("Arshdeep Singh", bowl, 90), man("Yuzvendra Chahal", bowl, 86), man("Lockie Ferguson", bowl, 87, "o")]
+    impact = ([man("Suyash Sharma", bowl, 80), man("Rasikh Salam", bowl, 77), man("Swapnil Singh", both, 76), man("Jacob Bethell", both, 81, "o"), man("Manoj Bhandage", both, 74)],
+              [man("Harpreet Brar", both, 80), man("Vijaykumar Vyshak", bowl, 79), man("Musheer Khan", both, 74), man("Vishnu Vinod", keep, 75), man("Kyle Jamieson", bowl, 82, "o")])
+    return dict(a=a, b=b, mark=True, tournament=B.latin(tournament, "CMU Season 7").upper(), match="MATCH 24", toss=f"{B.latin(b.name)} won the toss and chose to bowl".upper(), xi=(first, second), impact=impact,
+                foot="  ·  ".join((B.latin(tournament), "Sample Stadium", "Green pitch")))
 
 
 def day_view(sides=(), tournament="CMU Season 7", done=False):
@@ -115,6 +129,7 @@ def cards(sides=(), tournament="CMU Season 7"):
     yield "The day's fixtures", day.draw(day_view(sides, tournament))
     yield "The day's results", day.draw(day_view(sides, tournament, done=True))
     yield "Match day", matchday.draw(matchday_view(sides, tournament))
+    yield "Playing XIs, after the toss", lineups.draw(lineups_view(sides, tournament))
     yield "The final", matchday.draw(matchday_view(sides, tournament, final=True))
     yield "Match summary", summary.draw(summary_view(sides, tournament))
     yield "Milestone", milestone.draw(milestone.moment("century", dict(

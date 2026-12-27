@@ -3260,6 +3260,9 @@ class Tournament(Base):
     # match: light | normal | strong (``tournament_dynamics_config.STRENGTHS``).
     # Tournaments from before the choice stay on light, which is how they were.
     dynamics_strength = Column(String(10), default="normal", server_default="light", nullable=False)
+    # Teams are named ahead of the match (``services.team_sheet``): nobody picks
+    # an XI after the toss, and the Impact Player comes from five named options.
+    team_sheets_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
 
     activated_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
@@ -4017,6 +4020,21 @@ class TournamentMatchDay(Base):
     reminded_at = Column(DateTime, nullable=True)
     closed_posted_at = Column(DateTime, nullable=True)
     overdue_posted_at = Column(DateTime, nullable=True)
+
+
+class TournamentTeamSheet(Base):
+    """The Playing XI and the Impact Player options a team has saved ahead of its
+    matches (``services.team_sheet``). ``plan`` is ``main``, or ``bowl`` for a
+    different eleven when the side bowls first. Stats HQ writes these."""
+    __tablename__ = "tournament_team_sheets"
+
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
+    plan = Column(String(8), primary_key=True)
+    #: ChallengePlayer ids; the XI in batting order.
+    xi_json = Column(Text, nullable=False)
+    impact_json = Column(Text, nullable=False, default="[]")
+    saved_by = Column(BigInteger, nullable=True)
+    saved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class TournamentStrictDay(Base):

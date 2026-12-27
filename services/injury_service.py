@@ -289,7 +289,9 @@ def filter_impact_benches(session, state):
                  .filter(ChallengePlayer.team_id == team_id)
                  .order_by(ChallengePlayer.sort_order, ChallengePlayer.id).all())
         # Preserve snapshotted engine values for valid substitutes.
-        saved = {int(p["roster_id"]): p for p in state.get(f"{side}_bench") or []}
+        options = (state.get("impact_options") or {}).get(str(uid))
+        spare = (state.get("squad_reserves") or {}).get(str(uid)) or []
+        saved = {int(p["roster_id"]): p for p in [*spare, *(state.get(f"{side}_bench") or [])]}
         pool = [dict(saved[p.id]) if p.id in saved else cipl_match.cp_to_player_dict(p)
                 for p in squad if p.id not in xi_ids]
         if (isinstance(medical_pool, list)
@@ -299,8 +301,14 @@ def filter_impact_benches(session, state):
                     if int(p["roster_id"]) in squad_ids and int(p["roster_id"]) not in xi_ids]
         hurt_ids, _rows = unavailable_for_team(session, tour, team_id)
         candidate = dict(state, **{f"{side}_bench": pool})
-        benches[f"{side}_bench"] = [p for p in impact_player.cipl_bench_for(candidate, side)
-                                    if int(p["roster_id"]) not in hurt_ids]
+        fit = [p for p in impact_player.cipl_bench_for(candidate, side)
+               if int(p["roster_id"]) not in hurt_ids]
+        # A team named ahead of the match has its Impact options; the rest of
+        # the squad is kept apart for a concussion.
+        if options is not None:
+            state.setdefault("squad_reserves", {})[str(uid)] = [p for p in fit if int(p["roster_id"]) not in options]
+            fit = [p for p in fit if int(p["roster_id"]) in options]
+        benches[f"{side}_bench"] = fit
     state.update(benches)
     state["tournament_team_by_user"] = mapping
 

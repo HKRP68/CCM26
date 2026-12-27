@@ -1070,6 +1070,7 @@ def _migrate_add_columns():
     # tournament reads exactly as it did before (dynamics_enabled FALSE).
     _try_add("tournaments", "dynamics_enabled", "BOOLEAN DEFAULT FALSE NOT NULL")
     _try_add("tournaments", "dynamics_strength", "VARCHAR(10) DEFAULT 'light' NOT NULL")
+    _try_add("tournaments", "team_sheets_enabled", "BOOLEAN DEFAULT TRUE NOT NULL")
     _try_add("tournament_teams", "morale", "INTEGER DEFAULT 50 NOT NULL")
     _try_add("tournament_teams", "unity", "INTEGER DEFAULT 50 NOT NULL")
     _try_add("tournament_teams", "campaign_momentum", "INTEGER DEFAULT 0 NOT NULL")

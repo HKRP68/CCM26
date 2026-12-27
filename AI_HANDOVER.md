@@ -1,3 +1,22 @@
+## 2026-12-27 — Playing XI saved before the match, five Impact options, Playing XI picture (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** a team sets its Playing XI any time before the match with five Impact Player options; the Impact Player can only be one of the five; after the toss a Playing XI graphic and no selection.
+
+**Completed**
+1. `services/team_sheet.py`: storage, rules, stand-ins for the injured, best XI. Table `tournament_team_sheets`, switch `Tournament.team_sheets_enabled` (on for every tournament, also existing ones).
+2. The match (`handlers/named_teams.py`): the toss message says whose team is saved, with a button to Stats HQ; after the toss both teams go on by themselves, the picture is posted, then Match Ready. Impact Player only from the five, also after a restart and on a new injury. A concussion may still bring on anyone of the squad.
+3. The picture `services/s7/lineups.py`, in the Graphics page preview.
+
+**Pending:** the editor in the Stats HQ Mini App and `/teamsheet`, a line in the owners' messages, the switch and a list on the website, docs.
+
+**Modified files:** `models.py`, `database.py`, `league_season_service.py` (switch carried to the next season), `handlers/challenge.py` (`_send_toss_prompt`, `_after_toss_decided`, `_send_match_ready` split out, `/change` closed), `handlers/cipl_play.py` (`build_bench_from_draft`, `keep_impact_options`, toss wording), `services/injury_service.py` (`filter_impact_benches` keeps the five), `services/concussion_substitute.py` (`_squad`), `services/tournament_controlled_sim.py` (simulated matches use the saved team), `services/s7/preview.py`, `tests/test_team_sheet.py` (new), `tests/test_s7_graphics.py` (one more preview picture).
+
+**Traps:** the picker after the toss stays for friendlies, bot matches, drafts and super overs, and in a tournament when Stats HQ is not running and a side has saved nothing. `state["impact_options"]` and `state["squad_reserves"]` are keyed by user id.
+
+**Tests:** `test_team_sheet` 35 pass. A baseline of 18 match, Impact, injury and graphics files was taken first; the same failures after, none new.
+
+**Exact next step:** `GET`/`POST /api/me/team/<tournament>/<team>` in `services/stats_hub/web.py`, then the page in `static/statshub`.
+
 ## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`)
 
 **Asked for:** nothing of the dressing room in the main bot's Mini App; put it in Stats HQ; Stats HQ Mini App in the CMU Season 7 look; team owners get told about their progress in the tournament and about morale, unity, fans and captains. Not merged, no pull request yet.
