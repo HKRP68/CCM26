@@ -656,10 +656,37 @@ def test_an_admin_can_start_without_last_season(next_season):
         C.remove_coach(tour, kept)
     C.close(s.db, tour)
     s.db.commit()
+    C.settings(s.tour, grant=12 * CR, seconds=45, purses={})
     C.from_website(s.db, tour, {"do": "on", "fresh": "1"})
     s.db.commit()
     w = s.then()
-    assert not w.hired and not w.deals and len(w.coaches) == 81 and w.draft.grant == C.GRANT
+    assert not w.hired and not w.deals and len(w.coaches) == 81 and (w.draft.grant, w.draft.seconds) == (C.GRANT, C.SECONDS) == (10 * CR, 90)     # as the website says
+
+
+def test_a_sponsor_can_not_be_changed_while_the_first_match_is_on(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    C.sign_sponsor(s.tour, s.team.id, "safe")
+    tour, (alpha, bravo) = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    s.db.add(F(tournament_id=tour.id, team1_id=bravo.id, team2_id=alpha.id, status="live"))
+    s.db.commit()
+    assert C.desk(s.db, tour, alpha)["mine"]["offers"] == [] and not s.then().clubs[alpha.id].form
+    with pytest.raises(C.Refused, match="for this season"):
+        C.sign_sponsor(tour, alpha.id, "win")
+    assert C.sign_sponsor(tour, bravo.id, "win")                                         # had none: from now on, as before
+
+
+def test_last_season_is_read_behind_its_lock(next_season, monkeypatch):
+    s, order, real = next_season, [], C.world
+    s.draft("Stephen Fleming")
+    tour, _teams = s.go("Alpha", "Bravo")
+    from sqlalchemy.orm import Query
+    lock = Query.with_for_update
+    monkeypatch.setattr(Query, "with_for_update", lambda q, *a, **k: (order.append("lock"), lock(q, *a, **k))[1])
+    monkeypatch.setattr(C, "world", lambda *a: (order.append("read"), real(*a))[1])
+    C.open_for(s.db, tour)
+    assert order[:2] == ["lock", "read"]
 
 
 def test_a_league_without_coaches_stays_without(next_season):

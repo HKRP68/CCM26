@@ -153,9 +153,9 @@ Only in tournaments where an admin turned on **Clubs and coaches** (the tourname
 - **The next season**: when League Seasons creates the next tournament, or an admin turns this on in it, each club that is back keeps the coaches and the shirt sponsor it had at the end of last season. The coaches cost nothing to keep and get the same fee for a home match. A fee a club still owes comes along: that coach is angry until he is paid. The list of coaches, the extra money and the seconds for a pick are last season's too.
   - New again: the purse (what the new player auction left, plus the extra), the ticket price, targets, crowds and wins.
   - The draft fills only the free places. Before it starts, an owner can let a coach go to make room, or pay one.
-  - An owner can change a sponsor that stayed until the club's first match.
+  - An owner can change a sponsor that stayed until the club's first match begins.
   - A club is recognised by its team in the league, by the link an admin set in the player auction (also under a new name), or by its name. A new team starts without coaches, and the coaches of a team that is gone are free.
-  - The website can also start a season with no coaches from the last one: turn it off, then "Turn on, and every club starts without coaches".
+  - The website can also start a season with nothing from the last one: turn it off, then "Start fresh". Then there are no coaches, sponsors or unpaid fees from last season, the standard list of coaches, 10 crore extra for every club and 90 seconds for a pick.
 
 ### Your Playing XI before the match
 

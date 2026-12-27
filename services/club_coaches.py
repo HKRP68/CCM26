@@ -97,7 +97,7 @@ def fold(opening, events, team_id=0):
     """A club after ``events``, in order: ``("sign", coach, price, fee)``, ``("go", id)``, ``("pay", id)``,
     ``("ticket", price)``, ``("sponsor", key[, name])``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
     playoff, final, counts. ``team_id``: whose sponsors they are."""
-    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={})
+    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={}, on_now=False)
 
     def move(at, what, amount, **more):
         club.purse += amount
@@ -213,8 +213,10 @@ def world(db, tour_id):
     coaches = {c.id: c for c in db.execute(select(t.coach).where(of(t.coach)).order_by(t.coach.c.stars.desc(), t.coach.c.id))}
     deals = db.execute(select(t.deal).where(of(t.deal)).order_by(t.deal.c.at, t.deal.c.id)).all()
     m = t.match
-    games = db.execute(select(m.c.id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at)
-                       .where(of(m), m.c.status == "completed").order_by(m.c.completed_at, m.c.id)).all()
+    games = db.execute(select(m.c.id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at, m.c.status)
+                       .where(of(m), m.c.status.in_(("completed", "live"))).order_by(m.c.completed_at, m.c.id)).all()
+    on_now = {i for g in games if g.status == "live" for i in (g.team1_id, g.team2_id)}
+    games = [g for g in games if g.status == "completed"]
     events, taken = {team.id: [] for team in teams}, {}
     for d in deals:
         if d.tournament_team_id not in events:
@@ -244,7 +246,7 @@ def world(db, tour_id):
     for team in teams:
         rows = sorted(events[team.id], key=lambda e: e[:2])     # stable: deals of one moment stay in order
         clubs[team.id] = club = fold((team.club_purse or 0) + draft.grant, [(at, *rest) for at, _rank, *rest in rows], team.id)
-        club.team, club.opening = team, (team.club_purse or 0) + draft.grant
+        club.team, club.opening, club.on_now = team, (team.club_purse or 0) + draft.grant, team.id in on_now
     hired = {c.id: team_id for team_id, club in clubs.items() for c in club.staff}
     return SimpleNamespace(draft=draft, coaches=coaches, clubs=clubs, hired=hired, deals=deals, order=json.loads(draft.order_json or "[]"), log=json.loads(draft.log_json or "[]"))
 
@@ -386,10 +388,12 @@ def last_season(session, tour):
 def open_for(session, tour, *, grant=None, seconds=None, fresh=False):
     """Switch it on: the catalogue, and what each club had left. Coaches and sponsors of last season stay
     with their club, unless ``fresh``. Returns ``(coaches, sponsors)`` that stayed. The caller commits."""
-    from models import TournamentCoach, TournamentCoachDraft, TournamentTeam
+    from models import Tournament, TournamentCoach, TournamentCoachDraft, TournamentTeam
     if draft_of(session, tour.id) is not None:
         raise Refused("Coaches are on already.")
     before, now, stayed = None if fresh else last_season(session, tour), datetime.utcnow(), (0, 0)
+    if before:      # its deals and results of one moment: whoever changes them waits for this lock
+        session.query(Tournament.id).filter_by(id=before.id).with_for_update().first()
     was = world(session, before.id) if before else None
     grant = grant if grant is not None else was.draft.grant if was else GRANT
     seconds = seconds if seconds is not None else was.draft.seconds if was else SECONDS

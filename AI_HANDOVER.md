@@ -15,11 +15,13 @@ Deals made before the draft get a turn below zero, so `undo` still works after t
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file alone, all 46 files that touch clubs, dynamics, seasons, Stats HQ or the tournament page: 906 passed, 5 failed (`test_bot_menu_commands` 1, `test_league_seasons_command` 4), all in the known list below, which fails on `main` too. Before the change the four closest files passed (89). On PostgreSQL 16: a season with a draft and sponsors, the next one, letting go, its draft, switching off. Stats HQ looked at in Chromium at 390 px and the website section at 1000 px, with a made-up season.
 **Not tried:** real Telegram, the production database.
 
+**Review of #709:** Codex found nothing. CodeRabbit: "Start fresh" on the website now says everything it resets; `open_for` locks last season's tournament before it reads it (one moment for deals and results); a sponsor that stayed can't be changed while the club's first match is live (`club.on_now`). Two more tests, both fail on the code before; the ten closest files pass (233) and the PostgreSQL run was repeated.
+
 **Known, by design:** if last season's tournament was deleted, nothing carries over. A club that keeps all six coaches has nothing to draft and keeps its 10 crore; lower "Extra for every club" on the website if that is too much. If every club is full, the draft ends at once without a post. The guide video doesn't show this.
 
-**Pending:** pull request #709 is open and watched; the owner has not said to merge it. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
+**Pending:** nothing here. The owner said to fix what CodeRabbit finds on pull request #709 and then merge it. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
 
-**Exact next step:** answer the review and checks on #709, and merge only when the owner says so. After the merge deploy the main bot and website first, then Stats HQ.
+**Exact next step:** merge #709 if it is still open, then deploy the main bot and website first, then Stats HQ.
 
 ## 2026-12-27 — Guide video for team owners (no code changed)
 

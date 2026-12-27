@@ -41,8 +41,8 @@ def sponsor(team_id, key, name=None):
 
 
 def may_sign(club):
-    """One sponsor for a season. One that stayed from last season can be changed until the first match."""
-    return club.sponsor is None or bool(club.sponsor.get("kept")) and not club.form
+    """One sponsor for a season. One that stayed from last season can be changed until the first match begins."""
+    return club.sponsor is None or bool(club.sponsor.get("kept")) and not club.form and not club.on_now
 
 
 def pays(deal, res, first_playoff):
