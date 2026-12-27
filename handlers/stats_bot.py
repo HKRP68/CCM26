@@ -22,6 +22,7 @@ BOT_COMMANDS = [
     ("fixtures", "Matches still to play"), ("results", "Latest results"), ("leaders", "Top players, or one stat"),
     ("myclub", "Your team: place, dressing room, next match"), ("spirit", "Morale, unity and captains of every team"),
     ("teamsheet", "Your Playing XI and Impact options for the next match"), ("ground", "Your three home pitches: wear, next match, groundstaff"),
+    ("coaches", "Your club's coaches and purse, and the coach draft"),
     ("teamnews", "Private messages about your team: on or off"),
     ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players, teams or managers side by side"),
     ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
@@ -793,10 +794,10 @@ async def start(update, context):
         from handlers.stats_commands import ask
         await ask(update, context, asked.lower(), words)
         return
-    if (context.args or [""])[0] in ("teamnews", "teamsheet", "ground"):  # buttons in a group: under a table, and at the toss
-        from handlers import stats_club
+    if (context.args or [""])[0] in ("teamnews", "teamsheet", "ground", "coaches"):  # buttons in a group: under a table, and at the toss
+        from handlers import stats_club, stats_coaches
         asked, context.args = context.args[0], []
-        await getattr(stats_club, asked)(update, context)
+        await getattr(stats_coaches if asked == "coaches" else stats_club, asked)(update, context)
         return
     path = path_for((context.args or [""])[0])
     if path:
@@ -854,6 +855,9 @@ def opened(session, path):
         card = (match_card if name == "m" else team_card)(session, tour, value)
     elif name == "table":
         card = table_card(session, tour)
+    elif name == "coaches":
+        from handlers.stats_coaches import coaches_card
+        card = coaches_card(session, tour)[0]
     else:
         card = Card(tour.name, path).text("Your page is ready.")
     if card is not None:
@@ -898,7 +902,8 @@ def register(application):
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))
-    from handlers import stats_club, stats_commands, stats_reports
+    from handlers import stats_club, stats_coaches, stats_commands, stats_reports
     stats_club.register(application)
+    stats_coaches.register(application)
     stats_reports.register(application)
     stats_commands.register(application)

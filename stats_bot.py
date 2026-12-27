@@ -324,6 +324,9 @@ async def _post_init(application):
         application.job_queue.run_repeating(Letters().look, interval=EVERY, first=15, name="owner_news",
                                             job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
         logger.info("Team owners get a private message after each match.")
+    from services.stats_hub import coach_desk
+    application.job_queue.run_repeating(coach_desk.CoachDesk(data.get("stats_post_chats") or (), private=bool(data.get("stats_owner_news"))).look, interval=coach_desk.EVERY, first=5, name="coach_draft",
+                                        job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=30))
     if data.get("stats_draft_chats"):
         from services.stats_hub import draft_posts
         application.job_queue.run_repeating(draft_posts.DraftDesk(data["stats_draft_chats"]).look, interval=draft_posts.EVERY, first=20, name="draft_posts",

@@ -46,6 +46,8 @@ DEFAULTS = {
         # Hard ceiling on the NET effective-skill delta for any single player on
         # any single skill, summed across every new modifier (captain role bonus
         # + small-team factors + the rating-equivalent of the captaincy hook).
+        # Batting and bowling only: a Fielding Coach's points of fielding are on
+        # another scale (18 of them win about 1 match in 100 more).
         "combined_cap": 2.0,
         # Fixed Captain Role Bonus (Section 4). Not from CPI; never persisted.
         "captain_bonus": {
@@ -73,6 +75,8 @@ DEFAULTS = {
         "crowd_max": 0.0,
         "crowd_full_at": 40000,
         "talk": 0.0,
+        # How much of ``services.club_coaches.POWER`` a club's coaches are worth.
+        "coaches": 0.5,
     },
 
     # ── Team talks: the captain's one choice before a match ──────────────────
@@ -266,9 +270,9 @@ DEFAULTS = {
 STRENGTHS = {
     "light": {},
     "normal": {"combined_cap": 4.0, "small_team_max": 2.0, "captaincy_band": 0.08,
-               "captaincy_cpi_weight": 0.8, "crowd_max": 0.6, "talk": 1.0},
+               "captaincy_cpi_weight": 0.8, "crowd_max": 0.6, "talk": 1.0, "coaches": 1.0},
     "strong": {"combined_cap": 6.0, "small_team_max": 3.5, "captaincy_band": 0.12,
-               "captaincy_cpi_weight": 0.8, "crowd_max": 1.0, "talk": 1.5},
+               "captaincy_cpi_weight": 0.8, "crowd_max": 1.0, "talk": 1.5, "coaches": 1.5},
 }
 
 

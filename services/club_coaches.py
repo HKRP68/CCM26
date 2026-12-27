@@ -1,0 +1,896 @@
+"""Clubs with a purse, and the coaches they hire.
+
+An admin switches it on for a tournament. Every club then has what the player
+auction left it plus the same grant, and picks coaches in a draft: Head Coaches
+first, then one of each other kind. A coach costs a price once and a fee after
+every home match. Home matches bring ticket money, every match TV money.
+
+A club that can't pay a fee has an angry coach: he helps no more and unsettles
+the team. When his next fee can't be paid either he leaves, and any club can
+sign him. ``power`` is all the coaches do in a match; it goes into the frozen
+snapshot of ``tournament_dynamics`` and stays inside its limit.
+
+Only what clubs do is kept (``TournamentClubDeal``). Purses, unpaid fees and who
+has left are worked out from that and the completed matches, so taking a result
+back also takes its money back. Money is in whole rupees.
+
+Every change locks the tournament's draft row and reads again behind that lock,
+so two clubs can't sign the same coach. Stats HQ can't write through a session,
+so changes go through the engine.
+"""
+from datetime import datetime, timedelta
+import json
+import random
+from types import SimpleNamespace
+
+from sqlalchemy import select
+
+from services import club_business as Biz
+
+from services.team_sheet import Refused, _still_theirs
+
+LAKH, CRORE = 100_000, 10_000_000
+GRANT = 10 * CRORE
+SECONDS = 90
+SEATS, TV = 40_000, 3 * LAKH
+TICKETS = (50, 75, 100, 125, 150, 200)
+KINDS = {
+    "head": ("Head Coach", "A small lift for the whole team."),
+    "bat": ("Batting Coach", "Better batting for batters and all-rounders."),
+    "pace": ("Pace Coach", "Better bowling for the fast bowlers."),
+    "spin": ("Spin Coach", "Better bowling for the spinners."),
+    "field": ("Fielding Coach", "Fewer dropped catches and misfields."),
+    "mental": ("Mental Coach", "Calmer under pressure. A defeat hurts morale less."),
+}
+ROUNDS = len(KINDS)
+#: By stars: (price, fee) of a Head Coach and of the others.
+PRICES = {"head": ((150, 9), (250, 15), (400, 21))}
+OTHERS = ((50, 4), (100, 7), (200, 10))
+NAMES = {
+    "head": ("Chandrakant Pandit, Kumar Sangakkara, Andrew McDonald, Phil Simmons, Mickey Arthur, Hemang Badani",
+             "Gautam Gambhir, Tom Moody, Brendon McCullum, Daniel Vettori, Justin Langer, Trevor Bayliss, Ravi Shastri",
+             "Stephen Fleming, Ricky Ponting, Andy Flower, Ashish Nehra, Mahela Jayawardene, Rahul Dravid, Gary Kirsten"),
+    "bat": ("Pravin Amre, Michael Di Venuto, Sitanshu Kotak, Neil McKenzie, Ashwell Prince",
+            "Dinesh Karthik, Sanjay Bangar, Abhishek Nayar, Marcus Trescothick, Mohammad Yousuf",
+            "Michael Hussey, Jacques Kallis, Vikram Rathour, Lance Klusener, Kieron Pollard"),
+    "pace": ("Ottis Gibson, Chaminda Vaas, James Franklin, Lakshmipathy Balaji, Eric Simons",
+             "Waqar Younis, Morne Morkel, Shane Bond, Courtney Walsh, Dwayne Bravo",
+             "Dale Steyn, Lasith Malinga, Allan Donald, Zaheer Khan, Bharat Arun"),
+    "spin": ("Narendra Hirwani, Jeetan Patel, Ramesh Powar, John Davison",
+             "Rangana Herath, Sairaj Bahutule, Sunil Joshi, Sridharan Sriram",
+             "Muttiah Muralitharan, Anil Kumble, Saqlain Mushtaq, Mushtaq Ahmed"),
+    "field": ("Biju George, Richard Halsall, Mike Young, Carl Hopkinson",
+              "Ryan ten Doeschate, James Pamment, Trevor Penney, Steve Rixon",
+              "Jonty Rhodes, R. Sridhar, T. Dilip, Mohammad Kaif"),
+    "mental": ("Steve Bull, Mark Bawden", "Jeremy Snape, Rudi Webster, Sandy Gordon", "Paddy Upton, Mike Horn"),
+}
+WISHES = 30
+LATE = timedelta(seconds=60)    # a pick the bot slept through starts again
+QUICK = 20                      # seconds for a club that let its last pick run out
+UNPAID, LEFT = -5.0, -8.0       # morale
+
+
+def money(rupees):
+    """"4 Cr", "24.6 lakh"."""
+    sign, value = "-" if rupees < 0 else "", abs(rupees)
+    size, unit = (CRORE, "Cr") if value >= CRORE else (LAKH, "lakh")
+    return f"{sign}{value / size:.2f}".rstrip("0").rstrip(".") + f" {unit}"
+
+
+def cost(kind, stars):
+    price, fee = PRICES.get(kind, OTHERS)[stars - 1]
+    return price * LAKH, fee * LAKH
+
+
+# ── A club's money, without a database ───────────────────────────────
+
+def crowd(form, ticket, playoff=False):
+    """Who comes to a home match. ``form``: wins less losses in the last five."""
+    share = .625 + .03 * form + (.15 if playoff else 0) - .5 * (ticket / 100 - 1)
+    return round(SEATS * max(.1, min(1.0, share)))
+
+
+def fold(opening, events, team_id=0):
+    """A club after ``events``, in order: ``("sign", coach, price, fee)``, ``("go", id)``, ``("pay", id)``,
+    ``("ticket", price)``, ``("sponsor", key)`` or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
+    playoff, final, counts. ``team_id``: whose sponsors they are."""
+    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={})
+
+    def move(at, what, amount, **more):
+        club.purse += amount
+        club.book.append(dict(at=at, what=what, amount=amount, purse=club.purse, **more))
+
+    def drop(c):
+        club.staff.remove(c)
+    for at, what, *given in events:
+        held = {c.id: c for c in club.staff}
+        if what == "sign":
+            coach, price, fee = given
+            if coach.id in held:        # he had left and come back, and the result that made him leave was taken back
+                continue
+            for other in [c for c in club.staff if c.kind == coach.kind]:       # the same, and someone else had replaced him
+                drop(other)
+            club.staff.append(SimpleNamespace(id=coach.id, name=coach.name, kind=coach.kind, stars=coach.stars, price=price, fee=fee, owed=0, since=at))
+            move(at, "sign", -price, coach=coach.name)
+        elif what == "taken" and given[0] in held:      # signed elsewhere since: only after a result was taken back
+            drop(held[given[0]])
+        elif what == "go" and given[0] in held:
+            c = held[given[0]]
+            move(at, "go", -min(max(0, club.purse), c.owed or c.fee), coach=c.name)
+            drop(c)
+        elif what == "pay" and given[0] in held and 0 < held[given[0]].owed <= club.purse:
+            c = held[given[0]]
+            move(at, "pay", -c.owed, coach=c.name)
+            c.owed = 0
+        elif what == "ticket":
+            club.ticket = given[0]
+        elif what == "sponsor" and club.sponsor is None:
+            club.sponsor = Biz.sponsor(team_id, given[0])
+        elif what == "match":
+            game = given[0]
+            calm = max((c.stars for c in club.staff if c.kind == "mental" and not c.owed), default=0)
+            club.shaken, mood = [], 0.0
+            unpaid, left = [], []
+            if game.counts:
+                came = crowd(sum(club.form[-5:]), club.ticket, game.playoff) if game.home else None
+                if came is not None:
+                    club.gate = dict(match=game.id, crowd=came, ticket=club.ticket, income=came * club.ticket)
+                    club.crowds.append(came)
+                    move(at, "tickets", came * club.ticket, match=game.id, crowd=came, ticket=club.ticket)
+                move(at, "tv", TV, match=game.id)
+                first = game.playoff and not club.marks.get("playoffs")
+                if club.sponsor:
+                    move(at, "sponsor", Biz.pays(club.sponsor, game.res, first), match=game.id, name=club.sponsor["name"])
+                Biz.count(club.marks, game.res, game.home, came, game.playoff, game.final)
+                for target in Biz.TARGETS:
+                    if target.key not in club.done and club.marks[target.key] >= target.need:
+                        club.done[target.key] = game.id
+                        move(at, "target", target.bonus, match=game.id, name=target.title)
+                for c in sorted(club.staff, key=lambda c: c.kind != "head") if game.home else ():
+                    if club.purse >= c.owed + c.fee:
+                        move(at, "fee", -c.owed - c.fee, match=game.id, coach=c.name)
+                        c.owed = 0
+                    elif c.owed:
+                        left.append(c.name)
+                        drop(c)
+                    else:
+                        c.owed = c.fee
+                        unpaid.append(c.name)
+                club.shaken, mood = left, UNPAID * len(unpaid) + LEFT * len(left)
+            club.form.append(game.res)
+            club.games[game.id] = dict(unpaid=unpaid, left=left, mood=mood, calm=1 - .12 * calm)
+    return club
+
+
+# ── What they do in a match ──────────────────────────────────────────
+
+#: Rating points for each star, on "normal". ``field``: points of fielding, ``mental``: lean of the captaincy band.
+#: Measured with ``tools/dynamics_impact.py``.
+POWER = {"head": .35, "bat": .5, "pace": .8, "spin": .8, "field": 6, "mental": .3}
+#: Catches and stops save the bowlers runs: their points for each point of fielding.
+SAVES = 1 / 15
+ANGRY, SHAKEN = .5, .8          # what an unpaid coach costs every player, and one who just left
+
+
+def power(club):
+    """``{head, bat, pace, spin, field, mental, trouble}`` for the match snapshot, or None without coaches."""
+    out = {c.kind: POWER[c.kind] * c.stars for c in club.staff if not c.owed}
+    trouble = ANGRY * sum(1 for c in club.staff if c.owed) + SHAKEN * len(club.shaken)
+    return dict(out, trouble=trouble) if out or trouble else None
+
+
+# ── Reading a tournament ─────────────────────────────────────────────
+
+def _tables():
+    from models import TournamentClubDeal, TournamentCoach, TournamentCoachDraft, TournamentMatch, TournamentTeam
+    return SimpleNamespace(draft=TournamentCoachDraft.__table__, coach=TournamentCoach.__table__, deal=TournamentClubDeal.__table__,
+                           team=TournamentTeam.__table__, match=TournamentMatch.__table__)
+
+
+def draft_of(db, tour_id):
+    d = _tables().draft
+    return db.execute(select(d).where(d.c.tournament_id == int(tour_id))).first()
+
+
+def on(db, tour):
+    return tour is not None and draft_of(db, tour.id) is not None
+
+
+def world(db, tour_id):
+    """Everything of one tournament, or None where clubs have no purse. ``db``: a session or a connection."""
+    t, draft = _tables(), draft_of(db, tour_id)
+    if draft is None:
+        return None
+    of = lambda table: table.c.tournament_id == draft.tournament_id
+    teams = db.execute(select(t.team.c.id, t.team.c.name, t.team.c.short_name, t.team.c.club_purse, t.team.c.owner_tg_id, t.team.c.user_tg_id, t.team.c.co_owner_ids_json,
+                              t.team.c.coach_wishes_json).where(of(t.team)).order_by(t.team.c.sort_order, t.team.c.id)).all()
+    coaches = {c.id: c for c in db.execute(select(t.coach).where(of(t.coach)).order_by(t.coach.c.stars.desc(), t.coach.c.id))}
+    deals = db.execute(select(t.deal).where(of(t.deal)).order_by(t.deal.c.at, t.deal.c.id)).all()
+    m = t.match
+    games = db.execute(select(m.c.id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at)
+                       .where(of(m), m.c.status == "completed").order_by(m.c.completed_at, m.c.id)).all()
+    events, taken = {team.id: [] for team in teams}, {}
+    for d in deals:
+        if d.tournament_team_id not in events:
+            continue
+        if d.what == "sign":
+            coach = coaches.get(d.coach_id)
+            if coach is None:
+                continue
+            for other in {taken.get(d.coach_id)} - {None, d.tournament_team_id}:
+                events[other].append((d.at, 0, "taken", d.coach_id))
+            taken[d.coach_id] = d.tournament_team_id
+            given = ("sign", coach, d.price, d.fee)
+        else:
+            given = (d.what, d.price if d.what == "ticket" else Biz.OFFERS[d.price].key if d.what == "sponsor" else d.coach_id)
+        events[d.tournament_team_id].append((d.at, 0, *given))
+    for g in games:
+        for team in {g.team1_id, g.team2_id} & set(events):
+            at = g.completed_at or draft.created_at
+            events[team].append((at, 1, "match", SimpleNamespace(
+                id=g.id, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
+                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
+    clubs = {}
+    for team in teams:
+        rows = sorted(events[team.id], key=lambda e: e[:2])     # stable: deals of one moment stay in order
+        clubs[team.id] = club = fold((team.club_purse or 0) + draft.grant, [(at, *rest) for at, _rank, *rest in rows], team.id)
+        club.team, club.opening = team, (team.club_purse or 0) + draft.grant
+    hired = {c.id: team_id for team_id, club in clubs.items() for c in club.staff}
+    return SimpleNamespace(draft=draft, coaches=coaches, clubs=clubs, hired=hired, deals=deals, order=json.loads(draft.order_json or "[]"), log=json.loads(draft.log_json or "[]"))
+
+
+def free(w, kind=None):
+    return [c for c in w.coaches.values() if c.id not in w.hired and kind in (None, c.kind)]
+
+
+def options(w, team_id):
+    """The coaches a club may sign now: a Head Coach first, one of each kind, none it can't afford."""
+    club = w.clubs[team_id]
+    have = {c.kind for c in club.staff}
+    can = [c for c in free(w) if c.kind not in have and c.price <= club.purse]
+    heads = [c for c in can if c.kind == "head"]
+    return heads or can
+
+
+def _place(w, turn=None):
+    """Whose place in the order it is. Every round goes the other way round."""
+    n = len(w.order)
+    turn = w.draft.turn if turn is None else turn
+    if not n or turn >= n * ROUNDS:
+        return None
+    lap, place = divmod(turn, n)
+    return w.order[place if lap % 2 == 0 else n - 1 - place]
+
+
+def on_turn(w, turn=None):
+    """The club whose pick it is. None after the last pick, and for a team that was removed: ``tick`` moves on."""
+    team_id = _place(w, turn)
+    return team_id if team_id in w.clubs else None
+
+
+def _run_by(team):
+    from services.stats_hub.club import people
+    return people(team)
+
+
+# ── Changing it ──────────────────────────────────────────────────────
+
+class _Change:
+    """One transaction behind the tournament's lock. ``w`` is the tournament as it is now."""
+
+    def __init__(self, tour_id):
+        self.tour_id = int(tour_id)
+
+    def __enter__(self):
+        import database
+        from models import Tournament
+        d = _tables().draft
+        self.begun = database.engine.begin()
+        self.db = self.begun.__enter__()
+        try:
+            # The tournament first, as recording a result does: the other way round the two wait for each other.
+            self.db.execute(select(Tournament.id).where(Tournament.id == self.tour_id).with_for_update()).first()
+            self.db.execute(select(d.c.tournament_id).where(d.c.tournament_id == self.tour_id).with_for_update()).first()
+            self.look()
+            if self.w is None:
+                raise Refused("This tournament doesn't use club purses and coaches.")
+        except BaseException as exc:
+            self.begun.__exit__(type(exc), exc, exc.__traceback__)
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        return self.begun.__exit__(*exc)
+
+    def look(self):
+        self.w = world(self.db, self.tour_id)
+
+    def set(self, **values):
+        d = _tables().draft
+        self.db.execute(d.update().where(d.c.tournament_id == self.tour_id).values(rev=d.c.rev + 1, **values))
+        self.look()
+
+    def deal(self, team_id, what, **values):
+        self.db.execute(_tables().deal.insert().values(tournament_id=self.tour_id, tournament_team_id=team_id, what=what, at=datetime.utcnow(), **values))
+
+    def moods(self, off=False):
+        """Fees that count as paid now, or coaches that never came, change what earlier matches did
+        to morale: fold it again, saved together with the change itself."""
+        from sqlalchemy.orm import Session
+        from services import tournament_dynamics
+        with Session(bind=self.db, join_transaction_mode="rollback_only") as session:
+            tournament_dynamics.refresh_morale(session, self.tour_id, off)
+            session.commit()        # into this transaction, which goes on
+
+
+def _team(c, team_id, only):
+    club = c.w.clubs.get(int(team_id))
+    if club is None:
+        raise Refused("That team isn't in this tournament.")
+    _still_theirs(c.db, int(team_id), only)
+    if only is not None:
+        from models import Tournament
+        T = Tournament.__table__
+        if c.db.execute(select(T.c.status).where(T.c.id == c.tour_id)).scalar() == "completed":
+            raise Refused("This tournament is over, and so is the club's season.")
+    return club
+
+
+def _coach(c, coach_id):
+    found = c.w.coaches.get(int(coach_id)) if str(coach_id).isdigit() else None
+    if found is None:
+        raise Refused("That coach isn't in this tournament.")
+    return found
+
+
+def _why_not(w, team_id, coach):
+    """Why this club can't sign him, or None."""
+    if coach.id in options_ids(w, team_id):
+        return None
+    club, name = w.clubs[team_id], KINDS[coach.kind][0]
+    if coach.id in w.hired:
+        return f"{coach.name} is with {w.clubs[w.hired[coach.id]].team.name}."
+    if any(c.kind == coach.kind for c in club.staff):
+        return f"You already have a {name}."
+    if coach.price > club.purse:
+        return f"{coach.name} costs {money(coach.price)} and you have {money(club.purse)}."
+    return "Sign your Head Coach first."
+
+
+def options_ids(w, team_id):
+    return {c.id for c in options(w, team_id)}
+
+
+# ── The draft ────────────────────────────────────────────────────────
+
+def open_for(session, tour, *, grant=GRANT, seconds=SECONDS):
+    """Switch it on: the catalogue, and what each club had left. The caller commits."""
+    from models import TournamentCoach, TournamentCoachDraft, TournamentTeam
+    if draft_of(session, tour.id) is not None:
+        raise Refused("Coaches are on already.")
+    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, turn=0, rev=0, created_at=datetime.utcnow()))
+    for kind, by_stars in NAMES.items():
+        for stars, names in enumerate(by_stars, 1):
+            price, fee = cost(kind, stars)
+            session.add_all(TournamentCoach(tournament_id=tour.id, name=n, kind=kind, stars=stars, price=price, fee=fee) for n in names.split(", "))
+    left = remaining(session, tour)
+    for team in session.query(TournamentTeam).filter_by(tournament_id=tour.id):
+        if team.club_purse is None:
+            team.club_purse = left.get(team.id)
+    session.flush()
+
+
+def remaining(session, tour):
+    """``{team id: rupees}`` left in the purses of the player auction or draft behind this tournament."""
+    from models import AuctionFranchise, AuctionSeason, LeagueSeason, TournamentTeam
+    link = session.query(LeagueSeason.auction_season_id).filter(LeagueSeason.tournament_id == tour.id, LeagueSeason.auction_season_id.isnot(None)).first()
+    if link is None and tour.league_id:
+        link = session.query(AuctionSeason.id).filter_by(league_id=tour.league_id).order_by(AuctionSeason.id.desc()).first()
+    if link is None:
+        return {}
+    plain = lambda name: " ".join((name or "").casefold().split())
+    rows = session.query(AuctionFranchise).filter_by(season_id=link[0]).all()
+    by_name, by_team = {plain(f.name): f for f in rows}, {f.previous_team_id: f for f in rows if f.previous_team_id}
+    out = {}
+    for team in session.query(TournamentTeam).filter_by(tournament_id=tour.id):
+        found = by_name.get(plain(team.name)) or by_team.get(team.challenge_team_id)
+        if found is not None:
+            out[team.id] = max(0, int(found.purse_remaining_lakh or 0)) * LAKH
+    return out
+
+
+def _settle(c, now):
+    """Move past the clubs that can't pick, and start the clock of the next one that can."""
+    w, turn, log = c.w, c.w.draft.turn, list(c.w.log)
+    while (team_id := _place(w, turn)) is not None and not (_run_by(w.clubs[team_id].team) and options(w, team_id) if team_id in w.clubs else False):
+        log.append(dict(n=turn, t=team_id, w="skip", r=w.draft.rev + 1))
+        turn += 1
+    if team_id is None:
+        c.set(turn=turn, status="done", ends_at=None, left=None, log_json=json.dumps(log))
+        return
+    before = next((e["w"] for e in reversed(log) if e["t"] == team_id), None)
+    c.set(turn=turn, status="live", ends_at=now + timedelta(seconds=min(QUICK, w.draft.seconds) if before == "time" else w.draft.seconds), left=None, log_json=json.dumps(log))
+
+
+def _after(c, what, now, coach=None):
+    """This turn is over."""
+    d = c.w.draft
+    entry = dict(n=d.turn, t=_place(c.w), w=what, r=d.rev + 1)
+    if coach is not None:
+        entry["c"] = coach.id
+    t = _tables().draft
+    c.db.execute(t.update().where(t.c.tournament_id == c.tour_id).values(turn=d.turn + 1, log_json=json.dumps([*c.w.log, entry])))
+    c.look()
+    _settle(c, now)
+
+
+def _sign(c, team_id, coach, *, by=None, turn=None):
+    no = _why_not(c.w, team_id, coach)
+    if no:
+        raise Refused(no)
+    c.deal(team_id, "sign", coach_id=coach.id, price=coach.price, fee=coach.fee, turn=turn, done_by=by)
+
+
+def start(tour, rng=random):
+    """The smallest purse picks first; equal ones are drawn by lot."""
+    from services import tournament_dynamics
+    from database import get_session
+    session = get_session()
+    try:
+        ready = tournament_dynamics.is_enabled(session, tour.id)
+    finally:
+        session.close()
+    if not ready:
+        raise Refused("Turn on Team Management for this tournament first: coaches work through it.")
+    with _Change(tour.id) as c:
+        if c.w.draft.status != "setup":
+            raise Refused("The draft has started already.")
+        order = sorted(c.w.clubs, key=lambda i: (c.w.clubs[i].purse, rng.random()))
+        if len(order) < 2:
+            raise Refused("The draft needs at least two teams.")
+        c.set(order_json=json.dumps(order), turn=0)
+        _settle(c, datetime.utcnow())
+
+
+def pick(tour, team_id, coach_id, *, by=None, only=None, turn=None):
+    """The club whose turn it is signs a coach. After the draft: any club signs one that is free.
+    ``turn``: the pick they were looking at, so one tap never counts for the next one."""
+    with _Change(tour.id) as c:
+        _team(c, team_id, only)
+        coach, status, team_id = _coach(c, coach_id), c.w.draft.status, int(team_id)
+        if status == "done":
+            _sign(c, team_id, coach, by=by)
+            c.set()
+            return coach
+        if status != "live":
+            raise Refused("The draft is paused." if status == "paused" else "The draft hasn't started yet.")
+        _same(c, turn)
+        if on_turn(c.w) is None:
+            raise Refused("The next club is being called. Try again in a moment.")
+        if on_turn(c.w) != team_id:
+            raise Refused(f"It's {c.w.clubs[on_turn(c.w)].team.name}'s turn.")
+        _sign(c, team_id, coach, by=by, turn=c.w.draft.turn)
+        c.look()
+        _after(c, "sign", datetime.utcnow(), coach)
+        return coach
+
+
+def _same(c, turn):
+    if turn is not None and turn != c.w.draft.turn:
+        raise Refused("That pick is over.")
+
+
+def skip(tour, team_id, *, only=None, turn=None):
+    """The club whose turn it is takes nobody this round."""
+    with _Change(tour.id) as c:
+        _team(c, team_id, only)
+        if c.w.draft.status != "live" or on_turn(c.w) != int(team_id):
+            raise Refused("It isn't your turn.")
+        _same(c, turn)
+        _after(c, "pass", datetime.utcnow())
+
+
+def tick(tour_id, now=None):
+    """Time is up: the club's own list picks, or it takes nobody. True when something happened."""
+    now = now or datetime.utcnow()
+    with _Change(tour_id) as c:
+        d = c.w.draft
+        if d.status == "live" and on_turn(c.w) is None:         # that team was removed
+            _settle(c, now)
+            return True
+        if d.status != "live" or d.ends_at is None or d.ends_at > now:
+            return False
+        if now - d.ends_at > LATE:
+            c.set(ends_at=now + timedelta(seconds=d.seconds))
+            return True
+        team_id = on_turn(c.w)
+        can = {coach.id: coach for coach in options(c.w, team_id)}
+        wish = next((can[i] for i in wishes(c.w.clubs[team_id].team) if i in can), None)
+        if wish is not None:
+            _sign(c, team_id, wish, turn=d.turn)
+            c.look()
+        _after(c, "list" if wish is not None else "time", now, wish)
+        return True
+
+
+def ticking(db, now=None):
+    """Tournaments whose draft is on, with when the pick ends: ``[(id, ends_at)]``."""
+    d = _tables().draft
+    return [(r.tournament_id, r.ends_at) for r in db.execute(select(d.c.tournament_id, d.c.ends_at).where(d.c.status == "live"))]
+
+
+def pause(tour, now=None):
+    with _Change(tour.id) as c:
+        if c.w.draft.status != "live":
+            raise Refused("The draft isn't running.")
+        c.set(status="paused", left=max(10, round((c.w.draft.ends_at - (now or datetime.utcnow())).total_seconds())), ends_at=None)
+
+
+def resume(tour, now=None):
+    with _Change(tour.id) as c:
+        if c.w.draft.status != "paused":
+            raise Refused("The draft isn't paused.")
+        c.set(status="live", ends_at=(now or datetime.utcnow()) + timedelta(seconds=c.w.draft.left or c.w.draft.seconds), left=None)
+
+
+def undo(tour):
+    """Take the last pick back, and stop there. The clubs between that couldn't pick are asked again too."""
+    with _Change(tour.id) as c:
+        w, log = c.w, c.w.log
+        at = next((i for i in range(len(log) - 1, -1, -1) if log[i]["w"] != "skip"), None)
+        if at is None or w.draft.status == "setup":
+            raise Refused("There is no pick to take back.")
+        last, deal = log[at], _tables().deal
+        if w.draft.status == "done" and any(d.turn is None and d.what not in ("ticket", "sponsor") for d in w.deals):
+            raise Refused("Clubs have signed, paid or let go of coaches since the draft, so its picks can't be taken back.")
+        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn == last["n"]))
+        c.set(status="paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None)
+        c.moods()
+
+
+def finish(tour):
+    """End it early. Who is left can be signed by anyone."""
+    with _Change(tour.id) as c:
+        if c.w.draft.status not in ("live", "paused"):
+            raise Refused("The draft isn't running.")
+        c.set(status="done", ends_at=None, left=None)
+
+
+# ── What an owner does ───────────────────────────────────────────────
+
+def wishes(team):
+    try:
+        return [int(i) for i in json.loads(team.coach_wishes_json or "[]")]
+    except (TypeError, ValueError):
+        return []
+
+
+def wish(tour, team_id, ids, *, only=None):
+    """Save the list the draft picks from when the owner is away, best first."""
+    if not isinstance(ids, (list, tuple)) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise Refused("That list could not be read. Open the page again.")
+    ids = list(dict.fromkeys(ids))
+    if len(ids) > WISHES:
+        raise Refused(f"A list holds up to {WISHES} coaches.")
+    with _Change(tour.id) as c:
+        _team(c, team_id, only)
+        if any(i not in c.w.coaches for i in ids):
+            raise Refused("One of those coaches isn't in this tournament any more. Open the page again.")
+        t = _tables().team
+        c.db.execute(t.update().where(t.c.id == int(team_id)).values(coach_wishes_json=json.dumps(ids)))
+
+
+def _mine(c, team_id, coach_id, only):
+    club = _team(c, team_id, only)
+    held = next((s for s in club.staff if str(s.id) == str(coach_id)), None)
+    if held is None:
+        raise Refused("That coach isn't with your club.")
+    if c.w.draft.status != "done":
+        raise Refused("Wait until the draft is over.")
+    return club, held
+
+
+def pay(tour, team_id, coach_id, *, by=None, only=None):
+    """Pay an angry coach what he is owed."""
+    with _Change(tour.id) as c:
+        club, held = _mine(c, team_id, coach_id, only)
+        if not held.owed:
+            raise Refused(f"{held.name} has been paid.")
+        if held.owed > club.purse:
+            raise Refused(f"You owe {held.name} {money(held.owed)} and have {money(club.purse)}.")
+        c.deal(int(team_id), "pay", coach_id=held.id, done_by=by)
+        c.set()
+
+
+def let_go(tour, team_id, coach_id, *, by=None, only=None):
+    """End a contract. It costs one more match fee, or what he is still owed."""
+    with _Change(tour.id) as c:
+        club, held = _mine(c, team_id, coach_id, only)
+        cost = held.owed or held.fee
+        if cost > club.purse:
+            raise Refused(f"Letting {held.name} go costs {money(cost)} and you have {money(club.purse)}.")
+        c.deal(int(team_id), "go", coach_id=held.id, done_by=by)
+        c.set()
+        return held.name
+
+
+def sign_sponsor(tour, team_id, key, *, by=None, only=None):
+    """One of the club's three offers, for the whole season."""
+    with _Change(tour.id) as c:
+        club = _team(c, team_id, only)
+        number = next((n for n, offer in enumerate(Biz.OFFERS) if offer.key == key), None)
+        if number is None:
+            raise Refused("Choose one of the three offers.")
+        if club.sponsor:
+            raise Refused(f"{club.sponsor['name']} is on your shirt for this season.")
+        c.deal(int(team_id), "sponsor", price=number, done_by=by)
+        c.look()
+        return c.w.clubs[int(team_id)].sponsor["name"]
+
+
+def set_ticket(tour, team_id, price, *, by=None, only=None):
+    with _Change(tour.id) as c:
+        club = _team(c, team_id, only)
+        if price not in TICKETS or isinstance(price, bool):
+            raise Refused("Choose one of the ticket prices.")
+        if price != club.ticket:
+            c.deal(int(team_id), "ticket", price=price, done_by=by)
+
+
+# ── What an admin does ───────────────────────────────────────────────
+
+def close(session, tour):
+    """Switch it off. Everything the clubs did with it goes too. ``session``: or a connection."""
+    t = _tables()
+    for table in (t.deal, t.coach, t.draft):
+        session.execute(table.delete().where(table.c.tournament_id == tour.id))
+    session.execute(t.team.update().where(t.team.c.tournament_id == tour.id).values(club_purse=None, coach_wishes_json=None))
+
+
+def settings(tour, *, grant, seconds, purses):
+    """The grant, the seconds for a pick and what each club had left, in rupees."""
+    if not 0 <= grant <= 1000 * CRORE or any(not 0 <= v <= 1000 * CRORE for v in purses.values()):
+        raise Refused("A purse is between 0 and 1,000 crore.")
+    if not 20 <= seconds <= 86400:
+        raise Refused("A pick takes between 20 seconds and a day.")
+    with _Change(tour.id) as c:
+        t = _tables().team
+        for team_id, value in purses.items():
+            if team_id in c.w.clubs:
+                c.db.execute(t.update().where(t.c.id == team_id).values(club_purse=value))
+        c.set(grant=grant, seconds=seconds)
+        poor = next((club.team.name for club in c.w.clubs.values() if club.purse < 0), None)
+        if poor and c.w.draft.status != "setup":
+            raise Refused(f"{poor} has already spent more than that.")
+        c.moods()
+
+
+def _checked(name, kind, stars, price, fee):
+    name = " ".join(str(name or "").split())
+    if not 2 <= len(name) <= 80:
+        raise Refused("Give the coach a name.")
+    if kind not in KINDS or stars not in (1, 2, 3):
+        raise Refused("Choose what the coach does and one to three stars.")
+    if not 0 <= price <= 100 * CRORE or not 0 <= fee <= 10 * CRORE:
+        raise Refused("Give a price up to 100 crore and a fee up to 10 crore.")
+    return dict(name=name, kind=kind, stars=stars, price=price, fee=fee)
+
+
+def save_coach(tour, coach_id, *, name, kind, stars, price, fee):
+    """Add a coach (``coach_id`` None) or change one nobody has signed."""
+    from sqlalchemy.exc import IntegrityError
+    values, t = _checked(name, kind, stars, price, fee), _tables().coach
+    try:
+        with _Change(tour.id) as c:
+            if coach_id is None:
+                c.db.execute(t.insert().values(tournament_id=tour.id, **values))
+            else:
+                c.db.execute(t.update().where(t.c.id == _unsigned(c, coach_id).id).values(**values))
+            c.set()
+    except IntegrityError:
+        raise Refused(f"{values['name']} is in the list already.") from None
+
+
+def remove_coach(tour, coach_id):
+    with _Change(tour.id) as c:
+        t, teams, gone = _tables().coach, _tables().team, _unsigned(c, coach_id).id
+        for team_id, club in c.w.clubs.items():
+            if gone in (held := wishes(club.team)):
+                c.db.execute(teams.update().where(teams.c.id == team_id).values(coach_wishes_json=json.dumps([i for i in held if i != gone])))
+        c.db.execute(t.delete().where(t.c.id == gone))
+        c.set()
+
+
+def _unsigned(c, coach_id):
+    coach = _coach(c, coach_id)
+    if any(d.what == "sign" and d.coach_id == coach.id for d in c.w.deals):
+        raise Refused(f"{coach.name} has been signed, so he can't be changed.")
+    return coach
+
+
+# ── For the screens ──────────────────────────────────────────────────
+
+def stars(n):
+    return "⭐" * n
+
+
+def _entry(w, e):
+    coach = w.coaches.get(e.get("c"))
+    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None)
+
+
+def board(session, tour, now=None):
+    """The draft and every club's staff as anyone may see them, or None."""
+    w = world(session, tour.id) if tour is not None else None
+    if w is None:
+        return None
+    d, up = w.draft, on_turn(w) if w.draft.status in ("live", "paused") else None
+    n = len(w.order) or len(w.clubs)
+    return dict(
+        status=d.status, grant=d.grant, seconds=d.seconds, rounds=ROUNDS, rev=d.rev, seats=SEATS, tv=TV,
+        left=max(0, round((d.ends_at - (now or datetime.utcnow())).total_seconds())) if d.ends_at else d.left,
+        turn=dict(n=d.turn, team=up, round=d.turn // n + 1, pick=d.turn % n + 1) if up else None,
+        order=w.order or sorted(w.clubs, key=lambda i: w.clubs[i].purse),
+        next=[i for i in (on_turn(w, d.turn + k) for k in range(1, 6)) if i] if up else [],
+        log=[_entry(w, e) for e in w.log],
+        kinds=[dict(key=k, name=v[0], about=v[1]) for k, v in KINDS.items()],
+        coaches=[dict(id=c.id, name=c.name, kind=c.kind, stars=c.stars, price=c.price, fee=c.fee, team=w.hired.get(c.id)) for c in w.coaches.values()],
+        played=any(club.form for club in w.clubs.values()),
+        clubs=[dict(team=i, purse=club.purse, value=Biz.value(club), sponsor=club.sponsor and club.sponsor["name"], staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, unhappy=bool(s.owed)) for s in _sorted(club.staff)]) for i, club in w.clubs.items()])
+
+
+def _sorted(staff):
+    return sorted(staff, key=lambda s: list(KINDS).index(s.kind))
+
+
+def staff(session, tour, team):
+    """A club's coaches for its page, or None."""
+    w = world(session, tour.id)
+    return [dict(id=s.id, name=s.name, kind=s.kind, about=KINDS[s.kind][0], stars=s.stars, unhappy=bool(s.owed)) for s in _sorted(w.clubs[team.id].staff)] if w and team.id in w.clubs else None
+
+
+def desk(session, tour, team):
+    """The board, with what only the club's owner sees and does."""
+    out = board(session, tour)
+    if out is None:
+        return None
+    w, over = world(session, tour.id), tour.status == "completed"
+    club = w.clubs[team.id]
+    return dict(out, mine=dict(over=over,
+        team=team.id, purse=club.purse, opening=club.opening, had=club.team.club_purse, ticket=club.ticket, tickets=list(TICKETS), gate=club.gate,
+        sponsor=club.sponsor, offers=[] if club.sponsor or over else Biz.offers(team.id), played=len(club.form),
+        targets=[dict(key=t.key, title=t.title, need=t.need, bonus=t.bonus, now=min(t.need, club.marks.get(t.key, 0)), done=t.key in club.done) for t in Biz.TARGETS],
+        fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" and not over else [],
+        staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, price=s.price, fee=s.fee, owed=s.owed) for s in _sorted(club.staff)],
+        book=_book(club)))
+
+
+def _book(club, most=60):
+    """The last of the money, newest first, with the fees of one match in one line."""
+    out = []
+    for b in club.book:
+        if out and b["what"] == "fee" == out[-1]["what"] and b["match"] == out[-1]["match"]:
+            out[-1].update(amount=out[-1]["amount"] + b["amount"], purse=b["purse"], coaches=out[-1]["coaches"] + 1)
+        else:
+            out.append(dict(b, at=b["at"].isoformat() + "Z", coaches=1))
+    return out[:-most - 1:-1]
+
+
+def standing(session, tour, team):
+    """``(state, words)`` for reminders: setup | pick | unpaid | hire | sponsor | ok | over. None where it isn't used."""
+    w = world(session, tour.id) if tour is not None else None
+    if w is None or team.id not in w.clubs:
+        return None
+    club, status = w.clubs[team.id], w.draft.status
+    have = f"Your purse: {money(club.purse)}."
+    if tour.status == "completed":
+        return "over", f"The season is over. Your purse at the end: {money(club.purse)}."
+    if status == "setup":
+        return "setup", f"The coach draft is coming. {have} Make a list of the coaches you want."
+    if status in ("live", "paused"):
+        if on_turn(w) == team.id and status == "live":
+            return "pick", "It's your turn in the coach draft."
+        return "draft", f"The coach draft is {'on' if status == 'live' else 'paused'}. {have}"
+    angry = [s for s in club.staff if s.owed]
+    if angry:
+        return "unpaid", " ".join(f"{s.name} is angry: you owe {money(s.owed)}." for s in angry) + " If the next fee can't be paid either, the coach leaves."
+    if not any(s.kind == "head" for s in club.staff):
+        return "hire", f"You have no Head Coach. {have}"
+    if club.sponsor is None:
+        return "sponsor", f"Three shirt sponsors want your club. Choose one: until then none of them pays. {have}"
+    return "ok", f"{len(club.staff)} {'coach' if len(club.staff) == 1 else 'coaches'}. {have}"
+
+
+def after_match(session, tour, team, fixtures):
+    """What these matches did to the club's money, line by line, for the owner's message."""
+    w = world(session, tour.id)
+    if w is None or team.id not in w.clubs:
+        return []
+    club, these, said = w.clubs[team.id], {f.id for f in fixtures}, []
+    rows = [b for b in club.book if b.get("match") in these]
+    for b in rows:
+        if b["what"] == "tickets":
+            said.append(f"🎟 {b['crowd']:,} fans at {b['ticket']} a ticket: +{money(b['amount'])}")
+    tv, shirt, fees = (sum(b["amount"] for b in rows if b["what"] == what) for what in ("tv", "sponsor", "fee"))
+    moves = [f"TV money +{money(tv)}" if tv else "", f"{club.sponsor['name']} +{money(shirt)}" if shirt else "", f"coaches {money(fees)}" if fees else ""]
+    if any(moves):
+        said.append("💰 " + " · ".join(filter(None, moves)) + f" · purse {money(club.purse)}")
+    said += [f"🎯 Target reached: {b['name'].lower()}. +{money(b['amount'])}" for b in rows if b["what"] == "target"]
+    for f in fixtures:
+        game = club.games.get(f.id) or {}
+        said += [f"😡 {name} wasn't paid and is angry. Pay before your next home match, or the coach may leave." for name in game.get("unpaid", ())]
+        said += [f"🚪 {name} wasn't paid again and has left. Your next match will be harder." for name in game.get("left", ())]
+    return said
+
+
+# ── For the matches ──────────────────────────────────────────────────
+
+def for_match(session, tour_id, team_id):
+    """What a club's coaches do in the match that starts now."""
+    w = world(session, tour_id)
+    club = w.clubs.get(team_id) if w is not None else None
+    return power(club) if club is not None else None
+
+
+def moods(session, tour_id, team_id):
+    """``{TournamentMatch id: {mood, calm}}``: what unpaid and Mental coaches did to morale."""
+    w = world(session, tour_id)
+    club = w.clubs.get(team_id) if w is not None else None
+    return club.games if club is not None else {}
+
+
+def _amount(form, name, unit):
+    """A number typed in crore or lakh, as rupees."""
+    try:
+        value = float(form.get(name) or 0)
+        if not 0 <= value <= 100_000:
+            raise ValueError
+        return round(value * unit)
+    except (TypeError, ValueError):
+        raise Refused("Type amounts as numbers, such as 2.5.") from None
+
+
+def from_website(session, tour, form):
+    """One of the buttons of the section. Returns what to say."""
+    what = form.get("do")
+    if what == "on":
+        open_for(session, tour)
+        return "Clubs have a purse now. Check what each had left, then start the draft."
+    session.commit()        # what follows has its own transaction
+    if what == "off":
+        with _Change(tour.id) as c:
+            close(c.db, tour)
+            c.moods(off=True)
+        return "Clubs and coaches are off."
+    if what in ("start", "pause", "resume", "undo", "finish"):
+        dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
+        return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
+    if what == "settings":
+        settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")),
+                 purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
+        return "Purses saved."
+    if what == "coach":
+        if form.get("remove"):
+            remove_coach(tour, form.get("coach"))
+            return "The coach was removed."
+        save_coach(tour, form.get("coach") or None, name=form.get("name"), kind=form.get("kind"), stars=_number(form.get("stars")), price=_amount(form, "price", LAKH), fee=_amount(form, "fee", LAKH))
+        return "The coach was saved."
+    raise Refused("That could not be read.")
+
+
+def _number(value):
+    return int(value) if str(value or "").isdigit() and len(str(value)) < 7 else 0
+
+
+def website(session, tour):
+    """The tournament page's section. ``on`` False: only the switch."""
+    from services import tournament_dynamics
+    w = world(session, tour.id)
+    if w is None:
+        return dict(on=False, found=len(remaining(session, tour)), spirit=tournament_dynamics.is_enabled(session, tour.id))
+    signed = {d.coach_id for d in w.deals if d.what == "sign"}
+    up = on_turn(w) if w.draft.status in ("live", "paused") else None
+    return dict(on=True, spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
+                clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
+                kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
+                picks=len([e for e in w.log if e["w"] in ("sign", "list")]))

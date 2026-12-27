@@ -1584,6 +1584,13 @@ def delete_tournament_match(session, tournament_match_id):
         # Fallback-recorded row (unscheduled tournament) — hard delete.
         session.delete(tm)
     session.flush()
+    # Without this match a club has other money, so later fees may (not) have been paid.
+    try:
+        from services import tournament_dynamics
+        with session.begin_nested():
+            tournament_dynamics.refresh_morale(session, tid)
+    except Exception:
+        logger.exception("Morale could not be folded again for tournament %s", tid)
     recompute_tournament(session, tid)
     return tid
 

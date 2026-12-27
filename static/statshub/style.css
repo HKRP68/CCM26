@@ -368,3 +368,16 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .slot.on{background:var(--strip);color:var(--navy)}.slot.on small{color:var(--navy)}.slot:disabled{opacity:.6}
 .ground .pitches+.note,.ground .block+.note{margin-bottom:22px}
 @media(min-width:960px){.pitches{grid-template-columns:repeat(3,minmax(0,1fr))}.kinds{grid-template-columns:repeat(3,minmax(0,1fr))}.games{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Clubs and coaches (coaches.js) */
+.onclock{display:flex;align-items:center;gap:14px;padding:16px;margin-bottom:18px;border-radius:var(--r);background:linear-gradient(105deg,var(--c) 0 104px,#fff 104px 109px,var(--panel) 109px);overflow:hidden}
+.onclock>div{flex:1;min-width:0;display:grid;gap:3px;padding-left:28px}.onclock b{font:italic 800 27px/1.05 var(--big);text-transform:uppercase;overflow-wrap:anywhere}.onclock small{color:var(--ink-2)}
+.onclock .left{font:italic 800 38px/1 var(--big);font-variant-numeric:tabular-nums}.onclock .left.soon{color:var(--bad)}.onclock.me{outline:3px solid var(--pink)}
+.coach{flex-wrap:wrap}.coach .who{flex:1;min-width:128px}.coach .who b,.coach .who small{white-space:normal}.note.about{margin:10px 0}
+.tiles.four{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:700px){.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr))}}.coach.gone{opacity:.55}.coach .btn{min-height:44px;padding:0 14px}.coach.angry{box-shadow:inset 5px 0 var(--pink)}
+.kind-mark{flex:none;display:grid;place-items:center;width:46px;height:34px;font:italic 800 16px/1 var(--big);background:var(--blue);color:#fff;clip-path:polygon(0 0,100% 0,calc(100% - 8px) 100%,0 100%);padding-right:5px}
+.stars{color:#e3a008;letter-spacing:1px;white-space:nowrap}.stars i{font-style:normal;color:var(--line)}
+.wish{min-width:48px;min-height:44px;font-size:19px;color:var(--ink-2)}.wish.on{color:var(--pink);font-weight:700}
+.tickets{grid-template-columns:repeat(6,minmax(0,1fr));margin:0}.coaches .purse{min-width:76px;text-align:right}
+.offers{display:grid;gap:8px}.offers .offer{display:grid;gap:5px;place-content:start;justify-items:start;margin:0}.offer>small{color:var(--accent);font:italic 700 17px/1 var(--big);text-transform:uppercase}.offer>b{font:italic 800 25px/1.05 var(--big);text-transform:uppercase}.offer .btn{margin-top:6px}.reached .who b{color:var(--good)}
+@media(min-width:960px){.offers{grid-template-columns:repeat(3,minmax(0,1fr))}}

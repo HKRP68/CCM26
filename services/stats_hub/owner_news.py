@@ -231,6 +231,8 @@ def after(session, tour, team, fixtures, tell=False):
     if state["next"]:
         parts.append([f"⏭ <b>Next</b> {escape(club.next_line(session, state['next'][0], team.id))}", *_sheet(session, tour, team)])
     parts.append(_ground(session, tour, team, fixtures))
+    from services import club_coaches
+    parts.append([escape(line) for line in club_coaches.after_match(session, tour, team, fixtures)])
     return "\n\n".join("\n".join(p) for p in parts if p)
 
 

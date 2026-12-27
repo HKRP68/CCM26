@@ -1,0 +1,139 @@
+/* Stats HQ: clubs with a purse. The coach draft, every club's coaches, and what an owner does with the money. */
+(function () {
+  "use strict";
+  const { h, icon, link, T, crest, section, empty, note, grid, plural, choice, more, pages, DASH } = HQ;
+  const CR = 1e7, LAKH = 1e5, trim = (n) => n.toFixed(2).replace(/\.?0+$/, "");
+  /* "4 Cr", "24.6 lakh" */
+  const money = (v) => (v < 0 ? "−" : "") + (Math.abs(v) >= CR ? trim(Math.abs(v) / CR) + " Cr" : trim(Math.abs(v) / LAKH) + " lakh");
+  const stars = (n) => h("span", { class: "stars", role: "img", "aria-label": plural(n, "star") }, "★".repeat(n), h("i", null, "★".repeat(3 - n)));
+  const time = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const buzz = () => { if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success"); };
+  const SAID = { sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick" };
+  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees" };
+  const face = (kind) => h("span", { class: "kind-mark", "aria-hidden": "true" }, { head: "HC", bat: "BAT", pace: "PACE", spin: "SPIN", field: "FLD", mental: "MIND" }[kind]);
+
+  /* For everyone, on a team's page. */
+  const show = (staff) => staff ? section("Coaches", more(T("coaches"), "Every club"), staff.length ? h("div", { class: "list" }, staff.map((s) => h("div", { class: "row coach" }, face(s.kind), h("span", { class: "who" }, h("b", null, s.name), h("small", null, s.about, " ", s.unhappy ? "· unpaid and angry" : "")), stars(s.stars)))) : h("div", { class: "panel" }, "No coach yet.")) : null;
+
+  /* The whole page. `board` is replaced whenever the server says something new. */
+  function screen(board, team, ov) {
+    const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
+    let busy = false, said = null, armed = null, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false;
+    const mine = () => board.mine, sum = () => JSON.stringify({ ...board, left: 0, state: 0 }); // all but the clock
+    const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
+    let saved = JSON.stringify(wants);
+    const dirty = () => JSON.stringify(wants) !== saved;
+    const address = team ? `/api/me/coaches/${tid}/${team.id}` : `/api/t/${tid}/coaches`;
+    const load = async () => team ? HQ.private(address) : (await fetch(address)).json();
+
+    async function send(body, done) {
+      if (busy) return;
+      busy = true; draw();
+      try { const fresh = await HQ.private(address, body); if (body.do === "list") saved = JSON.stringify(body.coaches); take(fresh); said = null; HQ.toast(done); buzz(); }
+      catch (e) { said = e.message; try { take(await load()); } catch (x) { /* the next look tries again */ } }
+      busy = false; armed = null; draw();
+    }
+    /* What costs money asks once more. */
+    const sure = (key, text, again, go, given) => { const on = armed === key;
+      return h("button", Object.assign({ type: "button", class: "btn" + (on ? "" : " soft"), "data-at": key, disabled: busy, onclick: () => { if (on) return go(); armed = key; draw(); } }, given), on ? again : text); };
+
+    const terms = (o) => [`${money(o.match)} a match`, o.win && `${money(o.win)} more for a win`, o.playoff && `${money(o.playoff)} for the playoffs`].filter(Boolean).join(", ") + ".";
+    const report = (id, title) => h("button", { type: "button", class: "btn soft", onclick: () => HQ.view(`/media/report/${tid}/${id}.jpg`, title, T(id ? `coaches/${id}` : "coaches")) }, title);
+    const left = () => Math.max(0, Math.round((until - Date.now()) / 1000));
+    function stage() {
+      const t = board.turn;
+      if (board.status === "setup") return h("div", { class: "panel" }, h("p", null, h("b", null, "The coach draft hasn't started. "), `Every club has what was left of its purse, and ${money(board.grant)} on top. The smallest purse picks first.`),
+        mine() && h("p", { class: "muted" }, "Make your list now: tap the hearts below. When you are away, the draft picks from your list, best first."));
+      if (!t) return null;
+      const me = mine() && t.team === mine().team, who = HQ.teams[t.team] || {};
+      return h("div", { class: "onclock" + (me ? " me" : ""), style: { "--c": who.colour || "#0f2a6b" } }, crest(who, "l"),
+        h("div", null, h("small", null, `Round ${t.round} of ${board.rounds}, pick ${t.pick}`), h("b", null, me ? "Your turn" : who.name), h("small", null, board.next.length ? "Next: " + board.next.slice(0, 3).map((i) => (HQ.teams[i] || {}).short || name(i)).join(", ") : "The last pick")),
+        h("strong", { class: "left", role: "timer" }, board.status === "paused" ? "Paused" : time(left())));
+    }
+    const turnNo = () => board.turn ? board.turn.n : undefined;
+    function row(c) {
+      const m = mine(), can = m && m.can.includes(c.id), up = can && (board.status === "done" || (board.status === "live" && board.turn && board.turn.team === m.team)), place = wants ? wants.indexOf(c.id) : -1;
+      return h("div", { class: "row coach" + (c.team ? " gone" : "") + (up ? " can" : "") }, h("span", { class: "who" }, h("b", null, c.name, " ", stars(c.stars)), h("small", null, c.team ? name(c.team) : `${money(c.price)} · ${money(c.fee)} a home match`)),
+        !c.team && m && !m.over && board.status !== "done" && h("button", { type: "button", class: "wish" + (place >= 0 ? " on" : ""), "data-at": "w" + c.id, "aria-pressed": String(place >= 0), "aria-label": place >= 0 ? `${c.name}: number ${place + 1} on your list` : `Put ${c.name} on your list`, onclick: () => { if (place >= 0) wants.splice(place, 1); else wants.push(c.id); draw(); } }, place >= 0 ? `♥ ${place + 1}` : "♡"),
+        up && sure("s" + c.id, "Sign", `${money(c.price)}: sure?`, () => send({ do: "sign", coach: c.id, turn: board.status === "live" ? turnNo() : undefined }, `${c.name} signed`)));
+    }
+    function market() {
+      const m = mine(), kinds = board.kinds, now = kind || (m && m.can.length ? board.coaches.find((c) => m.can.includes(c.id)).kind : "head"), about = kinds.find((k) => k.key === now), list = board.coaches.filter((c) => c.kind === now), free = list.filter((c) => !c.team), gone = list.filter((c) => c.team);
+      const me = m && board.status === "live" && board.turn && board.turn.team === m.team;
+      return section(board.status === "done" ? "Coaches" : "Choose a coach", null, choice(kinds.map((k) => [k.key, k.name.replace(" Coach", "")]), now, (k) => { kind = k; armed = null; draw(); }, "Kind of coach"),
+        h("p", { class: "note about" }, about.about), h("div", { class: "list" }, free.map(row), gone.map(row)),
+        me && h("div", { class: "actions" }, sure("pass", "Pass this round", "Pass: sure?", () => send({ do: "pass", turn: turnNo() }, "You passed"))));
+    }
+    function saver() {
+      if (!mine() || !dirty()) return null;
+      const names = wants.slice(0, 3).map((i) => (board.coaches.find((c) => c.id === i) || {}).name);
+      return h("div", { class: "save" }, h("p", { class: "holding" }, h("b", null, `Your list: ${wants.length}`), names.length ? ` · ${names.join(", ")}${wants.length > 3 ? "…" : ""}` : ""),
+        h("button", { type: "button", class: "btn", disabled: busy, onclick: () => send({ do: "list", coaches: wants }, "List saved") }, busy ? "Saving…" : "Save my list"));
+    }
+    function club() {
+      const m = mine(); if (!m) return null;
+      const tile = (label, value) => h("div", { class: "tile" }, h("small", null, label), h("b", { class: "word" }, value)), g = m.gate, over = board.status === "done" && !m.over;
+      return [section("Your club", null, h("div", { class: "tiles four" }, tile("Purse", money(m.purse)), tile("Coaches, a home match", money(m.fees)), tile("Last home crowd", g ? g.crowd.toLocaleString("en") : DASH), tile("Ticket money", g ? money(g.income) : DASH)), m.played > 0 && h("div", { class: "actions" }, report(m.team, "Season report"))),
+        m.staff.length > 0 && section("Your coaches", null, h("div", { class: "list" }, m.staff.map((s) => h("div", { class: "row coach" + (s.owed ? " angry" : "") }, face(s.kind), h("span", { class: "who" }, h("b", null, s.name, " ", stars(s.stars)), h("small", null, s.owed ? `😡 You owe ${money(s.owed)}` : `${money(s.fee)} a home match`)),
+          over && s.owed > 0 && sure("p" + s.id, "Pay", `${money(s.owed)}: sure?`, () => send({ do: "pay", coach: s.id }, "Paid"), s.owed > m.purse ? { disabled: true, title: "Your purse is too small" } : null),
+          over && sure("r" + s.id, "Let go", `Costs ${money(s.owed || s.fee)}: sure?`, () => send({ do: "release", coach: s.id }, `${s.name} has left`), (s.owed || s.fee) > m.purse ? { disabled: true, title: "Your purse is too small" } : null)))),
+          !m.over && note("A coach you can't pay gets angry: no help, a slightly weaker team, lower morale. If the next fee can't be paid either, the coach leaves.")),
+        (m.sponsor || !m.over) && section("Shirt sponsor", null, m.sponsor ? h("div", { class: "panel" }, h("p", null, h("b", null, m.sponsor.name), " is on your shirt this season."), h("p", { class: "muted" }, terms(m.sponsor)))
+          : [h("div", { class: "offers" }, m.offers.map((o) => h("div", { class: "panel offer" }, h("small", null, o.title), h("b", null, o.name), h("p", null, terms(o)), h("p", { class: "muted" }, o.about), sure("o" + o.key, "Take this offer", "For the season: sure?", () => send({ do: "sponsor", sponsor: o.key }, `${o.name} is your sponsor`))))), note("One sponsor for the whole season. It pays for every match after you sign.")]),
+        section("Targets", null, h("div", { class: "list" }, m.targets.map((t) => h("div", { class: "row" + (t.done ? " reached" : "") }, h("span", { class: "who" }, h("b", null, t.title), h("small", null, t.done ? "Reached" : t.need > 1 ? `${t.now.toLocaleString("en")} of ${t.need.toLocaleString("en")}` : "Not yet")), h("span", { class: t.done ? "up" : "muted" }, `${t.done ? "✓ " : ""}+${money(t.bonus)}`))))),
+        !m.over && section("Ticket price", null, h("div", { class: "panel" }, h("div", { class: "slots tickets", role: "group", "aria-label": "Ticket price" }, m.tickets.map((p) => h("button", { type: "button", class: "slot" + (p === m.ticket ? " on" : ""), "aria-pressed": String(p === m.ticket), disabled: busy, "data-at": "t" + p, onclick: () => p !== m.ticket && send({ do: "ticket", price: p }, `A ticket costs ${p}`) }, h("b", null, p)))),
+          h("p", { class: "muted", style: { "margin-top": "10px" } }, `Your ground has ${board.seats.toLocaleString("en")} seats. A higher price brings more for each fan, but fewer come. Winning fills the ground, and a playoff at home is nearly full.`))),
+        m.book.length > 0 && section("Money", null, h("div", { class: "list" }, (all ? m.book : m.book.slice(0, 8)).map((b) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, BOOK[b.what]), h("small", null, [b.name, b.coaches > 1 ? plural(b.coaches, "coach", "coaches") : b.coach, b.crowd && `${b.crowd.toLocaleString("en")} fans at ${b.ticket}`, HQ.when(b.at)].filter(Boolean).join(" · "))), h("span", { class: b.amount < 0 ? "down" : "up" }, (b.amount > 0 ? "+" : "") + money(b.amount)), h("small", { class: "muted purse" }, money(b.purse))))),
+          !all && m.book.length > 8 && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", onclick: () => { all = true; draw(); } }, `All ${m.book.length}`)))];
+    }
+    const clubs = () => section("Every club", null, grid([["Club", (r) => link(T("team/" + r.team), { class: "cell" }, crest(HQ.teams[r.team], "s"), h("span", null, h("span", { class: "name" }, name(r.team)), h("abbr", { class: "abbr", title: name(r.team), style: { "text-decoration": "none" } }, (HQ.teams[r.team] || {}).short || name(r.team))))],
+      ["Purse", (r) => h("b", null, money(r.purse))], ["Head Coach", (r) => { const c = r.staff.find((s) => s.kind === "head"); return c ? `${c.name}${c.unhappy ? " 😡" : ""}` : DASH; }, "l"], ["Coaches", (r) => r.staff.length], ["Stars", (r) => r.staff.reduce((n, s) => n + s.stars, 0)], ["Value", (r) => h("b", null, money(r.value)), null, "Purse, coaches, fans, wins and a title"]],
+      board.clubs.slice().sort((a, b) => b.value - a.value).map((r) => Object.assign({ $: mine() && r.team === mine().team ? "mine" : null }, r)), { class: "grid standings" }),
+      note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), board.played && h("div", { class: "actions" }, report(0, "The richest clubs")));
+    const story = () => { const steps = board.log.filter((e) => e.what !== "skip").slice(-8).reverse(); return steps.length > 0 && section("Last picks", null, h("div", { class: "list" }, steps.map((e) => { const c = board.coaches.find((x) => x.id === e.coach);
+      return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(c.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
+
+    function draw() {
+      const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.at : null, live = board.status === "live" || board.status === "paused";
+      drawn = sum();
+      box.replaceChildren(...[said && h("p", { class: "ribbon bad", role: "alert" }, said), stage(), live || board.status === "setup" ? [market(), club(), story(), clubs()] : [club(), market(), clubs(), story()], saver()].flat(3).filter(Boolean));
+      if (at) { const again = box.querySelector(`[data-at="${at}"]`); if (again) again.focus({ preventScroll: true }); }
+    }
+    take(board); draw();
+    /* The clock runs here; the server is asked every few seconds while the draft is on. */
+    let asked = Date.now(), away = 0;
+    const beat = setInterval(async () => {
+      if (!box.isConnected) { if (++away > 5) clearInterval(beat); return; }
+      away = 0;
+      const clock = box.querySelector(".left");
+      if (clock && board.status === "live") { clock.textContent = time(left()); clock.classList.toggle("soon", left() <= 15); }
+      if (busy || document.hidden || Date.now() - asked < (board.status === "live" ? 3000 : board.status === "done" ? 6e4 : 1e4)) return;
+      asked = Date.now();
+      try { const fresh = await load(); if (busy || fresh.error) return; const was = board.turn && board.turn.team; take(fresh); if (sum() !== drawn) { armed = null; draw(); if (mine() && board.turn && board.turn.team === mine().team && was !== mine().team) { buzz(); HQ.toast("It's your turn"); } } } catch (e) { /* the next look tries again */ }
+    }, 1000);
+    return box;
+  }
+
+  pages.coaches = async (route, ov) => {
+    if (HQ.initData && !HQ.mine) return h("div", { class: "sk tall" });
+    const own = (HQ.mine || []).filter((m) => m.t === ov.tournament.id && m.coaches), id = +route.args[0] || (own[0] || {}).id, mine = own.find((m) => m.id === id), tid = ov.tournament.id;
+    let board;
+    if (mine) board = await HQ.private(`/api/me/coaches/${tid}/${id}`);
+    else {
+      const answer = await fetch(`/api/t/${tid}/coaches`);
+      if (answer.status === 404) return empty("No coaches here", "Clubs have no purse and no coaches in this tournament.", link(T("table"), { class: "btn" }, "See the table"));
+      board = await answer.json();
+      if (!answer.ok) throw new Error(board.message || "The draft couldn't be loaded. Try again shortly.");
+    }
+    return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("coaches/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
+      mine ? HQ.club.coat(HQ.teams[id], "Club and coaches") : h("div", { class: "block-head" }, h("h1", null, "Clubs and coaches")), screen(board, mine ? HQ.teams[id] : null, ov)];
+  };
+  /* On My club: what there is to do. */
+  function reminder(own) {
+    if (!own || !own.coaches) return null;
+    const { state, words } = own.coaches, todo = ["pick", "unpaid", "hire", "setup", "sponsor"].includes(state);
+    return h("div", { class: "panel switch team-set " + (todo ? "none" : "ready") }, h("div", null, h("b", null, { setup: "The coach draft is coming", pick: "Your turn in the coach draft", draft: "The coach draft", unpaid: "A coach is angry", hire: "You have no Head Coach", sponsor: "Choose your shirt sponsor", ok: "Your coaches and money", over: "Your club's season" }[state]), h("p", null, words)),
+      link(T("coaches/" + own.id), { class: "btn" + (todo ? "" : " soft") }, "Open"));
+  }
+  HQ.coaches = { show, reminder, money, screen };
+})();

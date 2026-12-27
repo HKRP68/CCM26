@@ -36,13 +36,14 @@ def path(session, team, cfg):
     names = dict(session.query(TournamentTeam.id, TournamentTeam.name).filter_by(tournament_id=team.tournament_id))
     was = (cfg["morale"]["default"], cfg["unity"]["default"])
     out = []
-    for event, morale, unity, streak in TD.fold_team(events, cfg):
+    coached = TD.coach_moods(session, team)
+    for event, morale, unity, streak in TD.fold_team(events, cfg, coached):
         key = event.source_match_id
         game, captain, ledger = games.get(key), led.get(key), fans.get(key)
         row = dict(match=game.id if game else None, no=game.match_no if game else None, res=RESULT.get(event.result_type, "N"),
                    vs=names.get(game.team2_id if game.team1_id == team.id else game.team1_id) if game else None,
                    morale=round(morale), unity=round(unity), morale_was=round(was[0]), unity_was=round(was[1]),
-                   why=TD.event_reasons(event, streak), fans=ledger.fan_delta if ledger else None, captain=None)
+                   why=TD.event_reasons(event, streak) + TD.coach_reasons(coached.get(key)), fans=ledger.fan_delta if ledger else None, captain=None)
         if captain is not None and captain.evidence_available and captain.captain_name:
             row["captain"] = dict(name=captain.captain_name, score=round(captain.contribution_norm), line=_line(captain))
         out.append(row)
@@ -196,6 +197,14 @@ def ground(session, tour_id, team_id):
     from services import home_ground
     tour = session.get(Tournament, tour_id)
     found = home_ground.standing(session, tour, session.get(TournamentTeam, team_id)) if tour else None
+    return dict(state=found[0], words=found[1]) if found else None
+
+
+def coaches(session, tour_id, team_id):
+    """``{state, words}`` of a club's coaches and money, or None where they aren't used."""
+    from models import Tournament, TournamentTeam
+    from services import club_coaches
+    found = club_coaches.standing(session, session.get(Tournament, tour_id), session.get(TournamentTeam, team_id))
     return dict(state=found[0], words=found[1]) if found else None
 
 

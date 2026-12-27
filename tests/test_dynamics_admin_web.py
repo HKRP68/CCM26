@@ -228,6 +228,62 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.assertEqual(["Dead", "Green", "Flat"], kinds())
         self.assertIn("<option selected>Dead</option>", self.client.get(where).get_data(as_text=True))        # so that saving again keeps it
 
+    def test_clubs_and_coaches_are_run_from_here(self):
+        from models import Tournament, TournamentCoach, TournamentDynamicsConfig, TournamentTeam
+        from services import club_coaches as C
+        from services.tournament_dynamics_config import invalidate_cache
+        teams = [TournamentTeam(tournament_id=self.tour.id, name=name, owner_tg_id=n) for n, name in enumerate(("Alpha <1>", "Bravo"), 1)]
+        self.session.add_all(teams)
+        self.session.commit()
+        ids = [t.id for t in teams]
+        where = f"/tournaments/{self.tour.id}"
+
+        def do(what, **more):
+            reply = self.client.post(where, data={"action": "club_coaches", "do": what, **more}, follow_redirects=True)
+            self.assertEqual(200, reply.status_code)
+            self.session.expire_all()
+            return reply.get_data(as_text=True)
+
+        def world():
+            return C.world(self.session, self.tour.id)
+        self.assertIn('id="coaches"', self.client.get(where).get_data(as_text=True))
+        self.assertIsNone(world())
+        self.assertIn("81 coaches", do("on"))
+        self.assertIn("Coaches are on already", do("on"))
+        page = do("settings", grant="10", seconds="60", **{f"purse_{ids[0]}": "2.5", f"purse_{ids[1]}": "4"})
+        self.assertIn("Alpha &lt;1&gt;", page)
+        self.assertEqual([125 * C.CRORE // 10, 14 * C.CRORE], [world().clubs[i].purse for i in ids])
+        for bad in (dict(grant="x"), dict(grant="nan"), dict(grant="-1"), dict(grant="10", seconds="5")):
+            self.assertIn("Not saved", do("settings", **{"seconds": "60", **bad}))
+        self.assertIn("coach was saved", do("coach", name="New <Man>", kind="spin", stars="2", price="75.5", fee="6"))
+        new = self.session.query(TournamentCoach).filter_by(name="New <Man>").one()
+        self.assertEqual((7_550_000, 600_000), (new.price, new.fee))
+        self.assertIn("in the list already", do("coach", name="New <Man>", kind="spin", stars="2", price="1", fee="6"))
+        do("coach", coach=new.id, name="Newer", kind="bat", stars="1", price="1", fee="1")
+        self.assertIn("removed", do("coach", coach=new.id, remove="1"))
+        self.assertIn("Team Management", do("start"))
+        self.session.get(Tournament, self.tour.id).dynamics_enabled = True
+        config = self.session.query(TournamentDynamicsConfig).first() or TournamentDynamicsConfig()
+        config.enabled = True
+        self.session.add(config)
+        self.session.commit()
+        invalidate_cache()
+        self.assertIn("draft has started", do("start"))
+        self.assertEqual(("live", ids), (world().draft.status, world().order))
+        do("pause")
+        self.assertEqual("paused", world().draft.status)
+        do("resume")
+        C.pick(self.tour, ids[0], next(c.id for c in world().coaches.values() if c.name == "Tom Moody"))
+        self.session.commit()
+        self.assertIn("Tom Moody", do("undo"))
+        self.assertEqual({}, world().hired)
+        do("finish")
+        self.assertEqual("done", world().draft.status)
+        self.assertIn("could not be read", do("nonsense"))
+        do("off")
+        self.assertIsNone(world())
+        self.assertEqual(0, self.session.query(TournamentCoach).count())
+
     def save(self, **fields):
         data = {"action": "save_dynamics"}
         data.update(fields)
