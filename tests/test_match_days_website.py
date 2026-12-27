@@ -90,6 +90,19 @@ class PageTests(F.FourTeamCase):
         self.session.expire_all()
         self.assertEqual(self.md.days(self.session, self.tour), [])
 
+    def test_a_playoff_waits_for_its_day_here_too(self):
+        self.turn_on()
+        for no in (1, 2, 3, 4):
+            self.post("open_next")
+            for fx in self.day(no):
+                self.ts.simulate_fixture(self.session, fx.id, "1")
+            self.session.commit()
+        page = lambda: self.client.get(f"/tournaments/{self.tour.id}/schedule").get_data(as_text=True).count("Simulate this fixture?")
+        self.assertTrue(self.day(5))
+        self.assertEqual(page(), 0)
+        self.post("open_next")
+        self.assertEqual(page(), 1)
+
     def test_the_pictures(self):
         from PIL import Image
         self.turn_on()
@@ -102,7 +115,11 @@ class PageTests(F.FourTeamCase):
             self.assertEqual(r.status_code, 200)
             self.assertEqual(Image.open(io.BytesIO(r.data)).size[0], 1080)
         self.assertEqual(self.client.get(f"{self.url}/9/open.png").status_code, 404)
-        with mock.patch.object(self.admin, "_tg_send_photo_async") as send:
+        with mock.patch.object(self.admin, "_tg_send_photo_now", return_value=False):
+            self.assertIn("did not take the message", self.post("post", day_no=1, kind="close"))
+        self.session.expire_all()
+        self.assertIsNone(self.md.days(self.session, self.tour)[0].closed_posted_at)
+        with mock.patch.object(self.admin, "_tg_send_photo_now", return_value=True) as send:
             self.assertIn("sent to the tournament group", self.post("post", day_no=1, kind="close"))
         payload, photo = send.call_args.args
         self.assertEqual(payload["chat_id"], -100555)

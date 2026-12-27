@@ -381,3 +381,79 @@ def test_a_concussion_may_bring_on_anyone_of_the_squad(match):
         found = {p["name"] for p in M._squad(state, "bat")}
         assert found == {p.name for p in match.men.values()} - set(ELEVEN)
         injury_service.filter_impact_benches(match.db, state)
+
+
+def test_an_injured_captain_promises_no_bonus(world, monkeypatch):
+    from services import captain_broadcast_branding as brand, dressing_room
+    from services.tournament_dynamics_config import get_config
+    monkeypatch.setattr(brand, "designated_captain", lambda session, team: world.men["Bat 1"])
+    cfg = dict(get_config(world.db), match_power_enabled=True)
+    row = lambda: dressing_room.standing(world.db, world.tour, world.team, cfg=cfg)
+    assert row()["captain_bonus"] and not row()["captain_hurt"]
+    world.hurt("Bat 1")
+    assert row()["captain_bonus"] is None and "Bat 1 is injured, so no captain bonus" in dressing_room._side(row())
+
+
+def test_both_captains_reach_the_team_talk():
+    from services.button_access import is_shared_callback_data
+    assert is_shared_callback_data("cl_talk_12_attack")
+
+
+def test_an_option_of_another_role_comes_before_someone_not_named(world):
+    world.save(impact=["Bat 5", "Bat 6", "Round 3", "Bat 7", "Second Keeper"])
+    world.hurt("Bowl 5")
+    found = world.named()
+    assert found["changes"][0][0] == "Bowl 5" and found["changes"][0][1] in ("Bat 5", "Bat 6", "Round 3", "Bat 7", "Second Keeper")
+
+
+def test_the_named_team_is_the_one_remembered(match, monkeypatch):
+    kept = []
+    monkeypatch.setattr(C, "save_last_xi", lambda tg, team, ids: kept.append((tg, team, list(ids))))
+    match.save()
+    match.play()
+    assert (match.owner, match.team.challenge_team_id, match.ids(ELEVEN)) in kept and len(kept) == 2
+
+
+def test_the_teams_are_posted_later_when_telegram_takes_nothing(match, monkeypatch):
+    from services.s7 import lineups
+    match.save()
+    monkeypatch.setattr(lineups, "draw", lambda view: 1 / 0)
+    monkeypatch.setattr(N, "AGAIN", (0, 0))
+    say, tries = match.bot.send_message, []
+
+    async def flaky(chat, words, **more):
+        tries.append(words)
+        if len(tries) < 3:
+            raise RuntimeError("down")
+        return await say(chat, words, **more)
+    monkeypatch.setattr(match.bot, "send_message", flaky)
+
+    async def go():
+        assert not await N._say(match.bot, match.draft, "x")
+        await N._say_later(match.bot, match.draft, "Playing XIs")
+    asyncio.run(go())
+    assert match.bot.words == ["Playing XIs"] and len(tries) == 3
+
+
+def test_an_odi_concussion_still_has_the_squad(match):
+    from services import concussion_substitute as M
+    match.save()
+    state = _live(match)
+    state["ball_format"], state["impact_options"] = "ODI", {k: [] for k in state["impact_options"]}
+    injury_service.filter_impact_benches(match.db, state)
+    assert not state["bat_bench"] and {p["name"] for p in M._squad(state, "bat")} == {p.name for p in match.men.values()} - set(ELEVEN)
+
+
+def test_a_full_simulation_uses_the_bowling_first_team(world):
+    from services.tournament_controlled_sim import load_xi
+    other = ["Bowl 6" if n == "Bat 4" else n for n in ELEVEN]
+    world.save()
+    world.save(other, ["Bat 4", "Bat 5", "Bat 6", "Round 3", "Bowl 7"], plan=T.BOWL)
+    names = lambda **more: {p["name"] for p in load_xi(world.db, world.tour, world.team, **more)[1]}
+    assert names() == set(ELEVEN) and names(bowling_first=True) == set(other)
+
+
+def test_a_name_in_another_script_is_drawn_as_it_is():
+    from services.s7 import brand
+    assert brand.name("Иван Петров", "Player") == "Иван Петров" and brand.name("Ravi 🏏 Iyer") == "Ravi Iyer"
+    assert brand.name("\U00012000\U00012001", "Player") == "Player"        # no font here has it

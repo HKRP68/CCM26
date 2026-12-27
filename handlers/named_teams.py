@@ -14,6 +14,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 PATIENCE = 12           # seconds for the names and the picture
+AGAIN = (5, 20, 60)     # seconds between tries when Telegram takes neither picture nor words
+_waiting = set()
 SIDES = ("host", "target")
 HOW = {"last": "saved no team, so their last Playing XI plays.", "best": "saved no team that can play, so their best Playing XI plays."}
 
@@ -164,6 +166,22 @@ def _prepared(session, draft):
     return taken, picture, caption, words
 
 
+async def _say(bot, draft, words):
+    try:
+        await bot.send_message(draft.get("chat_id"), words, parse_mode="HTML")
+        return True
+    except Exception:
+        logger.exception("the Playing XIs could not be posted for draft %s", draft.get("draft_id"))
+        return False
+
+
+async def _say_later(bot, draft, words):
+    for pause in AGAIN:
+        await asyncio.sleep(pause)
+        if draft.get("called_off") or await _say(bot, draft, words):
+            return
+
+
 async def after_toss(context, draft, draft_id, message):
     """Put both named teams on the match. False when the captains must pick themselves."""
     if not draft.get("named_teams"):
@@ -183,12 +201,14 @@ async def after_toss(context, draft, draft_id, message):
     taken, picture, caption, words = made
     for side, selection in taken.items():
         C._challenge_xi_selection(draft, side).update(selection)
+        # The team that plays is also the one remembered for the next match.
+        await asyncio.to_thread(C._persist_last_xi, draft, side, draft.get(f"{side}_tg_id"), selection["player_ids"])
     await C._disarm_selection_timer(context, draft)
     sent = await send_photo_with_retry(context.bot, draft.get("chat_id"), lambda: io.BytesIO(picture), caption=caption) if picture else None
-    if sent is None:
-        try:
-            await context.bot.send_message(draft.get("chat_id"), words, parse_mode="HTML")
-        except Exception:
-            logger.exception("the Playing XIs could not be posted for draft %s", draft_id)
+    if sent is None and not await _say(context.bot, draft, words):
+        # The match goes on, but both teams must still be seen.
+        task = asyncio.create_task(_say_later(context.bot, draft, words))
+        _waiting.add(task)
+        task.add_done_callback(_waiting.discard)
     await C._send_match_ready(draft, draft_id, message)
     return True

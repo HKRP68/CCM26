@@ -146,7 +146,9 @@ def _render(data, actor, chat_id, page=0):
         lines.append("Today's obligation fulfilled. Additional matches are optional.")
     elif data["status"] == "pending":
         if any(f["status"] in ("open", "live") for f in data["fixtures"]) and data["active"]:
-            lines.append("Complete any ONE eligible fixture below. No particular opponent is mandatory.")
+            left = data["target"] - data["done"]
+            lines.append("Complete any ONE eligible fixture below. No particular opponent is mandatory." if not data.get("by_day") else
+                         f"Play the {left} match{'' if left == 1 else 'es'} marked “must play”. The others are optional today.")
         else:
             lines.append("No currently playable fixture in today's snapshot. Contact an admin if this persists.")
     elif not data["target"]:
@@ -162,7 +164,7 @@ def _render(data, actor, chat_id, page=0):
         cells = [[R.cell(R.bold(h), header=True) for h in ("MATCH", "OPPONENT", "STATUS")]]
         for f in visible:
             number = f"M{f['match']}" + (f" · R{f['round']}" if f["round"] else "")
-            label = STATUS.get(f["status"], f["status"])
+            label = STATUS.get(f["status"], f["status"]) + (" · must play" if f.get("required") and f["status"] in ("open", "live") else "")
             cells.append([R.cell(number), R.cell(f["rival"]), R.cell(label)])
             html.append(f"{escape(number)} · <b>{escape(f['rival'])}</b> · {escape(label)}")
         blocks.append(R.table(cells, bordered=True, compact=True))

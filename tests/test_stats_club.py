@@ -279,3 +279,63 @@ def test_season_seven_sides_keep_their_colour_and_badge():
     from services.stats_hub import book
     assert book.season_colour("Bihar Babuaans") == "#dcf01a"
     assert book.season_colour("Nobody XI") is None
+
+
+def test_a_message_waits_for_start_in_the_same_run(hall):
+    new_result(hall)
+    hall.bot.trouble = {OWNER: Forbidden("bot can't initiate conversation with a user")}
+    desk = hall.letters()
+    hall.look(desk)
+    hall.look(desk, 400)
+    hall.bot.trouble = {}
+    N.reached(OWNER)
+    hall.look(desk, 400)
+    hall.look(desk, 400)
+    assert [person for person, *_ in hall.bot.sent].count(OWNER) == 1
+
+
+def test_a_refusal_never_replaces_their_own_off(hall):
+    N.choose(OWNER, N.OFF)
+    N._blocked(OWNER)
+    N._blocked(OWNER + 1)
+    assert (N.wants(OWNER), N.wants(OWNER + 1)) == (N.OFF, N.BLOCKED)
+
+
+def test_who_may_read_it_is_asked_again_before_it_goes(hall):
+    team = hall.team("Mumbai Masters")
+    assert N._may(hall.tour.id, team.id, OWNER) and not N._may(hall.tour.id, team.id, OWNER + 1)
+    N.choose(OWNER, N.OFF)
+    assert not N._may(hall.tour.id, team.id, OWNER)
+
+
+def test_one_message_is_claimed_whole_or_not_at_all(hall):
+    import database
+    tid = hall.tour.id
+    assert A._claim(database.engine, tid, "b", str(OWNER), N.KIND)
+    assert N.Letters._claim_all(tid, ("a", "b"), str(OWNER)) == []
+    assert A._claim(database.engine, tid, "a", str(OWNER), N.KIND)              # given back
+
+
+def test_every_result_told_is_in_the_message(hall):
+    team = hall.team("Mumbai Masters")
+    new_result(hall)
+    games = [f for f in hall.db.query(TournamentMatch).filter_by(status="completed").order_by(TournamentMatch.id) if team.id in (f.team1_id, f.team2_id)]
+    from unittest.mock import patch
+    with patch.object(N, "MOST", 1):
+        words = N.after(hall.db, hall.tour, team, games)
+    assert f"{len(games) - 1} earlier: " in words and "Match 7" in words
+    # An older match played again tells its own story, not that of the latest one.
+    older = N.after(hall.db, hall.tour, team, games[:1])
+    step = next(p for p in club.room(hall.db, hall.tour, team)["path"] if p["match"] == games[0].id)
+    assert f"Morale {step['morale_was']} → <b>{step['morale']}</b>" in older and f"(now {team.morale})" in older
+
+
+def test_points_lost_for_a_defeat_count_in_the_place_before(hall):
+    from services import tournament_service as TS
+    hall.tour.points_loss = -2
+    hall.db.commit()
+    TS.recompute_standings(hall.db, hall.tour.id)
+    before = club.places(hall.db, hall.tour)
+    fixture = new_result(hall)
+    for team in hall.db.query(TournamentTeam).filter_by(tournament_id=hall.tour.id):
+        assert club.place_without(hall.db, hall.tour, team, [fixture]) == before[team.id][0], team.name

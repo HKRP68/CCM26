@@ -95,6 +95,34 @@ class RemovingAResult(LinkCase):
         self.session.commit()
         self.assertEqual((self.left(row), self.left(again)), (0, 2))
 
+    def test_two_results_can_be_removed_in_any_order(self):
+        for older_first in (True, False):
+            row, (first, second) = self.rule_out(1), self.fixtures()[:2]
+            self.settle(first)
+            self.settle(second)
+            newer = self.rule_out(2)
+            newer.tournament_match_id = second.id
+            self.session.commit()
+            for fx in (first, second) if older_first else (second, first):
+                self.ts.delete_tournament_match(self.session, fx.id)
+                self.session.commit()
+            self.assertEqual(self.left(row), 1, older_first)
+            self.session.delete(row)
+            self.session.commit()
+
+    def test_a_match_owed_behind_a_newer_injury_is_served_by_the_replay(self):
+        row, (first, second) = self.rule_out(1), self.fixtures()[:2]
+        self.settle(first)
+        self.settle(second)
+        newer = self.rule_out(2)
+        newer.tournament_match_id = second.id
+        self.session.commit()
+        self.ts.delete_tournament_match(self.session, first.id)
+        self.settle(first)
+        self.ts.delete_tournament_match(self.session, second.id)
+        self.session.commit()
+        self.assertEqual(self.left(row), 0)
+
     def test_deleting_the_fixture_does_the_same(self):
         row = self.rule_out(2)
         fx = self.fixtures()[0]

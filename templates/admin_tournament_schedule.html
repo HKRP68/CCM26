@@ -302,6 +302,7 @@
       {% for fx in knockout %}
       {% set t1 = tt_map.get(fx.team1_id) %}
       {% set t2 = tt_map.get(fx.team2_id) %}
+      {% set waiting = fx.status == 'scheduled' and fx.opens_at and fx.opens_at > now %}
       <div class="fixture-card {{ fx.status }}">
         <div class="fixture-header">
           <span class="round-badge" style="text-transform:capitalize;">{{ fx.stage|replace('_',' ') }}{% if fx.match_id %} · Game #{{ fx.match_id }}{% endif %}</span>

@@ -958,6 +958,12 @@ def record_import(session, plan):
             raise ValueError("The scorecard must belong to the active stage.")
         if fixture.status != "scheduled" and not scheduler._replay_allowed(session, fixture):
             raise ValueError("The fixture changed after the import preview. Review the current result.")
+    else:
+        # A simulation may have been recorded since: then it is replaced, not counted twice.
+        session.query(Tournament).filter_by(id=fixture.tournament_id).with_for_update().first()
+        session.refresh(fixture)
+        if fixture.status == "completed" and not fixture.is_simulated:
+            raise ValueError("The fixture changed after the import preview. Review the current result.")
     first, second = plan["innings"]
     if plan["swap_sides"]:
         fixture.team1_id, fixture.team2_id = first["team"].id, second["team"].id

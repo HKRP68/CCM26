@@ -555,7 +555,7 @@ def balance_homes(session, tournament_id):
     a match to the other side's home re-stamps its pitch and ground when those
     follow the home team. Returns how many fixtures moved.
     """
-    from collections import Counter
+    from collections import Counter, deque
     from models import Tournament, TournamentMatch
     tid = int(tournament_id)
     tour = session.get(Tournament, tid)
@@ -569,16 +569,36 @@ def balance_homes(session, tournament_id):
                 if fx.team1_id and fx.team2_id and fx.home_team_id in (fx.team1_id, fx.team2_id)]
     hosts = Counter(fx.home_team_id for fx in fixtures)
     before = {fx.id: fx.home_team_id for fx in fixtures}
-    moving = True
-    while moving:  # each move lowers the spread, so this ends
-        moving = False
-        for fx in fixtures:
+    teams = sorted({t for fx in fixtures for t in (fx.team1_id, fx.team2_id)})
+
+    def chain(start):
+        """The fewest matches to turn round so that one home match goes from
+        ``start`` to a team with two fewer. Teams in between keep their number."""
+        came, line = {start: None}, deque([start])
+        while line:
+            here = line.popleft()
+            if hosts[start] - hosts[here] > 1:
+                turned = []
+                while came[here]:
+                    turned.append(came[here])
+                    here = came[here].home_team_id
+                return turned
+            for fx in fixtures:
+                if fx.status == "scheduled" and fx.home_team_id == here:
+                    other = fx.team2_id if here == fx.team1_id else fx.team1_id
+                    if other not in came:
+                        came[other] = fx
+                        line.append(other)
+        return []
+    while True:  # each round lowers the spread, so this ends
+        turned = next(filter(None, map(chain, sorted(teams, key=lambda t: -hosts[t]))), None)
+        if not turned:
+            break
+        for fx in turned:
             other = fx.team2_id if fx.home_team_id == fx.team1_id else fx.team1_id
-            if fx.status == "scheduled" and hosts[fx.home_team_id] - hosts[other] > 1:
-                hosts[fx.home_team_id] -= 1
-                hosts[other] += 1
-                fx.home_team_id = other
-                moving = True
+            hosts[fx.home_team_id] -= 1
+            hosts[other] += 1
+            fx.home_team_id = other
     changed = [fx for fx in fixtures if before[fx.id] != fx.home_team_id]
     if changed:
         from models import TournamentTeam
@@ -1160,6 +1180,9 @@ def configure_phased_release(session, tour, start, end, deadline, size, hours, n
             TournamentMatch.round_no > end, TournamentMatch.status != "scheduled").first()
         if started_later:
             raise ValueError("Include any later round that has already started in the initial range.")
+        if release_mode(tour) == MATCHDAY:
+            from services import match_days
+            match_days.clear(session, tour)     # its opening times would keep the rounds locked
         clear_phased_release(tour)
         tour.fixture_open_through = end
     elif first and first > end:
@@ -1358,6 +1381,13 @@ def is_round_locked(fx, open_round):
     return rno > 0 and rno > int(open_round)
 
 
+def _calendar(session, tid):
+    """True when match days are on and have dates: a match without one waits for it."""
+    from models import Tournament, TournamentMatchDay
+    return (release_mode(session.get(Tournament, int(tid))) == MATCHDAY
+            and session.query(TournamentMatchDay.day_no).filter_by(tournament_id=int(tid)).first() is not None)
+
+
 def fixture_in_open_round(session, fx):
     """True when ``fx`` may be played (or simulated) right now."""
     if fx.tournament_stage_id is not None:
@@ -1365,6 +1395,8 @@ def fixture_in_open_round(session, fx):
         stage = active_stage(session, fx.tournament_id)
         if stage is None or stage.id != fx.tournament_stage_id:
             return False
+    if fx.status == "scheduled" and fx.match_day is None and _calendar(session, fx.tournament_id):
+        return False
     return not is_round_locked(fx, open_round(session, fx.tournament_id))
 
 
@@ -1377,8 +1409,10 @@ def _open_round_filter(session, tid):
     from sqlalchemy import and_, or_
     from models import Tournament, TournamentMatch
     rnd = open_round(session, tid)
-    by_day = (or_(TournamentMatch.opens_at.is_(None),
-                  TournamentMatch.opens_at <= datetime.utcnow())
+    undated = TournamentMatch.opens_at.is_(None)
+    if _calendar(session, tid):
+        undated = and_(undated, TournamentMatch.status != "scheduled")
+    by_day = (or_(undated, TournamentMatch.opens_at <= datetime.utcnow())
               if release_mode(session.get(Tournament, int(tid))) == MATCHDAY else None)
     if rnd is None:
         return by_day

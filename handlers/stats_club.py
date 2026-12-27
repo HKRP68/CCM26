@@ -37,7 +37,7 @@ def club_card(session, tour, team):
         if room["counts"]:
             rows.append(["Every player gets", _signed(room["spirit"])])
         card.table(None, rows, "Dressing room")
-        card.text(f"Captain {room['captain']}" + (f": {room['captain_bonus']}" if room["captain_bonus"] else "") if room["captain"] else
+        card.text(f"Captain {room['captain']}" + (f": {room['captain_bonus']}" if room["captain_bonus"] else ", injured" if room["captain_hurt"] else "") if room["captain"] else
                   "No captain is set, so the players get no captain bonus.")
         if room["path"]:
             last = room["path"][-1]
@@ -158,7 +158,7 @@ async def set_right(update, context):
         if team is None:
             return "Only the owner and co-owners of a team can set it.", None
         try:
-            T.set_right(session, tour, team, by=query.from_user.id)
+            T.set_right(session, tour, team, by=query.from_user.id, only=query.from_user.id)
         except T.Refused as no:
             return str(no), None
         return "Saved. You can still change it any time before the toss.", sheet_card(session, tour, team)

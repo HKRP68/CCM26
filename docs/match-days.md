@@ -29,7 +29,15 @@ gets the day's fixtures and results in that design (`services/s7/day.py`), with
 the franchise logos and colours. Every other tournament gets the plain dark card.
 
 **Strict daily mode:** the day is the match day, and a team owes each match on
-its last day, not only one match a day.
+its last day, not only one match a day. After the last day this goes on for the
+extra days. A match moved to a later day is no longer owed today. When you open
+the next day early, teams keep the time they were promised for the day before.
+
+**A match moved to a rest day** makes it a playing day, and the group is told.
+
+**Going back to an older version of the bot:** turn match days off first. An
+older version does not know the opening times and lets teams play a later day's
+matches early. For the same reason, update the bot before turning match days on.
 
 **Pausing** a tournament does not stop its calendar. Use *Move all days*.
 

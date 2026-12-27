@@ -1,3 +1,19 @@
+## 2026-12-27 — Review of pull request #705 worked through (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** fix what CodeRabbit finds, then merge.
+
+**Completed:** all 26 inline findings and the ones listed in the review itself. The larger ones: both captains can press the team talk (`cl_talk_` is a shared button); a full simulation uses the bowling-first team; phased release drops the calendar; the last day's carry-over has strict windows; strict duties follow a changed calendar (`match_days._duties`); playoffs get their days as the bracket is made; messages to owners are claimed whole, asked again before sending, and due again after Start; a team that changed hands can't be overwritten by its former owner; removing two results gives the same injuries in any order (`"owed"` in `served_json`); home balancing turns chains of matches round.
+
+**Not changed as suggested:** opening the next day early keeps the old deadline of the day before (teams keep the time they were promised). An older bot version doesn't know the opening times: turn match days off before going back (`docs/match-days.md`).
+
+**Modified files:** `admin.py`, `handlers/` (`named_teams.py`, `stats_club.py`, `tournament_daily_schedule.py`, `tournament_today.py`), `services/` (`button_access.py`, `dressing_room.py`, `injury_service.py`, `knockout_service.py`, `league_schedule_service.py`, `match_days.py`, `s7/brand.py`, `s7/lineups.py`, `scorecard_import.py`, `stats_hub/club.py`, `owner_news.py`, `web.py`, `team_sheet.py`, `tournament_controlled_sim.py`, `tournament_dynamics.py`, `tournament_service.py`, `tournament_today.py`), `static/statshub/` (`app.js`, `club.js`, `sheet.js`), `templates/admin_tournament_schedule.html`, and the test files of each.
+
+**Tests:** `pip install "pytest-asyncio<1"`, then 205 related files, each alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`. 3846 pass. 18 fail, the same 18 as on `main` (checked in a separate worktree of `origin/main`): `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_concussion_substitute`, `test_impact_player`, `test_league_seasons_command`, `test_match_dynamics`, `test_stats_fairness`, `test_tournament_injuries`, `test_tournament_presentation`, `test_tournament_studio`, `test_tournament_summary_card`, `test_webapp_tournament`. `test_cdraft` (the abandoned lobby test) also fails on any machine that has been up for less than 10 minutes, with or without this change: it compares `time.monotonic()` with 600 s.
+
+**Known bugs (pre-existing):** as in the sections below.
+
+**Exact next step:** #705 is merged on the owner's word. Deploy the main bot first, then Stats HQ, and play one test match in Telegram.
+
 ## 2026-12-27 — Playing XI saved before the match, five Impact options, Playing XI picture (branch `claude/confident-galileo-cdwhfd`)
 
 **Asked for:** a team sets its Playing XI any time before the match with five Impact Player options; the Impact Player can only be one of the five; after the toss a Playing XI graphic and no selection.

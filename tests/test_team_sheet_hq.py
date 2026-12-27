@@ -159,6 +159,28 @@ def test_the_website_form_there_and_back(world):
         T.save(world.db, world.tour, world.team, *T.from_form({**form, first: ""}))
 
 
+def test_a_team_that_changed_hands_is_not_overwritten(world):
+    world.save()
+    before = T.saved(world.db, world.team.id)
+    world.team.owner_tg_id = world.team.user_tg_id = world.rival
+    world.team.co_owners_json = None
+    world.db.commit()
+    with pytest.raises(T.Refused, match="don't run this team"):
+        T.save(world.db, world.tour, world.team, world.ids(ELEVEN[::-1]), world.ids(FIVE), only=world.owner)
+    with pytest.raises(T.Refused):
+        T.clear(world.team.id, only=world.owner)
+    world.db.expire_all()
+    assert T.saved(world.db, world.team.id) == before
+
+
+def test_the_websites_best_team_fills_the_plan_that_is_open(world):
+    world.save()
+    T.save_best(world.db, world.tour, world.team, T.BOWL)
+    world.db.expire_all()
+    kept = T.saved(world.db, world.team.id)
+    assert set(kept) == {"main", "bowl"} and kept["main"]["xi"] == world.ids(ELEVEN)
+
+
 def test_the_screens(world):
     node = shutil.which("node")
     if not node:

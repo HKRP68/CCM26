@@ -339,7 +339,8 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
             "captain_role": cap_role,
             "rating_deltas": deltas,
             "captaincy_band": band,
-            "talk": side.get("talk") if side.get("talk") in cfg["talks"] else None,
+            # On a strength without team talks a choice made before must not count.
+            "talk": side.get("talk") if mp["talk"] and side.get("talk") in cfg["talks"] else None,
         })
     return snap
 
@@ -690,7 +691,7 @@ def _standing(session, tt):
 def _reasons(session, side, tm):
     """What moved this side's morale and unity, in a few words."""
     rt = side["result_type"]
-    return reasons(rt, _run(session, side["tt"]), _margin_bucket(tm, rt), side["opp_strength"] - side["own_strength"],
+    return reasons(rt, _run(session, side["tt"], _match_key(tm)), _margin_bucket(tm, rt), side["opp_strength"] - side["own_strength"],
                    (side.get("captain") or {}).get("contribution_norm"), collapse=side.get("collapse"), comeback=side.get("comeback"),
                    captain_changed=side.get("captain_changed"), changes=side.get("voluntary_changes", 0))
 
@@ -726,12 +727,14 @@ def reasons(rt, run, margin, gap, norm, *, collapse=False, comeback=False, capta
     return said
 
 
-def _run(session, tt):
-    """Wins in a row as a positive number, losses as a negative one."""
+def _run(session, tt, key):
+    """Wins in a row up to this match as a positive number, losses as a negative one."""
     from models import TournamentTeamDynamicsEvent as Event
-    run = 0
-    for (rt,) in (session.query(Event.result_type).filter_by(tournament_team_id=tt.id)
-                  .order_by(Event.seq.desc(), Event.id.desc()).limit(20)):
+    run, rows = 0, session.query(Event.result_type).filter_by(tournament_team_id=tt.id)
+    here = session.query(Event.seq, Event.id).filter_by(tournament_team_id=tt.id, source_match_id=key).first()
+    if here:        # later rounds may have been played already
+        rows = rows.filter((Event.seq < here.seq) | ((Event.seq == here.seq) & (Event.id <= here.id)))
+    for (rt,) in (rows.order_by(Event.seq.desc(), Event.id.desc()).limit(20)):
         step = {"win": 1, "forfeit_win": 1, "loss": -1, "forfeit_loss": -1}.get(rt, 0)
         if not step or run * step < 0:
             break

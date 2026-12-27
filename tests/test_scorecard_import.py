@@ -937,6 +937,18 @@ class CardFromBotRecordsTests(ImportCase):
         self.assertFalse(fx.is_simulated)
         self.assertEqual((fx.inn1_runs, fx.inn2_runs), (147, 147))
 
+    def test_a_simulation_after_the_preview_is_replaced_not_counted_twice(self):
+        from unittest import mock
+        plan = self.si.plan_import(self.session, self.fixture, parse_scorecard(_bot_file(result_text="Mumbai Indians won by 7 runs")))
+        self.session.commit()
+        other = type(self.session)(bind=self.session.get_bind())
+        self.ts.simulate_fixture(other, self.fixture.id, "2")
+        other.commit()
+        other.close()
+        with mock.patch.object(self.ts, "_retract_simulated", wraps=self.ts._retract_simulated) as retract:
+            self.si.record_import(self.session, plan)
+        retract.assert_called_once()
+
     def test_a_real_result_still_cannot_be_overwritten(self):
         self._import()
         with self.assertRaises(ScorecardError):

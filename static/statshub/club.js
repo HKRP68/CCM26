@@ -20,7 +20,7 @@
   function captain(r) {
     const played = r.path.filter((p) => p.captain).slice(-5).reverse();
     return section("Captain", null, h("div", { class: "panel" }, r.captain
-      ? [h("div", { class: "captain" }, h("span", { class: "who" }, h("b", null, r.captain), h("small", null, r.captain_bonus ? `Gives ${r.captain_bonus}` : "No bonus in this tournament")), h("span", { class: "val" }, h("b", null, r.cpi), h("small", null, "form")))]
+      ? [h("div", { class: "captain" }, h("span", { class: "who" }, h("b", null, r.captain), h("small", null, r.captain_bonus ? `Gives ${r.captain_bonus}` : r.captain_hurt ? "Injured, so no bonus now" : "No bonus in this tournament")), h("span", { class: "val" }, h("b", null, r.cpi), h("small", null, "form")))]
       : h("p", null, h("b", null, "No captain is set. "), "The players get no captain bonus until the tournament's admin sets one.")),
       played.length > 0 && h("div", { style: { "margin-top": "10px" } }, grid([["Match", (p) => h("span", null, p.no ? `Match ${p.no}` : "Match", h("small", { class: "muted", style: { display: "block", "font-weight": 400 } }, p.vs ? "v " + p.vs : ""))], ["Captain", (p) => h("span", null, p.captain.name, h("small", { class: "muted", style: { display: "block" } }, p.captain.line)), "l"], ["Score", (p) => h("b", null, p.captain.score), null, "Out of 100, by role"]], played)));
   }

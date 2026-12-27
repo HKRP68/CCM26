@@ -76,6 +76,17 @@ class DressingRoomTests(_DynCase):
         self.assertEqual(points("together"), {"bat": 0, "bowl": 0})
         self.assertIsNone(self.snapshot("normal", talk="nonsense")["talk"])
 
+    def test_a_talk_does_nothing_on_light(self):
+        self.assertIsNone(self.snapshot("light", talk="attack")["talk"])
+
+    def test_the_streak_is_the_one_of_that_match(self):
+        from models import TournamentTeamDynamicsEvent as Event
+        for n, result in enumerate(("win", "win", "loss"), 1):
+            self.session.add(Event(tournament_id=self.tour.id, tournament_team_id=self.a.id, source_match_id=n, seq=n, result_type=result,
+                                   morale_input_json="{}", unity_input_json="{}", version=1))
+        self.session.flush()
+        self.assertEqual([self.td._run(self.session, self.a, n) for n in (1, 2, 3)], [1, 2, -1])
+
     def test_the_match_reads_the_tournament_and_the_home_team(self):
         from models import ClubProfile
         self.tour.dynamics_strength = "normal"

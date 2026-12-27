@@ -70,7 +70,7 @@ def room(session, tour, team, cfg=None, *, full=True):
     now = dressing_room.standing(session, tour, team, home=True, cfg=cfg)
     key = TD.club_key_for_tteam(team)
     club = session.query(ClubProfile).filter_by(club_key=key).first() if key else None
-    out = {k: now[k] for k in ("id", "name", "morale", "unity", "cpi", "momentum", "fans", "captain", "captain_bonus")}
+    out = {k: now[k] for k in ("id", "name", "morale", "unity", "cpi", "momentum", "fans", "captain", "captain_hurt", "captain_bonus")}
     out.update(morale_word=_morale_word(now["morale"]), unity_word=_unity_word(now["unity"]), counts=bool(cfg["match_power_enabled"]),
                spirit=round(now["spirit"], 1), crowd=round(now["crowd"], 1),
                reputation=club.reputation if club else None, tier=club.reputation_tier if club else None)
@@ -113,9 +113,9 @@ def place_without(session, tour, team, matches):
     games = [f for f in TS.completed_league_matches(session, tour.id) if f.id not in skip]
     if not games:
         return None
-    points = B.num(tour.points_win), B.num(tour.points_tie)
-    none = B.num(tour.points_no_result)
-    table = standings.tally([(t.id, t.name, t.points_adjust) for t in sides], games, *points, B.num(tour.points_loss), none, quota=B.num(tour.overs) * 6)
+    points = tour.points_win or 0, tour.points_tie or 0       # a loss may cost points
+    none = tour.points_no_result or 0
+    table = standings.tally([(t.id, t.name, t.points_adjust) for t in sides], games, *points, tour.points_loss or 0, none, quota=B.num(tour.overs) * 6)
     ranked = standings.order(table.values(), tour.tiebreak or "nrr", games, *points, none)
     return next((n for n, row in enumerate(ranked, 1) if row.id == team.id), None)
 

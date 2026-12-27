@@ -33,9 +33,10 @@
     let plan = editor.plan && editor.team === team.id ? editor.plan : "main", held = null, busy = false, said = null;
     const box = h("div", { class: "sheet-edit" });
     const now = () => drafts[key(plan)] || start(plan), dirty = () => !board.saved[plan] || !same(now(), start(plan));
-    const set = (next) => { drafts[key(plan)] = next; said = null; held = null; draw(); };
+    const set = (next) => { if (busy) return; drafts[key(plan)] = next; said = null; held = null; draw(); };
 
     function tap(place) {
+      if (busy) return;
       if (held && same(held, place)) { held = null; return draw(); }
       if (!held) { held = place; return draw(); }
       if (held[0] === "rest" && place[0] === "rest") { held = place; return draw(); }
@@ -47,11 +48,12 @@
         number != null && h("i", { class: "no" }, number), h("span", { class: "who" }, h("b", null, p ? p.name : "Empty place"), h("small", null, !p ? "Tap here, then a player" : p.hurt ? `Injured, out for ${HQ.plural(p.hurt, "match", "matches")}` : marks)), h("strong", null, p && p.rating != null ? p.rating : ""));
     }
     async function send(body, done) {
+      const at = key(plan), sent = drafts[at];
       busy = true; draw();
       try {
         const fresh = await HQ.private(`/api/me/team/${tour.id}/${team.id}`, body);
         for (const k of Object.keys(board)) delete board[k];
-        Object.assign(board, fresh); delete drafts[key(plan)];
+        Object.assign(board, fresh); if (drafts[at] === sent) delete drafts[at];
         const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.sheet = fresh.state;
         HQ.toast(done); said = null; if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success");
       } catch (e) { said = e.message; }
@@ -59,12 +61,12 @@
     }
     function draw() {
       const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.at : null;
-      editor.plan = plan; editor.team = team.id;
+      editor.plan = plan; editor.team = team.id; box.inert = busy;      /* what is being saved stays as it is */
       const mine = now(), rules = checks(board, mine), good = rules.every(([ok]) => ok), saved = board.saved[plan], other = plan === "bowl" && !saved && !drafts[key("bowl")];
       const used = new Set([...mine.xi, ...mine.impact]), rest = board.players.filter((p) => !used.has(p.id));
       const tell = said ? ["bad", said] : saved && saved.problem && !dirty() ? ["bad", saved.problem] : !saved && plan === "main" ? ["", "Not saved yet. This is your best team by rating"] : dirty() && !other ? ["", "Changes not saved"] : saved ? ["good", "Saved. This team plays"] : null;
       box.replaceChildren(...[
-        choice(board.plans.map((p) => [p.key, p.name]), plan, (k) => { plan = k; held = null; said = null; draw(); }, "Which team"),
+        choice(board.plans.map((p) => [p.key, p.name]), plan, (k) => { if (busy) return draw(); plan = k; held = null; said = null; draw(); }, "Which team"),
         tell && h("p", { class: "ribbon " + tell[0], role: "status" }, tell[1]),
         other ? h("div", { class: "panel" }, h("p", null, "Your main team also plays when you bowl first. You can name another eleven for that, for example with one more bowler."),
           h("div", { class: "actions" }, h("button", { type: "button", class: "btn", disabled: !board.saved.main, onclick: () => set(start("bowl")) }, "Name another eleven")), !board.saved.main && note("Save your main team first."))

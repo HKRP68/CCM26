@@ -36,11 +36,13 @@ def captain_bonus(role, mp):
 def standing(session, tour, team, *, home=False, cfg=None):
     """One team's figures, with what they are worth in rating points."""
     from models import ChallengeTeam
+    from services import injury_service
     from services.captain_broadcast_branding import designated_captain
     from services.xi_rules import challenge_player_category
     cfg = cfg or get_config(session)
     mp = match_power(cfg, tour.dynamics_strength)
     captain = designated_captain(session, session.get(ChallengeTeam, team.challenge_team_id)) if team.challenge_team_id else None
+    hurt = captain is not None and captain.id in injury_service.unavailable_for_team(session, tour, team.challenge_team_id)[0]
     role = TD.normalize_role(challenge_player_category(captain)) if captain else None
     fans = TD.club_fans(session, team)
     spirit = TD._small_team_nudge(team.morale, team.unity, mp)
@@ -49,7 +51,7 @@ def standing(session, tour, team, *, home=False, cfg=None):
     return {"id": team.id, "name": team.name or "Team", "morale": team.morale, "unity": team.unity, "cpi": team.cpi,
             "momentum": team.campaign_momentum, "fans": fans, "home": home, "spirit": spirit if on else 0.0,
             "crowd": crowd if on else 0.0, "total": spirit + crowd if on else 0.0, "captain": captain.name if captain else None,
-            "captain_bonus": captain_bonus(role, mp) if captain and on else None}
+            "captain_hurt": hurt, "captain_bonus": captain_bonus(role, mp) if captain and on and not hurt else None}
 
 
 def _side(row):
@@ -58,6 +60,8 @@ def _side(row):
              f"🔥 Morale <b>{row['morale']}</b>, {_morale_word(row['morale'])} · 🤝 Unity <b>{row['unity']}</b>, {_unity_word(row['unity'])}"]
     if row["captain_bonus"]:
         lines.append(f"👑 {html.escape(row['captain'])}: {row['captain_bonus']}")
+    elif row["captain_hurt"]:
+        lines.append(f"👑 {html.escape(row['captain'])} is injured, so no captain bonus today")
     elif not row["captain"]:
         lines.append("👑 No captain set, so no captain bonus")
     if row["home"] and row["crowd"] >= .05:

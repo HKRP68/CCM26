@@ -33,11 +33,12 @@ def load(session, tour, team, viewer, now=None):
         raise ValueError("This strict tournament or team is no longer available.")
     day, _, _ = daily.window_for(session, tour, now)
     row = session.get(TournamentStrictDay, (tour.id, team.id, day))
+    from services import match_days
     data = dict(tid=tour.id, team_id=team.id, tour=tour.name, team=team.name,
                 day=day, status="not opened", target=0, done=0, deadline=None,
                 fixtures=[], manager=ts.is_team_member(team, viewer),
                 group_id=tour.announce_chat_id, command=ts.start_command(session, tour),
-                active=tour.status == "active")
+                active=tour.status == "active", by_day=match_days.enabled(tour))
     from services.tournament_daily_notices import deadline_lines
     data["deadline_lines"] = deadline_lines(session, tour, row, now)
     if row is None:
@@ -50,8 +51,7 @@ def load(session, tour, team, viewer, now=None):
     boundary = schedule.open_round(session, tour.id)
     stage = tournament_studio.active_stage(session, tour.id)
     names = {t.id: t for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
-    from services import match_days
-    by_day = match_days.enabled(tour)
+    by_day = data["by_day"]
     extra = match_days.playable(session, tour, team.id, now) if by_day else []
     fixtures.update({fx.id: fx for fx in extra})
     for fid in list(dict.fromkeys(ids + [fx.id for fx in extra])):
@@ -63,7 +63,8 @@ def load(session, tour, team, viewer, now=None):
         data["fixtures"].append(dict(id=fid, match=(fx.match_no or fx.id) if fx is not None else fid,
                      round=fx.round_no if fx is not None else 0,
                      rival_id=rival.id if rival else None,
-                     rival=rival.name if rival else "—", status=status))
+                     rival=rival.name if rival else "—", status=status,
+                     required=by_day and fid in ids))
     data["fixtures"].sort(key=lambda f: ({"open":0,"live":1,"played today":2}.get(f["status"],3),
                                          f["round"], f["match"], f["id"]))
     data["target"] = 0 if data["status"] in ("bye", "excused", "protected") else (

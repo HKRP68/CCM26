@@ -95,8 +95,11 @@ def problem(side, xi, impact):
     return None
 
 
-def save(session, tour, team, xi, impact, *, plan=MAIN, by=None):
-    """Check a sheet and keep it. Raises ``Refused`` with the reason."""
+def save(session, tour, team, xi, impact, *, plan=MAIN, by=None, only=None):
+    """Check a sheet and keep it. Raises ``Refused`` with the reason.
+
+    ``only``: the Telegram id that must still run the team as it is written.
+    """
     side = club(session, tour, team)
     if side is None or tour.status == "completed":
         raise Refused("Teams can't be named in this tournament.")
@@ -111,10 +114,22 @@ def save(session, tour, team, xi, impact, *, plan=MAIN, by=None):
     wrong = problem(side, xi, impact)
     if wrong:
         raise Refused(wrong)
-    _write(team.id, plan, dict(xi_json=json.dumps(xi), impact_json=json.dumps(impact), saved_by=by, saved_at=datetime.utcnow()))
+    _write(team.id, plan, dict(xi_json=json.dumps(xi), impact_json=json.dumps(impact), saved_by=by, saved_at=datetime.utcnow()), only)
 
 
-def _write(team_id, plan, values):
+def _still_theirs(db, team_id, person):
+    """In the transaction that writes: a team can get a new owner while a page is open."""
+    if person is None:
+        return
+    from models import TournamentTeam
+    from services.stats_hub.club import people
+    table = TournamentTeam.__table__
+    row = db.execute(table.select().where(table.c.id == int(team_id)).with_for_update()).first()
+    if row is None or int(person) not in people(row):
+        raise Refused("You don't run this team any more.")
+
+
+def _write(team_id, plan, values, only=None):
     from sqlalchemy.exc import IntegrityError
     import database
     from models import TournamentTeamSheet
@@ -122,6 +137,7 @@ def _write(team_id, plan, values):
     here = (table.c.tournament_team_id == int(team_id)) & (table.c.plan == plan)
     for last in (False, True):
         with database.engine.begin() as db:
+            _still_theirs(db, team_id, only)
             if db.execute(table.update().where(here).values(**values)).rowcount:
                 return
         try:
@@ -133,13 +149,14 @@ def _write(team_id, plan, values):
                 raise
 
 
-def clear(team_id, plan=None):
+def clear(team_id, plan=None, *, only=None):
     """Forget one sheet, or all of a team's."""
     import database
     from models import TournamentTeamSheet
     table = TournamentTeamSheet.__table__
     gone = table.delete().where(table.c.tournament_team_id == int(team_id))
     with database.engine.begin() as db:
+        _still_theirs(db, team_id, only)
         db.execute(gone.where(table.c.plan == plan) if plan else gone)
 
 
@@ -191,7 +208,7 @@ def _mended(side, wanted, options):
             return xi if _legal(xi, side) else None
         role, here = wanted[left[0]][1], {p.id for p in xi if p}
         pool = sorted((p for p in side.fit if p.id not in here), key=lambda p: (
-            R.challenge_player_category(p) != role, p.id not in listed, listed.index(p.id) if p.id in listed else 0, -R.challenge_numeric_rating(p)))
+            p.id not in listed, R.challenge_player_category(p) != role, listed.index(p.id) if p.id in listed else 0, -R.challenge_numeric_rating(p)))
         # The last place may need someone particular, a keeper or a local say.
         for p in pool if len(left) == 1 else pool[:TRIES]:
             found = fill([*xi[:left[0]], p, *xi[left[0] + 1:]], left[1:])
@@ -228,17 +245,26 @@ def named(session, tour, team, *, bowling_first=False, last=()):
     return dict(xi=xi, impact=impact, how="best", changes=[]) if xi else None
 
 
-def set_right(session, tour, team, *, by=None):
+def set_right(session, tour, team, *, by=None, only=None):
     """Save a legal team in one go: what is saved with its gaps filled, or the best eleven."""
     done = False
     for plan in [MAIN, *(p for p in saved(session, team.id) if p == BOWL)]:
         found = named(session, tour, team, bowling_first=plan == BOWL)
         if found:
-            save(session, tour, team, [p.id for p in found["xi"]], [p.id for p in found["impact"]], plan=plan, by=by)
+            save(session, tour, team, [p.id for p in found["xi"]], [p.id for p in found["impact"]], plan=plan, by=by, only=only)
             session.expire_all()
             done = True
     if not done:
         raise Refused("Your squad can't make a legal Playing XI now.")
+
+
+def save_best(session, tour, team, plan=MAIN):
+    """The best eleven as this plan, whatever was there."""
+    side = club(session, tour, team)
+    xi, impact = best(side) if side else ([], [])
+    if not xi:
+        raise Refused("Your squad can't make a legal Playing XI now.")
+    save(session, tour, team, [p.id for p in xi], [p.id for p in impact], plan=plan)
 
 
 def website(session, tour, open_team=None, plan=MAIN):

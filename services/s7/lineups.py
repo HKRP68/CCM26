@@ -85,7 +85,7 @@ def man(p, captain=None):
     """A squad player as the card takes them."""
     from services import xi_rules as R
     rating = R.challenge_rating_or_none(p)
-    return dict(name=B.latin(p.name, "Player"), role=R.challenge_player_category(p), rating=rating, overseas=R.challenge_is_overseas(p),
+    return dict(name=B.name(p.name, "Player"), role=R.challenge_player_category(p), rating=rating, overseas=R.challenge_is_overseas(p),
                 captain=captain is not None and p.id == captain)
 
 

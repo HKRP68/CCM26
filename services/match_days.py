@@ -18,6 +18,7 @@ All times are UTC in the database and IST on screen.
 """
 from datetime import datetime, timedelta
 from html import escape
+import json
 import logging
 
 from models import Tournament, TournamentMatch, TournamentMatchDay as Day, TournamentStrictDay, TournamentTeam
@@ -228,6 +229,7 @@ def configure(session, tour, start, *, rounds_per_day=2, rest_every=0, carry_day
         running.closes_at = start
     session.flush()
     sync(session, tour, now, start=start)
+    _duties(session, tour, days(session, tour), now)
     _clock(session, tour, now)
     return tour
 
@@ -241,8 +243,10 @@ def _wipe(session, tour):
 
 
 def clear(session, tour):
-    """Turn match days off: every lock and date of the calendar goes. Caller commits."""
+    """Turn match days off: every lock and date of the calendar goes, and the
+    daily duties that were counted by it. Caller commits."""
     _wipe(session, tour)
+    session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, status="pending").delete(synchronize_session="fetch")
     tour.fixture_release_mode = "rolling"
     tour.fixture_round_window, tour.fixture_open_through = 1, 0
     tour.round_deadline_at, tour.round_tracked, tour.round_reminder_stage = None, 0, 0
@@ -277,12 +281,35 @@ def _restamp(session, tour, rows, now):
          .filter(TournamentMatch.tournament_id == tour.id, TournamentMatch.match_day == row.day_no,
                  TournamentMatch.status == "scheduled")
          .update({TournamentMatch.opens_at: row.opens_at}, synchronize_session="fetch"))
-    day = current(rows, now)
-    if day is not None:
-        session.query(TournamentStrictDay).filter_by(
-            tournament_id=tour.id, day_key=strict_key(day), status="pending").update(
-                {TournamentStrictDay.deadline_at: day.closes_at}, synchronize_session="fetch")
+    _duties(session, tour, rows, now)
     _clock(session, tour, now)
+
+
+def _duties(session, tour, rows, now):
+    """Fit the strict obligations still running to the calendar as it is now.
+
+    The open day's end is their deadline, and a match that now has a later last
+    chance is no longer owed. When the next day is opened early, the teams keep
+    the time they were promised for the day before.
+    """
+    window = _window(rows, tour, now)
+    if window is None:
+        return
+    pending = session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, status="pending").with_for_update().all()
+    if not pending:
+        return
+    day_of = dict(session.query(TournamentMatch.id, TournamentMatch.match_day).filter(
+        TournamentMatch.tournament_id == tour.id, TournamentMatch.status == "scheduled", TournamentMatch.match_day.isnot(None)))
+    for row in pending:
+        if row.day_key == window[0]:
+            row.deadline_at = window[2]
+        ids = json.loads(row.due_json)
+        left = [i for i in ids if i not in day_of or due_at(rows, tour, day_of[i]) <= row.deadline_at]
+        if left != ids:
+            row.due_json, row.target = json.dumps(left), len(left) or 1
+            if not left:
+                row.status = "bye"
+    session.flush()
 
 
 def postpone(session, tour, hours, now=None):
@@ -335,8 +362,12 @@ def move(session, tour, fixture_id, day_no, now=None):
             raise ValueError("It must come after the match that decides who plays in it.")
         if f.id in (fx.feeds_winner_to_id, fx.feeds_loser_to_id) and f.match_day <= row.day_no:
             raise ValueError("It must come before the match its winner plays in.")
+    if row.kind == "rest":
+        # It is a playing day now, and is told as one, also if it has begun.
+        row.kind, row.opened_posted_at = "playoff" if _is_playoff(fx) else "play", None
     _put(fx, row)
     session.flush()
+    _duties(session, tour, days(session, tour), now)
     return fx
 
 
@@ -380,15 +411,25 @@ def _clock(session, tour, now):
 
 # ── Strict daily participation ───────────────────────────────────────
 
-def strict_key(day):
-    """IST opening date. A day opened early on another's date adds no second duty."""
-    return (day.opens_at + IST_OFFSET).date().isoformat()
+def _window(rows, tour, now):
+    """``(key, start, end)`` of the open day. After the last one, the days its
+    matches are carried over for. The key is the IST opening date: a day opened
+    early on another's date adds no second duty."""
+    day = current(rows, now)
+    if day is None:
+        return None
+    start, end = day.opens_at, day.closes_at
+    if day is rows[-1] and end <= now:
+        extra = (now - end) // DAY
+        if extra < int(tour.match_carry_days or 0):
+            start = end + extra * DAY
+            end = start + DAY
+    return (start + IST_OFFSET).date().isoformat(), start, end
 
 
 def strict_window(session, tour, now):
     """``(key, start, end)`` of the open match day, or None before the first."""
-    day = current(days(session, tour), now)
-    return None if day is None else (strict_key(day), day.opens_at, day.closes_at)
+    return _window(days(session, tour), tour, now)
 
 
 def owed_today(session, tour, now):
@@ -397,8 +438,9 @@ def owed_today(session, tour, now):
     day = current(rows, now)
     if day is None:
         return set()
+    end = _window(rows, tour, now)[2]
     return {f.id for f in fixtures(session, tour, TournamentMatch.match_day <= day.day_no)
-            if due_at(rows, tour, f.match_day) <= day.closes_at}
+            if due_at(rows, tour, f.match_day) <= end}
 
 
 def playable(session, tour, team_id, now):
@@ -432,14 +474,14 @@ def _picture(session, tour, day, kind):
 
 def opening_post(session, tour, day, now, *, picture=True):
     from services.tournament_watch import Post, _fixtures_cmd
-    if day.kind == "rest":
+    today = fixtures(session, tour, TournamentMatch.match_day == day.day_no)
+    if not today:       # a rest day, or its matches were moved away
         waiting = fixtures(session, tour, TournamentMatch.match_day < day.day_no,
                            TournamentMatch.status == "scheduled")
         text = (f"🛌 <b>Day {day.day_no}: catch-up day</b> · {escape(tour.name)}\nNo new matches today. "
                 + (f"{len(waiting)} earlier match{'es' if len(waiting) != 1 else ''} can still be played."
                    if waiting else "Everybody is up to date."))
         return Post(chat_id=tour.announce_chat_id, text=text, kind="match_day")
-    today = fixtures(session, tour, TournamentMatch.match_day == day.day_no)
     state = "is open" if day.opens_at <= now else f"opens {format_ist(day.opens_at)}"
     text = (f"📅 <b>Day {day.day_no} {state}</b> · {escape(tour.name)}\n"
             f"{_rounds_text(today)} · {len(today)} match{'es' if len(today) != 1 else ''}\n"

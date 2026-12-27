@@ -1525,6 +1525,11 @@ def delete_tournament_match(session, tournament_match_id):
     if not tm:
         return None
     tid = tm.tournament_id
+    # The tournament first, then injuries and tables: the order every result takes.
+    session.query(Tournament).filter_by(id=tid).with_for_update().first()
+    tm = session.query(TournamentMatch).filter_by(id=tm.id).populate_existing().one_or_none()
+    if tm is None:      # removed by someone else a moment ago
+        return None
     if tm.tournament_stage_id is not None:
         from services.tournament_studio import prepare_result_reset
         prepare_result_reset(session, tm)
@@ -1994,7 +1999,7 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
         if tour is None:
             raise ValueError("Tournament not found.")
         uid1, xi1 = controlled.load_xi(session, tour, first)
-        uid2, xi2 = controlled.load_xi(session, tour, second)
+        uid2, xi2 = controlled.load_xi(session, tour, second, bowling_first=True)
         lines = controlled.scorecard(first.name, second.name, xi1, xi2, uid1, uid2,
                                      totals1, totals2, overs, pitch, winner.name, rng,
                                      conditions=conditions)

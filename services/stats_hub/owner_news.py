@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 KIND = "hq_owner"
 ON, OFF, BLOCKED = "on", "off", "blocked"
 PAUSE = .05             # Telegram takes about thirty messages a second
+MOST = 8                # results told one by one; earlier ones are counted
 NIGHT = range(0, 7)     # hours in India when a message makes no sound
 
 
@@ -66,6 +67,36 @@ def wants(telegram_id):
 
 def choose(telegram_id, value):
     _set(f"dm:{int(telegram_id)}", value)
+
+
+def _blocked(telegram_id):
+    """Telegram refused. Their own ``off``, said meanwhile, stays."""
+    from sqlalchemy.exc import IntegrityError
+    notes, key, now = _notes(), f"dm:{int(telegram_id)}", datetime.utcnow()
+    try:
+        with _engine().begin() as db:
+            if not db.execute(notes.update().where((notes.c.key == key) & (notes.c.value == ON)).values(value=BLOCKED, at=now)).rowcount:
+                if db.execute(notes.select().where(notes.c.key == key)).first() is None:
+                    db.execute(notes.insert().values(key=key, value=BLOCKED, at=now))
+    except IntegrityError:
+        pass        # they chose at this very moment
+
+
+def _choices():
+    """Changes whenever a person or the website changes who gets messages."""
+    from sqlalchemy import func, select
+    notes = _notes()
+    with _engine().connect() as db:
+        return tuple(db.execute(select(func.count(), func.max(notes.c.at)).where(notes.c.key.like("dm:%") | notes.c.key.like("owners:%"))).one())
+
+
+def _may(tournament_id, team_id, person):
+    """Asked again just before each message: the team, their choice and the website's switch may have changed."""
+    from models import TournamentTeam
+    table = TournamentTeam.__table__
+    with _engine().connect() as db:
+        team = db.execute(table.select().where(table.c.id == team_id)).first()
+    return bool(team) and person in club.people(team) and wants(person) == ON and tournament_on(tournament_id)
 
 
 def reached(telegram_id):
@@ -139,14 +170,13 @@ def _match_lines(session, team, fixture):
     return out
 
 
-def _spirit(now, count):
-    """What the last ``count`` matches did to the dressing room."""
-    steps = [p for p in now["path"]][-count:]
+def _spirit(now, steps, latest=True):
+    """What these matches did to the dressing room. ``latest``: nothing was counted after them."""
     out = ["🏟 <b>Dressing room</b>"]
     if steps:
         first, last = steps[0], steps[-1]
         for icon, name, key in (("🔥", "Morale", "morale"), ("🤝", "Unity", "unity")):
-            out.append(f"{icon} {name} {first[key + '_was']} → <b>{last[key]}</b> {_moved(first[key + '_was'], last[key])} {now[key + '_word']}")
+            out.append(f"{icon} {name} {first[key + '_was']} → <b>{last[key]}</b> {_moved(first[key + '_was'], last[key])} " + (now[key + '_word'] if latest else f"(now {now[key]})"))
         if last["captain"]:
             c = last["captain"]
             said = "great day" if c["score"] >= 65 else "bad day" if c["score"] <= 35 else "steady"
@@ -178,26 +208,36 @@ def club_place(state):
     return f"{ordinal(state['place'])} of {state['of']}" + (f" in {escape(state['group'])}" if state["group"] else "")
 
 
-def after(session, tour, team, fixtures):
-    """The message about ``fixtures``, this team's new results, oldest first."""
+def after(session, tour, team, fixtures, tell=False):
+    """The message about ``fixtures``, this team's new results, oldest first.
+    ``tell``: its fate has not been said yet, so it is said here."""
     state, last = club.progress(session, tour, team), fixtures[-1]
     league = last.stage in ("league", "group")
-    parts = [[f"🏏 <b>{escape(team.name)}</b> · {escape(tour.name)}"], [line for f in fixtures[-4:] for line in _match_lines(session, team, f)]]
+    parts = [[f"🏏 <b>{escape(team.name)}</b> · {escape(tour.name)}"], [*_earlier(team, fixtures[:-MOST]), *(line for f in fixtures[-MOST:] for line in _match_lines(session, team, f))]]
     standing = _table(session, tour, team, state, fixtures) if league else []
     fate = fates(session, tour).get(team.id)
-    if fate and (league or fate[0] == "out"):
+    if fate and (tell or league or fate[0] == "out"):
         standing.append(fate[1])
     elif league and state["need"]:
         standing.append(f"🎯 {escape(state['need'])}")
     parts.append(standing)
     now = club.room(session, tour, team)
     if now:
-        parts.append(_spirit(now, len(fixtures)))
+        from services.tournament_dynamics_config import get_config
+        whole, new = club.path(session, team, get_config(session)), {f.id for f in fixtures}
+        parts.append(_spirit(now, [p for p in whole if p["match"] in new], not whole or whole[-1]["match"] in new))
     if state["hurt"]:
         parts.append(["🩹 Out: " + ", ".join(f"{escape(name or 'Player')} ({n} match{'' if n == 1 else 'es'})" for name, _what, n in state["hurt"][:6])])
     if state["next"]:
         parts.append([f"⏭ <b>Next</b> {escape(club.next_line(session, state['next'][0], team.id))}", *_sheet(session, tour, team)])
     return "\n\n".join("\n".join(p) for p in parts if p)
+
+
+def _earlier(team, fixtures):
+    if not fixtures:
+        return []
+    won, lost = (sum(1 for f in fixtures if f.winner_team_id and (f.winner_team_id == team.id) is mine) for mine in (True, False))
+    return [f"{len(fixtures)} earlier: {won} won, {lost} lost"]
 
 
 def _sheet(session, tour, team):
@@ -277,9 +317,22 @@ class Letters(A.Desk):
 
     def __init__(self, clock=time.monotonic):
         super().__init__((), clock)
+        self.choices = None
+
+    async def look(self, context):
+        """Someone pressed Start or switched messages on: what still waits for them is due again."""
+        try:
+            now = await asyncio.to_thread(_choices)
+        except Exception as exc:
+            logger.warning("Team news settings could not be read (%s).", type(exc).__name__)
+            return
+        if now != self.choices:
+            self.choices = now
+            self.done.clear()
+        await super().look(context)
 
     def _todo(self, tournament_id):
-        """``[(person, [keys], words, path)]`` not sent yet."""
+        """``[(person, [keys], words, path, team id)]`` not sent yet."""
         def view(session, tour):
             if not tournament_on(tour.id):
                 return []
@@ -296,16 +349,19 @@ class Letters(A.Desk):
                     tell = fate_key and fate_key not in posted[person]
                     if not new and not tell:
                         continue
-                    if tuple(new) not in words:
-                        words[tuple(new)] = after(session, tour, team, [games[k] for k in new]) if new else fate_letter(session, tour, team, fate)
-                    out.append((person, new + ([fate_key] if tell else []), words[tuple(new)], f"/t/{tour.id}/club/{team.id}"))
+                    keys = (*new, *([fate_key] if tell else ()))        # all of it is in the message
+                    if keys not in words:
+                        words[keys] = after(session, tour, team, [games[k] for k in new], bool(tell)) if new else fate_letter(session, tour, team, fate)
+                    out.append((person, keys, words[keys], f"/t/{tour.id}/club/{team.id}", team.id))
             return out
         return self._open(tournament_id, view) or []
 
     async def post(self, context, tournament_id):
         fine = True
-        for person, keys, words, path in await asyncio.to_thread(self._todo, tournament_id):
-            notes = [n for n in [await asyncio.to_thread(A._claim, _engine(), tournament_id, key, str(person), KIND) for key in keys] if n is not None]
+        for person, keys, words, path, team_id in await asyncio.to_thread(self._todo, tournament_id):
+            if not await asyncio.to_thread(_may, tournament_id, team_id, person):
+                continue
+            notes = await asyncio.to_thread(self._claim_all, tournament_id, keys, str(person))
             if not notes:
                 fine = False        # another copy is sending it: make sure later
                 continue
@@ -315,7 +371,7 @@ class Letters(A.Desk):
             except Exception as exc:
                 if _refused(exc):
                     error = "They have not started the Stats HQ bot."
-                    await asyncio.to_thread(choose, person, BLOCKED)
+                    await asyncio.to_thread(_blocked, person)
                 elif not A._maybe_sent(exc):
                     error, fine = type(exc).__name__, False
                     logger.warning("Team news was not sent (%s).", error)
@@ -323,6 +379,19 @@ class Letters(A.Desk):
                 await asyncio.to_thread(A._finish, _engine(), note, "", (), error)
             await asyncio.sleep(PAUSE)
         return fine
+
+    @staticmethod
+    def _claim_all(tournament_id, keys, chat):
+        """The message is one, so all of it is ours or none."""
+        notes = []
+        for key in keys:
+            note = A._claim(_engine(), tournament_id, key, chat, KIND)
+            if note is None:
+                for held in notes:
+                    A._finish(_engine(), held, error="Another copy is sending a part of it.")
+                return []
+            notes.append(note)
+        return notes
 
     @staticmethod
     async def _write(context, person, words, path):

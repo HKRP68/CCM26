@@ -68,6 +68,7 @@ WORKLOAD_SEVERITIES = (
 )
 RECOVERY_HOURS = {"niggle": 1, "strain": 2, "serious": 4}
 EARLY = "early"  # in ``served_json``: healed by an admin or by the clock
+OWED = "owed"    # a match given back while the player was out with a newer injury
 
 
 def timed_recovery(tour):
@@ -301,12 +302,13 @@ def filter_impact_benches(session, state):
                     if int(p["roster_id"]) in squad_ids and int(p["roster_id"]) not in xi_ids]
         hurt_ids, _rows = unavailable_for_team(session, tour, team_id)
         candidate = dict(state, **{f"{side}_bench": pool})
-        fit = [p for p in impact_player.cipl_bench_for(candidate, side)
-               if int(p["roster_id"]) not in hurt_ids]
+        ready = lambda c: [p for p in impact_player.cipl_bench_for(c, side) if int(p["roster_id"]) not in hurt_ids]
+        fit = ready(candidate)
         # A team named ahead of the match has its Impact options; the rest of
         # the squad is kept apart for a concussion.
         if options is not None:
-            state.setdefault("squad_reserves", {})[str(uid)] = [p for p in fit if int(p["roster_id"]) not in options]
+            state.setdefault("squad_reserves", {})[str(uid)] = [
+                p for p in ready(dict(candidate, ball_format=None)) if int(p["roster_id"]) not in options]     # also in an ODI
             fit = [p for p in fit if int(p["roster_id"]) in options]
         benches[f"{side}_bench"] = fit
     state.update(benches)
@@ -337,6 +339,15 @@ def serve_match(session, tournament_id, team_ids, *, tour=None, now=None,
                     TournamentInjury.tournament_team_id.in_(ids),
                     TournamentInjury.matches_remaining > 0)
             .order_by(TournamentInjury.id).populate_existing().with_for_update().all())
+    if fixture_id is not None:
+        # A match owed behind a newer injury is served by the next one, like any other.
+        for row in (session.query(TournamentInjury)
+                    .filter(TournamentInjury.tournament_id == int(tournament_id), TournamentInjury.tournament_team_id.in_(ids),
+                            TournamentInjury.matches_remaining == 0, TournamentInjury.served_json.like(f'%"{OWED}"%'))
+                    .order_by(TournamentInjury.id).with_for_update().all()):
+            served = _served(row)
+            served[served.index(OWED)] = int(fixture_id)
+            row.served_json = json.dumps(served)
     recovered = []
     now = now or datetime.utcnow()
     for row in rows:
@@ -391,6 +402,8 @@ def undo_fixture(session, tm):
     if tm is None or tm.id is None:
         return
     fid = int(tm.id)
+    gone = {(team, player) for team, player in session.query(TournamentInjury.tournament_team_id, TournamentInjury.roster_id)
+            .filter(TournamentInjury.tournament_match_id == fid)}
     (session.query(TournamentInjury)
      .filter(TournamentInjury.tournament_match_id == fid)
      .delete(synchronize_session="fetch"))
@@ -401,18 +414,26 @@ def undo_fixture(session, tm):
     out = {(r.tournament_team_id, r.roster_id)
            for r in active_injuries(session, tm.tournament_id)}
     for row in rows:
-        served = _served(row)
-        if fid not in served:
+        served, who = _served(row), (row.tournament_team_id, row.roster_id)
+        back = 1 if fid in served else 0
+        if back:
+            served.remove(fid)
+        if not back and not (who in gone and OWED in served):
             continue
-        served.remove(fid)
+        if EARLY not in served:
+            if not row.matches_remaining and who in out:
+                served += [OWED] * back     # given back once the newer injury is gone
+                back = 0
+            else:
+                back += served.count(OWED)
+                served = [s for s in served if s != OWED]
+        else:
+            back = 0
         row.served_json = json.dumps(served)
-        if EARLY in served:
-            continue
-        who = (row.tournament_team_id, row.roster_id)
-        if not row.matches_remaining and who in out:
+        if not back:
             continue
         out.add(who)
-        row.matches_remaining = min(int(row.matches_out or 1), int(row.matches_remaining or 0) + 1)
+        row.matches_remaining = min(int(row.matches_out or 1), int(row.matches_remaining or 0) + back)
         row.recovered_at = None
     session.flush()
 

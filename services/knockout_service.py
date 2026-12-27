@@ -440,6 +440,8 @@ def generate_knockout(session, tournament_id):
         league_schedule_service.assign_fixture_venues(session, tid)
     except Exception:
         logger.exception("Could not assign knockout fixture venues for %s", tid)
+    from services import match_days
+    match_days.sync(session, tour)      # its days, before anybody can start one
     logger.info("Generated %s knockout matches for tournament %s (%s)",
                 len(created), tid, ktype)
     return len(created)

@@ -317,9 +317,9 @@ def create_app(token=None, health=None, bot=None):
                     return dict(error="invalid", message="That team could not be read. Open the page again."), 400
                 try:
                     if asked.get("clear"):
-                        team_sheet.clear(team.id, team_sheet.BOWL)
+                        team_sheet.clear(team.id, team_sheet.BOWL, only=user)
                     else:
-                        team_sheet.save(session, tour, team, asked.get("xi") or [], asked.get("impact") or [], plan=asked.get("plan"), by=user)
+                        team_sheet.save(session, tour, team, asked.get("xi") or [], asked.get("impact") or [], plan=asked.get("plan"), by=user, only=user)
                 except team_sheet.Refused as no:
                     return dict(error="refused", message=str(no)), 400
                 session.expire_all()

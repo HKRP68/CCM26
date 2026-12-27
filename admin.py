@@ -10752,6 +10752,22 @@ def _tg_send_batch_async(messages, label="broadcast"):
     return len(queued)
 
 
+def _tg_send_photo_now(payload, photo_bytes, filename="photo.png"):
+    """Send a picture and wait for Telegram's answer. True when it arrived."""
+    import os as _os
+    token = _os.getenv("BOT_TOKEN", "").strip()
+    if not token or not photo_bytes:
+        return False
+    try:
+        import requests as _rq
+        answer = _rq.post(f"https://api.telegram.org/bot{token}/sendPhoto", data=payload,
+                          files={"photo": (filename, photo_bytes, "image/png")}, timeout=20)
+        return bool(answer.json().get("ok"))
+    except Exception as exc:
+        logger.warning("tg sendPhoto failed (%s)", type(exc).__name__)     # the address has the token in it
+        return False
+
+
 def _tg_send_photo_async(payload, photo_bytes, filename="match_summary.png"):
     """Fire a Telegram sendPhoto in a daemon thread so result cards do not
     block Mini App requests."""
@@ -18701,7 +18717,7 @@ def admin_tournament_detail(tournament_id):
                             if action == "clear_team_sheet":
                                 team_sheet.clear(team.id, plan)
                             elif action == "best_team_sheet":
-                                team_sheet.set_right(db, t, team)
+                                team_sheet.save_best(db, t, team, plan)
                             else:
                                 team_sheet.save(db, t, team, *team_sheet.from_form(request.form), plan=plan)
                             flash(f"✅ {team.name}: " + ("removed." if action == "clear_team_sheet" else "team saved."), "success")
@@ -20211,7 +20227,7 @@ def _match_day_action(db, t, action):
         return "Match days saved." if was else "Match days are on. The calendar is ready."
     if action == "balance_homes":
         changed = league_schedule_service.balance_homes(db, t.id)
-        return f"Home sides changed in {changed} matches." if changed else "Home matches were already shared evenly."
+        return f"Home sides changed in {changed} matches." if changed else "Home matches are already as even as the unplayed matches allow."
     if not match_days.enabled(t):
         raise ValueError("Match days are off.")
     if action == "off":
@@ -20234,10 +20250,10 @@ def _match_day_action(db, t, action):
         now = datetime.utcnow()
         post = (match_days.closing_post if kind == "close" else match_days.opening_post)(db, t, day, now)
         payload = {"chat_id": t.announce_chat_id, "parse_mode": "HTML"}
-        if post.photo:
-            _tg_send_photo_async({**payload, "caption": post.text}, post.photo, filename="match_day.png")
-        else:
-            _tg_send_async({**payload, "text": post.text})
+        # Marked as posted only when Telegram has it; otherwise the bot still posts it.
+        if not (_tg_send_photo_now({**payload, "caption": post.text}, post.photo, filename="match_day.png") if post.photo
+                else (_tg_call("sendMessage", json_body={**payload, "text": post.text}, timeout=12) or {}).get("ok")):
+            raise ValueError("Telegram did not take the message. Check that the bot is in the group, then try again.")
         if kind == "close":
             day.closed_posted_at = day.closed_posted_at or now
         elif day.opens_at <= now:

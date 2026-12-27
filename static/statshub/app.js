@@ -117,15 +117,17 @@
       h("button", { type: "button", class: "pick", onclick: picker, disabled: !home || !home.tournaments.length, "aria-label": t || league ? `${name}. Change league or tournament` : "Stats HQ" }, h("b", null, name), many ? icon("down") : null),
       h("button", { type: "button", class: "tool", "aria-label": "Search", onclick: search }, icon("search")),
       HQ.tid && link(T("guide"), { class: "tool", "aria-label": "Help" }, icon("help"))));
-    const now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name;
     if (league) {
       const at = r.args[0] === "player" ? "players" : r.args[0] === "captains" || r.args[0] === "versus" ? "teams" : ["explore", "records", "grounds", "ground", "download"].includes(r.args[0]) ? "stats" : r.args[0] === "matches" || r.args[0] === "trades" ? "seasons" : r.args[0] || "", list = LEAGUE_TABS.filter(([k]) => league.series || k !== "teams");
       tabs.replaceChildren(...list.map(([key, text, ic]) => link(`/l/${r.scope}/${r.season}${key ? "/" + key : ""}`, { class: "tab" + (key === at ? " on" : ""), "aria-current": key === at ? "page" : null }, icon(ic), text)));
       tabs.style.gridTemplateColumns = `repeat(${list.length},1fr)`; tabs.hidden = false;
       return;
     }
+    row();
+  }
+  function row() {
     /* Someone who runs a team here has their club beside the start page. */
-    const own = (HQ.mine || []).some((m) => m.t === HQ.tid), list = own ? [TABS[0], CLUB, ...TABS.slice(1)] : TABS;
+    const r = HQ.route, now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name, own = (HQ.mine || []).some((m) => m.t === HQ.tid), list = own ? [TABS[0], CLUB, ...TABS.slice(1)] : TABS;
     tabs.style.gridTemplateColumns = own ? `repeat(${list.length},1fr)` : "";
     tabs.replaceChildren(...(HQ.tid ? list.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
     tabs.hidden = !HQ.tid;
@@ -278,6 +280,6 @@
   paint();
   history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
   render(first());
-  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); }).catch(() => { HQ.mine = HQ.mine || []; });
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); else if (HQ.route.name !== "league") row(); }).catch(() => { HQ.mine = HQ.mine || []; });
   if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
 })();

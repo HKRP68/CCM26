@@ -196,8 +196,8 @@ class LockTests(Base):
 
 
 class PlayoffTests(Base):
-    def finish(self):
-        self.turn_on()
+    def finish(self, **kw):
+        self.turn_on(**kw)
         for no in (1, 2, 3, 4):
             self.go_to(no)
             self.play(no)
@@ -217,13 +217,25 @@ class PlayoffTests(Base):
         self.assertIn("Playoffs", self.lss.round_banner(None, 0, self.tour))
 
     def test_the_final_never_shares_a_day_with_a_semi(self):
-        self.finish()
-        self.tour.match_playoffs_per_day = 8
+        self.finish(playoffs_per_day=8)
         self.tick()
         rows = self.md.days(self.session, self.tour)
         self.assertEqual([len(self.day(d.day_no)) for d in rows[4:]], [2, 1])
         with self.assertRaises(ValueError):
             self.md.move(self.session, self.tour, self.day(6)[0].id, 5)
+
+    def test_a_playoff_has_its_day_before_the_watch_looks(self):
+        from models import TournamentMatch
+        self.finish()
+        semi = next(f for f in self.md.fixtures(self.session, self.tour) if f.stage not in ("league", "group") and f.team1_id and f.team2_id)
+        self.assertIsNotNone(semi.match_day)
+        self.assertIsNone(self.lss.reserve_fixture(self.session, self.tour.id, semi.team1_id, semi.team2_id))
+        # One without a day waits for it.
+        semi.match_day = semi.opens_at = None
+        self.session.flush()
+        self.assertFalse(self.lss.fixture_in_open_round(self.session, semi))
+        self.assertIsNone(self.lss.reserve_fixture(self.session, self.tour.id, semi.team1_id, semi.team2_id))
+        self.assertEqual(self.session.get(TournamentMatch, semi.id).status, "scheduled")
 
     def test_a_bracket_made_again_reuses_its_days(self):
         from services import knockout_service
@@ -306,6 +318,42 @@ class WatchTests(Base):
                 call()
 
 
+class ChangedCalendarTests(Base):
+    def test_three_teams_can_need_two_matches_turned_round(self):
+        a, b, c = [self.teams[n].id for n in ("Alpha", "Bravo", "Charlie")]
+        fxs = self.md.fixtures(self.session, self.tour)
+        for f in fxs[3:]:
+            self.session.delete(f)
+        for f, (x, y, home) in zip(fxs, ((a, c, a), (a, b, a), (b, c, b))):
+            f.team1_id, f.team2_id, f.home_team_id = x, y, home
+        fxs[0].status = "completed"
+        self.session.commit()
+        self.assertEqual(self.lss.balance_homes(self.session, self.tour.id), 2)
+        self.assertEqual([f.home_team_id for f in fxs[:3]], [a, b, c])
+
+    def test_a_match_on_a_rest_day_makes_it_a_playing_day(self):
+        self.turn_on(rest_every=1)
+        self.go_to(1)
+        self.tick()
+        rest = next(d for d in self.md.days(self.session, self.tour) if d.kind == "rest")
+        self.go_to(rest.day_no)
+        self.assertIn("No new matches", self.tick()[-1].text)
+        fx = self.day(rest.day_no + 1)[0]
+        self.md.move(self.session, self.tour, fx.id, rest.day_no, now=self.now)
+        self.assertEqual(rest.kind, "play")
+        told = [p.text for p in self.tick()]
+        self.assertTrue(any(f"Day {rest.day_no} is open" in t and "1 match" in t for t in told), told)
+
+    def test_phased_release_drops_the_calendar(self):
+        from utils.tournament_time import IST_OFFSET
+        self.turn_on(start=self.now + timedelta(days=1))
+        self.lss.configure_phased_release(self.session, self.tour, 1, 2, (self.now + IST_OFFSET + timedelta(days=3)).strftime("%Y-%m-%d %H:%M"), 1, 24, now=self.now)
+        self.session.commit()
+        self.assertEqual((self.lss.release_mode(self.tour), self.md.days(self.session, self.tour)), ("phased", []))
+        first = next(f for f in self.md.fixtures(self.session, self.tour) if f.round_no == 1)
+        self.assertTrue(self.lss.fixture_in_open_round(self.session, first))
+
+
 class StrictTests(Base):
     def setUp(self):
         super().setUp()
@@ -357,6 +405,59 @@ class StrictTests(Base):
         from services import tournament_watch as tw
         posts = tw.tick(self.session, self.tour, now=self.now + timedelta(hours=1))
         self.assertFalse([p for p in posts if p.kind.startswith("strict")])
+
+    def owe(self, **kw):
+        from services import tournament_strict_days as daily
+        self.turn_on(**kw)
+        self.go_to(1)
+        daily.tick(self.session, self.tour, self.now)
+        return {r.team_id: r for r in self.rows()}
+
+    def test_a_match_moved_to_a_later_day_is_no_longer_owed_today(self):
+        rows = self.owe(carry_days=0)
+        fx, end = self.day(1)[0], next(iter(rows.values())).deadline_at
+        self.md.move(self.session, self.tour, fx.id, 3, now=self.now)
+        for team, row in rows.items():
+            mine = team in (fx.team1_id, fx.team2_id)
+            self.assertEqual((row.target, str(fx.id) in row.due_json, row.status, row.deadline_at), (1 if mine else 2, False, "pending", end))
+
+    def test_a_longer_day_gives_longer_and_no_calendar_gives_no_duty(self):
+        rows = self.owe(carry_days=0)
+        later = self.now + timedelta(hours=60)
+        self.md.configure(self.session, self.tour, later, carry_days=0, now=self.now)
+        self.assertEqual({r.deadline_at for r in rows.values()}, {later})
+        self.md.clear(self.session, self.tour)
+        self.assertEqual(self.rows(), [])
+
+    def test_the_last_days_carry_over_is_owed_too(self):
+        from services import tournament_strict_days as daily
+        self.turn_on()
+        self.go_to(4)
+        for no in (1, 2, 3):
+            self.play(no)
+        last = self.md.days(self.session, self.tour)[-1]
+        daily.tick(self.session, self.tour, self.now)
+        self.assertEqual({r.status for r in self.rows()}, {"bye"})
+        after = last.closes_at + timedelta(hours=1)
+        daily.tick(self.session, self.tour, after)
+        owed = [r for r in self.rows() if r.status == "pending"]
+        self.assertEqual({(r.target, r.deadline_at) for r in owed}, {(1, last.closes_at + timedelta(hours=24))})
+        self.assertEqual(len(owed), 8)
+        self.assertEqual(self.md.due_at(self.md.days(self.session, self.tour), self.tour, 4), last.closes_at + timedelta(hours=24))
+        daily.tick(self.session, self.tour, after + timedelta(days=1))
+        self.assertEqual({r.status for r in owed}, {"review"})
+        self.assertEqual(len(self.rows()), 16)      # and no window after that
+
+    def test_the_daily_centre_names_the_matches_to_play(self):
+        from handlers import tournament_today as H, tournament_daily_schedule as D
+        from services import tournament_today
+        self.owe(carry_days=0)
+        data = tournament_today.load(self.session, self.tour, self.teams["Alpha"], None, self.now)
+        self.assertEqual([f["required"] for f in data["fixtures"]], [True, True])
+        text = H._render(data, 1, 1)[1]
+        self.assertIn("Play the 2 matches marked “must play”", text)
+        self.assertEqual(text.count("· must play"), 2)
+        self.assertIn("every match its target counts", D._load([f"#{self.tour.id}"])[1])
 
 
 if __name__ == "__main__":
