@@ -112,11 +112,12 @@ def fold(kinds, games, jobs, overs=20):
     return [Pitch(i, kinds[i], wear[i], damp[i], shut[i], uses[i]) for i in range(PITCHES)]
 
 
-def _played(session, team):
+def _played(db, team):
     """The team's completed matches in the order they were played."""
-    from models import TournamentMatch as F
-    rows = session.query(F.id, F.home_team_id, F.ground_slot, F.stage, F.inn1_balls, F.completed_at, F.created_at).filter(
-        F.tournament_id == team.tournament_id, F.status == "completed", (F.team1_id == team.id) | (F.team2_id == team.id)).all()
+    from models import TournamentMatch
+    f = TournamentMatch.__table__
+    rows = db.execute(select(f.c.id, f.c.home_team_id, f.c.ground_slot, f.c.stage, f.c.inn1_balls, f.c.completed_at, f.c.created_at).where(
+        f.c.tournament_id == team.tournament_id, f.c.status == "completed", (f.c.team1_id == team.id) | (f.c.team2_id == team.id))).all()
     return sorted(rows, key=lambda r: (r.completed_at or r.created_at or datetime.min, r.id))
 
 
@@ -399,8 +400,9 @@ def work(session, tour, team, slot, job, *, by=None, only=None, after=None):
     done = _jobs(session, team, played)
     if not played:
         raise Refused("The pitches are new. Your groundstaff start after your first match.")
+    changed = "Your matches have changed since you opened this. Look at your pitches again."
     if after is not None and str(after) != str(played[-1].id):
-        raise Refused("Your matches have changed since you opened this. Look at your pitches again.")
+        raise Refused(changed)
     if len(played) in done:
         raise Refused("Your groundstaff have done their job. They can do the next one after your next match.")
     if not games:
@@ -416,6 +418,8 @@ def work(session, tour, team, slot, job, *, by=None, only=None, after=None):
     try:
         with database.engine.begin() as db:
             _lock(db, team.id, only)
+            if [r.id for r in _played(db, team)] != [r.id for r in played]:     # one ended while this was being decided
+                raise Refused(changed)
             on_now = [g for g in _games(db, team) if g.status != "completed"]
             if any(g.status == "live" for g in on_now):
                 raise Refused("A match is being played at your ground. Your groundstaff can work after it.")

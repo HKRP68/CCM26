@@ -38,7 +38,13 @@
 - **Checked on PostgreSQL 16** (ten writers at once for 35 seconds: choose, types, jobs, setup, simulation): no deadlock, no pitch different from the one told, slowest 0.4 s. The first version did deadlock there; SQLite can't show that.
 - Tests: `test_home_ground.py` 32 passed, `test_home_ground_hq.py` 19, `test_stats_speed.py` 31, `test_stats_memory.py` 18, `test_team_sheet.py` 43, `test_team_sheet_hq.py` 13, `test_odi_approach.py` 65.
 
-**Decided for later (after the merge):** a club system with coaches. The user wants a purse for each team, a Head Coach first and then others, stadium income (40,000 seats, 25,000 fans, ticket 100 = 2,500,000; coach 2,100,000 a match) and "pure IPL owner vibes". The proposal (coach auction, TV money, sponsors, targets, season report, in three steps) was not answered yet.
+**Third review (Codex, one finding, real, fixed):** `home_ground.work` reads the played matches again inside its transaction, so a job can't be counted for the match before one that ended at that very moment. `test_home_ground.py` now has 33 tests.
+
+**Decided by the user, to build after the merge: a club system with coaches ("pure IPL owner vibes").** Stats HQ and the website only (never the main bot's Mini App), S7 look, owners get messages, an admin switches it on per tournament.
+- Purse for each team (proposed 10,000,000), stadium income (user's numbers: 40,000 seats, 25,000 fans, ticket 100 = 2,500,000; Head Coach 2,100,000 a match), equal TV money.
+- Live coach auction in the group: sets (Head Coach first, then Batting, Pace, Spin, Fielding, Mental), base price plus a fixed fee per home match, one of each coach. Coaches have names from real life (names only, no photos). There are 15 teams: about 81 coaches, 20 of them Head Coaches.
+- A missed fee makes the coach angry: bonus off, team slightly worse, morale down. Paid before the next home match he calms down; a second miss in a row and he leaves.
+- Then shirt sponsors, owner targets, season report picture and club value table (all three approved).
 
 **Next step:** the pull request is open; answer its reviewers. Merge only when the user says so. Deploy the main bot first (it makes the columns), then Stats HQ.
 

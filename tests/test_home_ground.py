@@ -418,6 +418,23 @@ def test_a_job_is_for_the_match_the_owner_was_looking_at(ground):
     G.work(ground.db, ground.tour, ground.team, 0, "roll", after=second.id)
 
 
+def test_a_match_that_ends_while_a_job_is_being_saved(ground, monkeypatch):
+    ground.set()
+    first, second, _third = ground.home()
+    ground.play(first, datetime(2026, 1, 1))
+    real = G.pitches
+
+    def meanwhile(*asked):
+        state = real(*asked)
+        monkeypatch.setattr(G, "pitches", real)
+        ground.play(second, datetime(2026, 1, 2))
+        return state
+    monkeypatch.setattr(G, "pitches", meanwhile)
+    with pytest.raises(G.Refused, match="have changed"):
+        G.work(ground.db, ground.tour, ground.team, 1, "water", after=first.id)
+    assert not ground.db.query(TournamentGroundJob).count()
+
+
 def test_every_result_of_a_message_can_wear_a_pitch(ground):
     ground.set()
     first, second, third = ground.home()
