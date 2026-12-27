@@ -21,7 +21,7 @@
 
 **Known bugs (pre-existing):** `test_bot_menu_commands` 1 (commands of the main bot without a menu entry; none of them new), and the failures listed in the sections below.
 
-**Exact next step:** the owner says whether to open a pull request to `main`. Deploy the main bot first (it adds the table and the column), then Stats HQ.
+**Exact next step:** pull request #705 to `main` is open, for this and the sections below made on the same branch; the owner merges it. Then deploy the main bot first (it adds the table and the column), then Stats HQ, and play one test match in Telegram.
 
 ## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`)
 
