@@ -27,7 +27,7 @@
   const s = (tag, given, ...kids) => fill(props(document.createElementNS(SVG, tag), given), kids);
 
   const ICONS = {
-    home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z", table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 10v9",
+    shield: "M12 3l8 3v6c0 4.500-3.200 7.600-8 9-4.800-1.400-8-4.500-8-9V6zM9 11.500l2.200 2.300L15.200 9.500", home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z", table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 10v9",
     matches: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5", stats: "M5 20V11M12 20V4M19 20v-6",
     media: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01", search: "M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM15.5 15.5L20 20",
     grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", person: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.500 20c.8-4 3.800-6 7.500-6s6.700 2 7.500 6",
@@ -152,8 +152,8 @@
   const missing = new Set();
   const initials = (name) => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   const inkOn = (hex) => {
-    const n = parseInt(String(hex || "#2c4a3f").slice(1), 16);
-    return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? "#0b1511" : "#fff";
+    const n = parseInt(String(hex || "#0f2a6b").slice(1), 16);
+    return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? "#020320" : "#fff";
   };
   function cover(box, url) {
     if (!url || missing.has(url)) return box;
@@ -166,7 +166,7 @@
     return box;
   }
   const crest = (team, size) => cover(h("span", { class: "crest " + (size || ""), "aria-hidden": "true",
-    style: { "--c": (team && team.colour) || "#2c4a3f", "--ink": inkOn(team && team.colour) } },
+    style: { "--c": (team && team.colour) || "#0f2a6b", "--ink": inkOn(team && team.colour) } },
     h("b", null, team && team.id ? (team.short || initials(team.name)).slice(0, 3) : "?")), team && team.logo);
   const avatar = (p, size) => cover(h("span", { class: "avatar " + (size || ""), "aria-hidden": "true", style: { "--c": (HQ.teams[p.tid] || {}).colour || "transparent" } },
     h("b", null, initials(p.name))), p.face && p.pid ? `/media/face/${p.pid}` : null);
@@ -194,7 +194,7 @@
     given = given || {};
     const text = score ? `${score.r} for ${score.w}` + (score.o ? ` in ${score.o} overs` : "") : "yet to bat";
     const name = h("span", { class: "board-team" }, crest(team, "s"), h("span", null, team.name));
-    return h("div", { class: "board-row" + (given.won ? " won" : "") + (given.lost ? " lost" : "") },
+    return h("div", { class: "board-row" + (given.won ? " won" : "") + (given.lost ? " lost" : ""), style: { "--c": team.colour || "transparent" } },
       team.id ? link(T("team/" + team.id), { class: "board-link" }, name) : name,
       h("span", { class: "sr" }, text),
       plates(score ? score.r : "", 3), plates(score ? score.w : "", 2, "red"),
@@ -246,7 +246,7 @@
   }
   function matchRow(raw, live) {
     const f = fixture(raw), running = live && live.find((m) => m.fixture === f.id);
-    const line = (t, score) => h("span", { class: "m-side" + (f.winner && f.winner === t.id ? " won" : "") }, crest(t, "s"), h("span", { class: "m-name" }, t.name),
+    const line = (t, score) => h("span", { class: "m-side" + (f.winner && f.winner === t.id ? " won" : ""), style: { "--c": t.colour || "transparent" } }, crest(t, "s"), h("span", { class: "m-name" }, t.name),
       h("b", null, running ? (running.batting_team === t.name ? `${running.runs}/${running.wickets}` : running.first_innings ? short({ r: running.first_innings.runs, w: running.first_innings.wickets }) : "") : short(score)),
       h("small", null, running ? (running.batting_team === t.name ? overs(running.balls, running.balls_per_over) : "") : score && score.o ? score.o : ""));
     return link(T("m/" + f.id), { class: "match" },

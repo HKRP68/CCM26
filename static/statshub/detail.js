@@ -69,18 +69,19 @@
   pages.team = async (route, ov) => {
     const id = route.args[0], x = await get(api("team/" + id)), t = x.team, view = route.args[1] || "", row = ov.table.find((r) => r.team_id === t.id), rec = x.record;
     const won = (r) => `${r.w} of ${r.m}`;
-    const hero = h("div", { class: "hero" }, h("div", { class: "hero-top" }, crest(t, "l"), h("div", null, h("h1", null, t.name), h("p", null, [t.manager && `Run by ${t.manager}`, t.stadium].filter(Boolean).join(", ")))),
-      row && h("div", { class: "hung" }, [[HQ.ordinal(row.pos), "place"], [row.points, "points"], [`${rec.w}-${rec.l}`, "won, lost"], [signed(row.nrr, 2), "net run rate"]].map(([v, label]) => h("div", null, h("b", null, v), h("small", null, label)))));
-    const bar = segments([[T(`team/${id}`), "Overview", ""], [T(`team/${id}/squad`), "Squad", "squad"], [T(`team/${id}/results`), "Results", "results"], [T(`team/${id}/rivals`), "Opponents", "rivals"]], view, "Team views");
+    const hero = HQ.club.coat(t, [t.manager && `Run by ${t.manager}`, t.stadium].filter(Boolean).join(", "),
+      row && [[HQ.ordinal(row.pos), "place"], [row.points, "points"], [`${rec.w}-${rec.l}`, "won, lost"], [signed(row.nrr, 2), "net run rate"]]);
+    const bar = segments([[T(`team/${id}`), "Overview", ""], x.room && [T(`team/${id}/room`), "Dressing room", "room"], [T(`team/${id}/squad`), "Squad", "squad"], [T(`team/${id}/results`), "Results", "results"], [T(`team/${id}/rivals`), "Opponents", "rivals"]].filter(Boolean), view, "Team views");
     const next = ov.fixtures.map(HQ.fixture).filter((f) => f.status !== "completed" && (f.t1.id === t.id || f.t2.id === t.id)), hurt = ov.injuries.filter((i) => i.team === t.name);
+    if (view === "room" && x.room) return [hero, bar, HQ.club.room(x.room)];
     if (view === "squad") return [hero, bar, x.roster.length ? grid([["Player", (p) => p.key ? link(T("p/" + p.key), { class: "cell" }, avatar(p, "s"), h("span", null, p.name, h("small", null, p.role))) : h("span", { class: "cell" }, avatar(p, "s"), h("span", null, p.name, h("small", null, p.role)))], x.roster.some((p) => p.ovr) && ["Rating", (p) => show(p.ovr)], ["Mat", (p) => show(p.m)], ["Runs", (p) => show(p.r)], ["Wkts", (p) => show(p.w)]].filter(Boolean), x.roster) : empty("No squad listed", "It appears when the team is picked.")];
     if (view === "results") return [hero, bar, next.length > 0 && section("Still to play", null, h("div", { class: "list" }, next.map((f) => matchRow(f)))), x.results.length > 0 ? section("Results", null, h("div", { class: "list" }, x.results.map((f) => matchRow(f)))) : empty("No results yet", "This team hasn't finished a match.")];
     if (view === "rivals") return [hero, bar, x.rivals.length ? grid([["Team", (r) => link(T("team/" + r.id), { class: "cell" }, crest(r, "s"), h("span", null, r.name))], ["Mat", (r) => r.m], ["Won", (r) => r.w], ["Lost", (r) => r.l], ["Tied", (r) => r.t]], x.rivals) : empty("No opponents yet", "This team hasn't finished a match."), x.venues.length > 0 && section("Grounds", null, grid([["Ground", (r) => r.name], ["Mat", (r) => r.m], ["Won", (r) => r.w], ["Lost", (r) => r.l]], x.venues))];
     if (!rec.m) return [hero, bar, empty("No matches yet", "This team's figures appear after its first match."), next.length > 0 && section("First up", null, h("div", { class: "list" }, next.slice(0, 1).map((f) => matchRow(f))))];
-    const sc = x.scoring, phases = Object.keys(PHASE).filter((k) => x.phases.bat[k] && x.phases.bat[k].b && x.phases.bowl[k] && x.phases.bowl[k].b);
+    const sc = x.scoring, phases = Object.keys(PHASE).filter((k) => x.phases.bat && x.phases.bowl && x.phases.bat[k] && x.phases.bat[k].b && x.phases.bowl[k] && x.phases.bowl[k].b);
     const pair = (list) => h("div", { class: "pair" }, list.map(([k, v]) => h("div", null, h("b", null, v == null ? DASH : v), h("small", null, k))));
     return [hero, bar,
-      row && row.qual_note && note(row.qual_note),
+      HQ.club.need(x.stands, ov.tournament),
       h("div", { class: "cols even", style: { "margin-top": "18px" } }, h("div", null,
         section("Form", null, h("div", { class: "list" }, x.results.slice(0, 5).map((f) => matchRow(f))), h("div", { class: "actions" }, link(T(`team/${id}/results`), { class: "btn soft" }, "All results"), link(T(`stats/whatif/${id}`), { class: "btn soft" }, "What happens when…"), share(T("team/" + id), t.name)))),
       h("div", null,

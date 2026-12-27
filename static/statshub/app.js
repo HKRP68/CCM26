@@ -6,6 +6,7 @@
   const TABS = [["", "Home", "home"], ["table", "Table", "table"], ["matches", "Matches", "matches"], ["stats", "Stats", "stats"], ["media", "Media", "media"]];
   /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
   const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
+  const CLUB = ["club", "My club", "shield"];
   const OWNER = { m: "matches", p: "stats", team: "table", guide: "" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
@@ -123,8 +124,10 @@
       tabs.style.gridTemplateColumns = `repeat(${list.length},1fr)`; tabs.hidden = false;
       return;
     }
-    tabs.style.gridTemplateColumns = "";
-    tabs.replaceChildren(...(HQ.tid ? TABS.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
+    /* Someone who runs a team here has their club beside the start page. */
+    const own = (HQ.mine || []).some((m) => m.t === HQ.tid), list = own ? [TABS[0], CLUB, ...TABS.slice(1)] : TABS;
+    tabs.style.gridTemplateColumns = own ? `repeat(${list.length},1fr)` : "";
+    tabs.replaceChildren(...(HQ.tid ? list.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
     tabs.hidden = !HQ.tid;
   }
 
@@ -226,14 +229,21 @@
     const done = document.execCommand && document.execCommand("copy"); field.remove();
     toast(done ? said : text);
   };
+  HQ.toast = (text) => toast(text);
+  /* The one thing this app writes: whether the bot may send you news about your team. */
+  HQ.choose = async (value) => {
+    const answer = await fetch("/api/me/news?to=" + value, { method: "POST", headers: { Authorization: "tma " + HQ.initData } }), data = await answer.json().catch(() => ({}));
+    if (!answer.ok) throw new Error(data.message || "That didn't work. Try again shortly.");
+    return data.news;
+  };
   function toast(text) { const box = h("div", { class: "tip", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, text); document.body.append(box); setTimeout(() => box.remove(), 2200); }
 
   /* ── Colours and Telegram ──────────────────────────────────────── */
   function paint() {
-    const kept = store.get("theme"), tg = HQ.tg, scheme = kept === "dark" || kept === "light" ? kept : tg ? tg.colorScheme : hashScheme() || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    const kept = store.get("theme"), tg = HQ.tg, scheme = kept !== "auto" ? kept || "dark" : tg ? tg.colorScheme : hashScheme() || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
     document.documentElement.dataset.theme = scheme === "light" ? "light" : "dark";
-    document.querySelector('meta[name="theme-color"]').content = "#12332a";
-    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.1")) { try { tg.setHeaderColor(tg.isVersionAtLeast("6.9") ? "#12332a" : "secondary_bg_color"); tg.setBackgroundColor(scheme === "light" ? "#edf1ec" : "#0b1511"); } catch (e) { /* older app */ } }
+    document.querySelector('meta[name="theme-color"]').content = "#020320";
+    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.1")) { try { tg.setHeaderColor(tg.isVersionAtLeast("6.9") ? "#0068de" : "secondary_bg_color"); tg.setBackgroundColor(scheme === "light" ? "#dcebfa" : "#020320"); } catch (e) { /* older app */ } }
   }
   /* Telegram puts its colours in the address, so the first paint is right. */
   function hashScheme() { try { const c = JSON.parse(launch.get("tgWebAppThemeParams") || "null"); return c && c.bg_color ? (HQ.inkOn(c.bg_color) === "#fff" ? "dark" : "light") : null; } catch (e) { return null; } }
@@ -262,6 +272,6 @@
   paint();
   history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
   render(first());
-  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; if (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40) render(HQ.route.path, 0, true); }).catch(() => {});
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (HQ.route.name === "club" || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); }).catch(() => { HQ.mine = HQ.mine || []; });
   if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
 })();

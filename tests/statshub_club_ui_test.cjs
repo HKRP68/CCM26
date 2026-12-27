@@ -1,0 +1,34 @@
+/* Draws the club screens from real answers (piped in) with a stand-in for the page. */
+const assert = require("node:assert/strict");
+const flat = (kids) => kids.flat(Infinity).filter((x) => x != null && x !== false && x !== true);
+class Node { constructor(tag, props, kids) { this.tag = tag; this.props = props || {}; this.kids = flat(kids); } replaceChildren(...kids) { this.kids = flat(kids); } }
+const h = (tag, props, ...kids) => new Node(tag, props, kids);
+const words = (n) => Array.isArray(n) ? flat(n).map(words).join(" ") : n instanceof Node ? words(n.kids) : String(n);
+const find = (n, test) => flat([n]).flatMap((x) => x instanceof Node ? [...(test(x) ? [x] : []), ...find(x.kids, test)] : []);
+const { overview: ov, team, id } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const lines = []; let answer = team;
+global.HQ = { h, icon: () => null, tid: ov.tournament.id, mine: null, news: "on", initData: "x", pages: {}, DASH: "–", teams: Object.fromEntries(ov.teams.map((t) => [t.id, t])),
+  T: (x) => `/t/${ov.tournament.id}/${x}`, get: async () => answer, link: (href, props, ...kids) => h("a", { ...props, href }, kids), crest: () => null, more: (href, text) => h("a", { href }, text),
+  section: (title, more, ...kids) => h("section", { title }, h("h2", null, title), more, kids), empty: (...kids) => h("p", null, kids), note: (...kids) => h("p", null, kids), segments: () => null, form: (x) => h("span", null, x.join("")),
+  matchRow: (f) => h("a", null, String(f.id || f.no)), fixture: (f) => ({ ...f, no: f.match_no, t1: f.team1, t2: f.team2, home: f.home_team_id, day: f.day_night }), ordinal: (n) => n + ".", plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`,
+  grid: (cols, rows) => h("table", null, rows.map((r) => cols.map((c) => c[1](r)))), vs: (name, a, b) => h("div", null, name, String(a), String(b)), toast: () => {}, choose: async (x) => x,
+  charts: { legend: () => null, lines: (part) => { lines.push(part); return null; } } };
+require("../static/statshub/club.js");
+(async () => {
+  const route = { args: [] }, ownPage = () => HQ.pages.club(route, ov);
+  assert.equal((await ownPage()).props.class, "sk tall");                      // still asking who this is
+  HQ.mine = []; assert.match(words(await ownPage()), /No club here yet/);
+  HQ.mine = [{ t: ov.tournament.id, id, name: team.team.name }];
+  const page = await ownPage(), text = words(page);
+  for (const part of [team.team.name, "Next match", "Team spirit", "Morale", "Unity", "Captain", "Match by match", "What moved it", "Messages are on"]) assert.ok(text.includes(part), part);
+  assert.equal(lines[0].series[0].values.length, team.room.path.length + 1);
+  assert.equal(lines[0].series[0].values.at(-1), team.room.morale);
+  const button = find(page, (n) => n.tag === "button")[0], press = (now) => button.props.onclick({ currentTarget: {} });
+  await press(); assert.equal(HQ.news, "off"); assert.ok(words(page).includes("Messages are off"));
+  route.args = [String(ov.teams.find((t) => t.id !== id).id)];                 // someone else's club has no switch
+  assert.ok(!words(await ownPage()).includes("Messages are"));
+  const rooms = words(HQ.club.rooms(ov)); for (const t of ov.teams) assert.ok(rooms.includes(t.name), t.name);
+  answer = { ...team, room: null }; route.args = [];
+  assert.match(words(await ownPage()), /not used in this tournament/);
+  console.log("club screens: ok");
+})().catch((err) => { console.error(err); process.exit(1); });

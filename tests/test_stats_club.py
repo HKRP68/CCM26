@@ -239,3 +239,43 @@ def test_the_notes_hold_no_words(hall):
     hall.look(hall.letters())
     rows = hall.db.query(Note).filter_by(kind=N.KIND).all()
     assert rows and all(row.status == A.SENT and not row.caption for row in rows)
+
+
+# ── The Mini App ─────────────────────────────────────────────────────
+
+def test_the_club_screens_draw_from_real_answers(hall):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    side = hall.team("Mumbai Masters")
+    data = json.dumps(dict(overview=views.overview(hall.db, hall.tour), team=views.team(hall.db, hall.tour, side.id), id=side.id), default=str)
+    done = subprocess.run([node, str(Path(__file__).with_name("statshub_club_ui_test.cjs"))], input=data, text=True, capture_output=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_mini_app_turns_only_your_own_messages_on_and_off(hall):
+    from services.stats_hub.web import create_app
+    from test_stats_hub import TOKEN, signed
+    web = create_app(TOKEN).test_client()
+    head = lambda user, token=TOKEN: {"Authorization": "tma " + signed(user, token)}
+    assert web.get("/api/me", headers=head(OWNER)).json["news"] == N.ON
+    answer = web.post("/api/me/news?to=off", headers=head(OWNER))
+    assert (answer.status_code, answer.json) == (200, {"news": "off"}) and "no-store" in answer.headers["Cache-Control"]
+    assert N.wants(OWNER) == N.OFF and N.wants(OWNER + 1) == N.ON
+    assert web.get("/api/me", headers=head(OWNER)).json["news"] == N.OFF
+    for headers in ({}, head(OWNER, "999999:" + "b" * 35)):
+        assert web.post("/api/me/news?to=on", headers=headers).status_code == 403
+    for value in ("blocked", "", "maybe"):
+        assert web.post("/api/me/news?to=" + value, headers=head(OWNER)).status_code == 400
+    assert web.get("/api/me/news?to=on", headers=head(OWNER)).status_code == 405
+    assert N.wants(OWNER) == N.OFF
+
+
+def test_season_seven_sides_keep_their_colour_and_badge():
+    from services.stats_hub import book
+    assert book.season_colour("Bihar Babuaans") == "#dcf01a"
+    assert book.season_colour("Nobody XI") is None

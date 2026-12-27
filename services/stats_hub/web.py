@@ -1,6 +1,7 @@
 """The Mini App's web server: one page, a read-only JSON API and pictures.
 
-Every address is GET. The figures are public, like ``/stats`` on the main
+Every address is GET but one: ``/api/me/news``, where a signed-in viewer turns
+the bot's private messages on or off. The figures are public, like ``/stats`` on the main
 website, so a shared link opens in any browser. Telegram's signed ``initData``
 is only used to say which teams are yours.
 """
@@ -21,7 +22,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -57,6 +58,8 @@ def create_app(token=None, health=None, bot=None):
             body = b"\n".join((ASSETS / f"{part}.js").read_bytes() for part in SCRIPTS)
         else:
             body = (ASSETS / name).read_bytes()
+            if name.endswith(".css"):
+                body = body.replace(b"{{v}}", version.encode())
         return body, gzip.compress(body, 9), mimetypes.guess_type(name)[0] or "application/octet-stream"
 
     # ── Plumbing ─────────────────────────────────────────────────────
@@ -257,7 +260,32 @@ def create_app(token=None, health=None, bot=None):
         user = get_user_id(verify_init_data(raw, token)) if raw and token else None
         if user is None:
             return reply(dict(teams=[]))
-        response = answer(lambda s: dict(teams=views.my_teams(s, user)), personal=True)
+        from services.stats_hub import owner_news
+
+        def own(session):
+            teams = views.my_teams(session, user)
+            try:
+                return dict(teams=teams, news=owner_news.wants(user) if teams else None)
+            except Exception:
+                logger.warning("team news could not be read", exc_info=True)
+                return dict(teams=teams, news=None)
+        response = answer(own, personal=True)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.post("/api/me/news")
+    def my_news():
+        """The signature is in a header other sites can't send, so the request is theirs."""
+        from services.stats_hub import owner_news
+        from services.webapp_auth import get_user_id, verify_init_data
+        raw = request.headers.get("Authorization", "").removeprefix("tma ")
+        user, value = get_user_id(verify_init_data(raw, token)) if raw and token else None, request.args.get("to")
+        if user is None:
+            return reply(dict(error="signed_out", message="Open this from the bot in Telegram."), 403)
+        if value not in (owner_news.ON, owner_news.OFF):
+            return reply(dict(error="invalid", message="Choose on or off."), 400)
+        owner_news.choose(user, value)
+        response = reply(dict(news=value))
         response.headers["Cache-Control"] = "private, no-store"
         return response
 

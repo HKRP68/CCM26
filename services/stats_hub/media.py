@@ -121,6 +121,9 @@ def team_logo(session, team_id):
     def build():
         from services.card_identity import team_logo_png
         art = team_logo_png(session, tournament_team_id=team.id, tournament_id=team.tournament_id, team_name=team.name)
+        if not art:
+            from services.s7 import brand
+            art = brand.logo_bytes(team.name)
         return _webp(_open(art), (256, 256)) if art else None
     return _cached(("team", team.id, team.logo_url), build)
 

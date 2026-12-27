@@ -272,6 +272,16 @@ def base_figures(row):
 
 # ── Building ─────────────────────────────────────────────────────────
 
+def season_colour(name):
+    """The Season 7 package's colour for one of its sides, when nobody chose another."""
+    from services.s7 import brand
+    try:
+        found = brand.franchise(name)
+    except (OSError, ValueError, KeyError):
+        return None
+    return "#%02x%02x%02x" % tuple(found.colour[:3]) if found else None
+
+
 def _teams(session, tour):
     from models import ChallengeTeam, TournamentTeam
     from services.card_identity import team_colour
@@ -286,7 +296,7 @@ def _teams(session, tour):
         out[row.id] = dict(
             id=row.id, name=row.name, short=row.short_name or short_name(row.name),
             colour=team_colour(session, tournament_team_id=row.id, tournament_id=tour.id,
-                               team_name=row.name),
+                               team_name=row.name) or season_colour(row.name),
             logo=f"/media/team/{row.id}.png", stadium=row.home_stadium,
             # In a Let's Play tournament the team already is its player.
             manager=None if letsplay else row.owner_name)
