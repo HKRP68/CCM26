@@ -150,10 +150,18 @@ def open_round_pending(session, tour):
                  (0 < int(f.round_no or 0) <= rnd if batch else int(f.round_no or 0) == rnd)]
 
 
+def _not_by_day(tour):
+    from services import match_days
+    if match_days.enabled(tour):
+        raise ValueError("Match days set the deadlines. Use \"Give more time\" on the "
+                         "tournament's Match days page on the website.")
+
+
 def set_round_hours(session, tour, hours, now=None):
     """Set (or with None, clear) the round length; restarts the open round's clock."""
     from services import league_schedule_service as lss
     now = now or datetime.utcnow()
+    _not_by_day(tour)
     if lss.release_mode(tour) == "phased":
         if hours is None:
             raise ValueError("Choose another fixture release mode to turn deadlines off.")
@@ -178,6 +186,7 @@ def extend_deadline(session, tour, hours, now=None, *, expected_round=None, expe
     """Push the open round's deadline back by ``hours``. Caller commits."""
     from services import league_schedule_service as lss
     now = now or datetime.utcnow()
+    _not_by_day(tour)
     if expected_stage is not None:
         from services.tournament_studio import _lock, active_stage
         tour = _lock(session, tour.id)
@@ -285,6 +294,17 @@ def _reminder_posts(session, tour, rnd, pending, label):
                  kind="reminder")]
 
 
+def sim_buttons(pending, teams):
+    """One row per unplayed match (ten at most): either side wins, or a random one."""
+    rows = []
+    for fx in pending[:10]:
+        a, b = teams.get(fx.team1_id) or "TBD", teams.get(fx.team2_id) or "TBD"
+        tag = f"M{fx.match_no}" if fx.match_no else f"#{fx.id}"
+        rows.append([(f"✅ {a[:14]}", f"tsim_{fx.id}_1"), (f"✅ {b[:14]}", f"tsim_{fx.id}_2"),
+                     (f"🎲 {tag}", f"tsim_{fx.id}_random")])
+    return rows
+
+
 def _expired_post(session, tour, rnd, pending):
     """The admin alert: what's unplayed, with /tsim buttons and +24h."""
     teams = {}
@@ -297,15 +317,11 @@ def _expired_post(session, tour, rnd, pending):
     lines = [f"⏰ <b>{label} deadline passed</b> — {escape(tour.name or '')}",
              f"Deadline {format_ist(tour.round_deadline_at)}",
              f"{len(pending)} match{'es' if len(pending) != 1 else ''} unplayed:", ""]
-    buttons = []
     for fx in pending:
         a, b = teams.get(fx.team1_id, "TBD"), teams.get(fx.team2_id, "TBD")
         tag = f"M{fx.match_no}" if fx.match_no else f"#{fx.id}"
         lines.append(f"<code>{tag}</code> {escape(a)} vs {escape(b)}")
-        if len(buttons) < 10:
-            buttons.append([(f"✅ {a[:14]}", f"tsim_{fx.id}_1"),
-                            (f"✅ {b[:14]}", f"tsim_{fx.id}_2"),
-                            (f"🎲 {tag}", f"tsim_{fx.id}_random")])
+    buttons = sim_buttons(pending, teams)
     stage_id = pending[0].tournament_stage_id if pending else None
     suffix = f"_{rnd}_s{stage_id}" if stage_id else f"_{rnd}" if mode == "phased" else ""
     buttons.append([("⏳ +24h", f"{CB_EXTEND}{tour.id}_24{suffix}"),
@@ -386,8 +402,9 @@ def _recap_posts(session, tour, now, first_look):
     if done <= last:
         return []
     tour.recap_round = done
-    if not tour.announce_chat_id:
-        return []
+    from services import match_days
+    if not tour.announce_chat_id or (match_days.enabled(tour) and tour.match_day_cards):
+        return []  # the day's own card tells it
     # Never more than the latest two at once (a burst of /tsim round calls).
     return [Post(chat_id=tour.announce_chat_id, kind="recap",
                  text=render_round_recap(session, tour, r, now=now))
@@ -478,6 +495,8 @@ def tick(session, tour, now=None):
         TournamentMatch.status != "completed"
     ).first():
         studio.advance(session, tour.id)
+    from services import match_days
+    by_day = match_days.enabled(tour)
     released = lss.release_scheduled_rounds(session, tour, now=now)
     rnd = lss.deadline_round(session, tour)
     current = lss.current_round(session, tour.id)
@@ -487,7 +506,14 @@ def tick(session, tour, now=None):
     posts = []
     previous_end = tour.fixture_open_through
     phased_release = lss.release_mode(tour) == "phased" and rnd is not None and rnd > previous_end
-    update_round_clock(session, tour, now, rnd=rnd, current=current)
+    if by_day:
+        try:
+            with session.begin_nested():
+                posts += match_days.tick(session, tour, now)
+        except Exception:
+            logger.exception("Match days failed for %s", tour.id)
+    else:
+        update_round_clock(session, tour, now, rnd=rnd, current=current)
     if released:
         posts.append(Post(chat_id=tour.announce_chat_id,
             text=f"🔓 <b>Rounds through {lss.open_round(session, tour.id)} are now open.</b> See {_fixtures_cmd(tour)}.",
@@ -525,7 +551,8 @@ def tick(session, tour, now=None):
                         posts.append(Post(chat_id=tour.announce_chat_id, text=report, kind="injury_recovery"))
         except Exception:
             logger.exception("Timed workload recovery failed for %s", tour.id)
-    posts += _deadline_posts(session, tour, now)
+    if not by_day:
+        posts += _deadline_posts(session, tour, now)
     posts += _extra_posts(session, tour, now, first_look)
     session.flush()
     return posts

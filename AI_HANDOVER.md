@@ -1,3 +1,65 @@
+# Tournament days, injuries and home games (branch `claude/confident-galileo-cdwhfd`)
+
+**Status:** steps 1 and 2 of 3 are in the code. The website page and the daily
+pictures are the next two steps (see "Next step").
+
+## Completed work
+
+1. **Injuries count in matches again.** Simulated, hand-entered and imported
+   results now serve a match for the injured; removing a result gives it back.
+   A player hurt mid-match joins the injury list. The timed 1/2/4-hour healing
+   of tired-bowler tournaments is now an option, "Gentle" (`injury_gentle`).
+   Ladder: 1 / 2 / serious 4 where `injury_max_matches` allows (3 below that).
+2. **Fair home games.** Every team hosts within one match of every other;
+   `league_schedule_service.balance_homes` repairs an existing schedule.
+3. **Match days** (`services/match_days.py`, release mode `matchday`). A
+   calendar over the rounds: 2 rounds a day by default, optional rest days,
+   one carry-over day, playoffs one a day. Nothing is ever simulated by itself.
+
+## Modified files
+
+- `models.py`, `database.py`: `Tournament.injury_gentle`, `match_rounds_per_day`,
+  `match_rest_every`, `match_carry_days`, `match_playoffs_per_day`,
+  `match_day_cards`; `TournamentInjury.served_json`; `TournamentMatch.match_day`,
+  `opens_at`; `TournamentStrictDay.target`; new table `tournament_match_days`.
+- `services/match_days.py` (new): build, change, move, postpone, watch posts.
+- `services/league_schedule_service.py`: `is_round_locked` and
+  `_open_round_filter` read `opens_at`; leaving the mode clears the calendar.
+- `services/tournament_watch.py`: ticks match days instead of round deadlines.
+- `services/tournament_strict_days.py`, `tournament_today.py`,
+  `tournament_daily_notices.py`, `tournament_strict_panel.py`: with match days
+  on, a strict day is the match day and a team owes every match on its last day.
+- `services/tournament_studio.py`: a new stage continues the calendar.
+- `services/injury_service.py`, `tournament_workload.py`,
+  `tournament_service.py`, `scorecard_import.py`: injuries, see above.
+- `services/league_season_service.py`: next season goes back to rolling with a
+  note asking for a new start date.
+- `handlers/tournament_admin.py`, `admin.py`, templates: mode shown and left cleanly.
+- Tests: `tests/test_match_days.py`, `tests/test_tournament_injury_links.py` (new).
+
+## Test results
+
+Setup: `pip install "pytest-asyncio<1"`; run each file alone with
+`DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto <file>`.
+Baseline: 217 tournament-related files on clean `HEAD` in a separate worktree
+had 25 failures, none caused by this work (for example
+`test_league_seasons_command` 4, `test_match_summary_delivery` 4,
+`test_tournament_studio` 2, `test_tournament_injuries` 1, `test_card_identity` 1).
+After step 2 the 14 closest suites show only failures from that list.
+
+## Known bugs
+
+None known in this work. The baseline failures above are not from this session.
+
+## Next step
+
+Add `/tournaments/<id>/match-days` to `admin.py` with a template (settings,
+calendar, move, more time, open next, off, balance homes), then
+`services/match_day_card.py` with `render(session, tour, day, "open"|"close")`,
+which `match_days._picture` already looks for and does without when missing.
+
+---
+
 ## 2026-12-26 — Stats HQ pages with a team chosen (follow-up to #702)
 
 **Asked for:** fix the four findings of the last review of #702, which finished after the merge, in a new pull request. #702 and #703 are merged; #624 is closed (its commits came in with #703).

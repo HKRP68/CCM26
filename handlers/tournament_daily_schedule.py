@@ -21,7 +21,7 @@ def _load(args):
         now = datetime.utcnow()
         entries = notices.snapshot(session, tour, now)
         title = f"📅 {tour.name} · DAILY MATCHDAY SCHEDULE"
-        lines = [daily.window(now)[0]+" · IST", *notices.current_deadline_lines(session,tour,now)]
+        lines = [daily.window_for(session, tour, now)[0]+" · IST", *notices.current_deadline_lines(session,tour,now)]
         if not entries:
             lines.append("No recorded matchday yet.")
         blocks = [R.heading(title,size=2), *[R.paragraph(line) for line in lines]]

@@ -16519,6 +16519,10 @@ def _int_form(name, default=0):
 def _save_tournament_fixture_release(db, tour):
     from services import league_schedule_service as release
     mode = request.form.get("fixture_release_mode")
+    if mode == release.MATCHDAY:
+        if release.release_mode(tour) != mode:
+            raise ValueError("Turn match days on from the tournament's Match days page.")
+        return  # its settings live on that page
     if mode == "phased":
         release.configure_phased_release(
             db, tour, _int_form("fixture_initial_round_from"), _int_form("fixture_initial_round_to"),
@@ -18532,6 +18536,7 @@ def admin_tournament_detail(tournament_id):
                     t.injuries_enabled = _checked("injuries_enabled")
                     if request.form.get("workload_injuries_present"):
                         t.workload_injuries_enabled = _checked("workload_injuries_enabled")
+                        t.injury_gentle = _checked("injury_gentle")
                     if request.form.get("strict_daily_present"):
                         t.strict_daily_enabled = _checked("strict_daily_enabled")
                     t.injury_chance = max(0, min(100, _int_form(
@@ -18567,7 +18572,7 @@ def admin_tournament_detail(tournament_id):
                         _ta.finalize(db, t)
                     if request.form.get("tiebreak") in ("nrr", "h2h", "nrr_wins_h2h"):
                         t.tiebreak = request.form.get("tiebreak")
-                    if "round_hours" in request.form and t.fixture_release_mode != "phased":
+                    if "round_hours" in request.form and t.fixture_release_mode not in ("phased", "matchday"):
                         from services import tournament_watch as _tw
                         rh = _int_form("round_hours", 0) or 0
                         rh = max(0, min(_tw.MAX_ROUND_HOURS, rh))

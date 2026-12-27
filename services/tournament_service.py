@@ -399,6 +399,8 @@ def reset_tournament(session, tournament_id):
             tour.round_tracked = tour.round_reminder_stage = tour.recap_round = 0
         if tour.status not in ("cancelled",):
             tour.status = "draft" if not tour.is_active else "active"
+        from services import match_days
+        match_days.restart(session, tour)
     return tour
 
 
@@ -1508,6 +1510,8 @@ def _retract_simulated(session, tm):
         tournament_dynamics.reverse_match_dynamics(session, tm)
     except Exception:
         logger.exception("Dynamics reverse failed for replayed fixture %s", tm.id)
+    from services import injury_service
+    injury_service.undo_fixture(session, tm)
     logger.info("Replacing simulated result on fixture %s with a played match",
                 tm.id)
 
@@ -1543,6 +1547,8 @@ def delete_tournament_match(session, tournament_match_id):
         tournament_dynamics.reverse_match_dynamics(session, tm)
     except Exception:
         logger.exception("Dynamics reverse failed for tournament %s", tid)
+    from services import injury_service
+    injury_service.undo_fixture(session, tm)
     if tm.match_no and tm.match_no > 0:
         # A real scheduled/knockout fixture — revert it to a pending fixture so the
         # pair can replay it, rather than dropping it from the schedule entirely.
@@ -1688,6 +1694,9 @@ def record_manual_result(session, fixture_id, *,
     from services.qualification_history import capture
     capture(session, tour, tm)
 
+    from services import injury_service
+    tm._injury_report = {"new": [], "recovered": injury_service.serve_fixture(session, tour, tm)}
+
     # Manual knockout results still need the bracket advanced (recompute_standings
     # ignores non-league stages, so the winner would otherwise never move on).
     try:
@@ -1813,6 +1822,9 @@ def schedule_news(session, tm):
         from services import league_schedule_service
         rnd = league_schedule_service.current_round(session, tm.tournament_id)
         mode = league_schedule_service.release_mode(tour)
+        if mode == league_schedule_service.MATCHDAY:
+            # The day's own card says what was finished and what comes next.
+            return "🏁 <b>League stage complete.</b>" if rnd is None else ""
         if mode in league_schedule_service.BATCH_RELEASE_MODES:
             same_round_left = session.query(TournamentMatch).filter(
                 TournamentMatch.tournament_id == tm.tournament_id,
@@ -1920,6 +1932,9 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
         raise ValueError("Both teams must be known before it can be simulated.")
     rnd = league_schedule_service.open_round(session, tm.tournament_id)
     if league_schedule_service.is_round_locked(tm, rnd):
+        if tm.opens_at:
+            from utils.tournament_time import format_ist
+            raise ValueError(f"That match is on Day {tm.match_day}. It opens {format_ist(tm.opens_at)}.")
         raise ValueError(f"That fixture is in Round {tm.round_no} — Round {rnd} "
                          "has to be finished first.")
     choice = str(outcome or "random").strip().lower()
@@ -2241,7 +2256,8 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
             tm._injury_report = injury_service.process_match(
                 session, tour, tm, lines,
                 user_by_team={t.id: uid for t, uid in
-                              ((t_inn1, inn1_bat_uid), (t_inn2, inn2_bat_uid)) if t})
+                              ((t_inn1, inn1_bat_uid), (t_inn2, inn2_bat_uid)) if t},
+                incidents=state.get("concussion_substitutions"))
     except Exception:
         logger.exception("Injury processing failed for tournament %s", tid)
         tm._injury_report = {"new": [], "recovered": []}

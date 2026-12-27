@@ -21,7 +21,10 @@ def deadline_lines(session, tour, row, now, include_round=True):
         lines.append(f"Daily deadline: {format_ist(row.deadline_at)} ({fmt_left(row.deadline_at-now)})")
     else:
         lines.append("Daily deadline: no recorded matchday yet.")
-    if include_round:
+    from services import match_days
+    if include_round and match_days.enabled(tour):
+        lines.append(match_days.banner(session, tour, now))
+    elif include_round:
         rnd = lss.deadline_round(session, tour)
         if rnd is not None and tour.round_tracked == rnd and tour.round_deadline_at:
             scope = f"Batch through R{rnd}" if lss.release_mode(tour) in lss.BATCH_RELEASE_MODES else f"Round {rnd}"
@@ -33,7 +36,7 @@ def deadline_lines(session, tour, row, now, include_round=True):
 
 def current_deadline_lines(session, tour, now):
     row = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id,
-              day_key=daily.window(now)[0]).first())
+              day_key=daily.window_for(session, tour, now)[0]).first())
     return deadline_lines(session, tour, row, now)
 
 
@@ -69,7 +72,7 @@ def mark(row, stage, now):
 
 def snapshot(session, tour, now):
     from services import tournament_today
-    day = daily.window(now)[0]
+    day = daily.window_for(session, tour, now)[0]
     rows = daily.rows_for_day(session, tour, day)
     return [(row, team, tournament_today.load(session, tour, team, None, now))
             for row, team in rows]
@@ -98,6 +101,9 @@ def tick(session, tour, now):
     from services.tournament_watch import Post
     if not daily.enabled(tour) or not tour.is_active or tour.status != "active" or not tour.announce_chat_id:
         return []
+    from services import match_days
+    if match_days.enabled(tour):
+        return []  # the day's own card and reminder name every match to play
     day = daily.window(now)[0]
     rows = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, day_key=day)
             .order_by(TournamentStrictDay.team_id).with_for_update().all())

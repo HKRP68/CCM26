@@ -984,6 +984,8 @@ def record_import(session, plan):
 
     session.flush()
     tournament_service.recompute_tournament(session, fixture.tournament_id)
+    from services import injury_service
+    injury_service.serve_fixture(session, tour, fixture)
 
     # A knockout fixture still has to move its winner into the next round — the
     # standings rebuild only looks at league stages.

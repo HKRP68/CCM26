@@ -31,7 +31,7 @@ def load(session, tour, team, viewer, now=None):
     now = now or datetime.utcnow()
     if not daily.enabled(tour) or not tour.is_active or team.tournament_id != tour.id:
         raise ValueError("This strict tournament or team is no longer available.")
-    day, _, _ = daily.window(now)
+    day, _, _ = daily.window_for(session, tour, now)
     row = session.get(TournamentStrictDay, (tour.id, team.id, day))
     data = dict(tid=tour.id, team_id=team.id, tour=tour.name, team=team.name,
                 day=day, status="not opened", target=0, done=0, deadline=None,
@@ -50,7 +50,11 @@ def load(session, tour, team, viewer, now=None):
     boundary = schedule.open_round(session, tour.id)
     stage = tournament_studio.active_stage(session, tour.id)
     names = {t.id: t for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
-    for fid in ids:
+    from services import match_days
+    by_day = match_days.enabled(tour)
+    extra = match_days.playable(session, tour, team.id, now) if by_day else []
+    fixtures.update({fx.id: fx for fx in extra})
+    for fid in list(dict.fromkeys(ids + [fx.id for fx in extra])):
         fx = fixtures.get(fid)
         status = fixture_state(tour, team.id, fx, row, boundary, stage.id if stage else None)
         rival = None
@@ -62,8 +66,10 @@ def load(session, tour, team, viewer, now=None):
                      rival=rival.name if rival else "—", status=status))
     data["fixtures"].sort(key=lambda f: ({"open":0,"live":1,"played today":2}.get(f["status"],3),
                                          f["round"], f["match"], f["id"]))
-    data["target"] = 0 if data["status"] in ("bye", "excused", "protected") else int(bool(ids))
-    data["done"] = int(any(f["status"] == "played today" for f in data["fixtures"]))
+    data["target"] = 0 if data["status"] in ("bye", "excused", "protected") else (
+        (row.target or 1) if by_day and ids else int(bool(ids)))
+    played = sum(f["status"] == "played today" and f["id"] in ids for f in data["fixtures"])
+    data["done"] = played if by_day else int(bool(played))
     data["deadline"] = format_ist(row.deadline_at, "%d %b, %H:%M")
     return data
 

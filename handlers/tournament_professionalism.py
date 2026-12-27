@@ -35,7 +35,7 @@ def _activity(args):
         if not daily.enabled(tour):
             return "Strict daily mode is disabled."
         now = datetime.utcnow()
-        day = args[0] if args else daily.window(now)[0]
+        day = args[0] if args else daily.window_for(session, tour, now)[0]
         rows = daily.rows_for_day(session, tour, day)
         if not rows:
             return "No recorded matchday for this date. Late releases open on the next matchday."
@@ -45,7 +45,7 @@ def _activity(args):
             entries.append((team.name, status, row.card))
         from services.tournament_daily_notices import deadline_lines
         deadlines = deadline_lines(session, tour, rows[0][0], now,
-                                   include_round=day == daily.window(now)[0])
+                                   include_round=day == daily.window_for(session, tour, now)[0])
         return cards.activity_card(tour.name, day, entries, deadlines=deadlines)
 
 
