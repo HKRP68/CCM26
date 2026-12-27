@@ -1,4 +1,4 @@
-## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (done, no pull request yet)
+## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (pull request #710 open, first reviews answered)
 
 **Asked for:** a pitch draft (7 types x 7 = 49 pitches, three for each of 15 teams; "Dead" is out), changing pitches during the season for club money, more seats for club money, and `/counter 21` on a coach another club picks. A club can also name its own price when it picks. The owner saw and answered this proposal: counters for Head Coaches and 3-star coaches, 20 seconds, 25 lakh a step, two picks of others in a draft; pitch picks are free, a first change costs 50 lakh, the second 1 crore, two at most; 5,000 seats for 40 lakh, up to 60,000.
 
@@ -12,11 +12,21 @@
 
 **Tests:** `tests/test_pitch_draft.py` (new) 16, `test_club_coaches.py` 52, `test_club_coaches_hq.py` 24, `test_dynamics_admin_web.py` 11 passed. 102 related files, each alone: 2157 passed, 14 failed. 13 of them fail on `origin/main` too, checked in a separate worktree: `test_admin_fixture_delete_and_reset` 1, `test_bot_menu_commands` 1, `test_challenge_league_commands` 1, `test_concussion_substitute` 2, `test_league_seasons_command` 4, `test_tournament_injuries` 1, `test_webapp_tournament` 1, `test_tournament_studio` 2. The 14th was `test_stats_bot`: `/sign` and `/counter` answer in words, so they joined that test's list of exceptions, and it passes. PostgreSQL 16: eight clubs countering at once, eight wanting the last spare pitch, double taps on seats: one wins each time. App looked at in Chromium at 390 px.
 
+**Review fixes** (Codex 3 comments, CodeRabbit 12, two of them the same; all were right):
+- A home match can't be announced, played or typed in while a pitch draft is on or paused (`home_ground.closed`, asked by `take`, `challenge._fixture_block_reason` and `cipl_play` before the fixture is reserved). Starting a draft holds the home matches it checks.
+- A pick is named by draft and turn (`pitch_draft.token`), so a button of an earlier draft does nothing.
+- `pitch_draft.options` looks ahead (`_enough`): no type is ever given out more often than there are copies, and everybody can still get three.
+- `set_types` checks the draft behind the tournament's lock. `put` writes matches before the team, the order `choose` locks in.
+- Wear counts the type a match was really played on (`pitch_type` of the match). Before, a type changed by an admin during the season also changed the wear of earlier matches.
+- The least counter is rounded up to a whole lakh. `/counter` and `/sign` use the tournament the chat has chosen. Every beaten offer has its own message key. The pitch posts notice a pick that replaced another.
+- App: prices that can't be read aren't sent, "sure?" is cleared at the next pick, late answers are dropped, the public pages load when the sign-in fails.
+- Tests after that: `test_pitch_draft` 26, `test_club_coaches` 53, `test_club_coaches_hq` 25 passed. The same 102 files: 2169 passed, 14 failed: the 13 below, and `test_realism_approaches::test_pitches_shift_totals_without_fixing_them` once (12 random innings; 10 of 10 runs pass here and on `main`). 203 files that touch matches, before the CodeRabbit fixes: 35 failed, 34 of them on `main` too; the other, `test_live_event_gameplay_registration::test_telegram_keeps_completed_overs_beside_a_fresh_picker[T20-solo-bat]`, fails when a random dropped catch is the last message (1 of 13 whole runs here, 0 of 12 on `main`).
+
 **Known limits:** turning Clubs and coaches off deletes its deals, so a paid pitch is worn from the season's start again. The guide video doesn't show these features.
 
-**Pending:** a pull request when the owner asks. Deploy the main bot and the website first, then Stats HQ.
+**Pending:** the reviewers' second look at #710, then the owner's word to merge. Deploy the main bot and the website first, then Stats HQ.
 
-**Exact next step:** open the pull request from `claude/confident-galileo-cdwhfd` when asked, then watch it if the owner wants that.
+**Exact next step:** answer what the reviews of #710 still find. Merge only when the owner says so.
 
 ## 2026-12-27 — Coaches and sponsors carry over to the next season (pull request #709 merged)
 

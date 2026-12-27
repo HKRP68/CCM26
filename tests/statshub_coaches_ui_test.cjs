@@ -45,6 +45,22 @@ assert.ok(text(line).includes(mine.state.words) && JSON.stringify(line).includes
   const wanted = { id: 5, name: "Stephen Fleming", kind: "head", stars: 3, price: 4e7, fee: 21e5, team: null };
   const bid = drawn({ ...own, counter: { no: null, left: 2 } }, { status: "live", counter: 20, turn: { team: 1, round: 1, pick: 1, no: 0, next: [] }, coaches: [wanted], bid: { n: 3, coach: 5, price: 5e7, team: 2, by: 2, least: 525e5 } });
   assert.ok(bid.includes("5 Cr for Stephen Fleming") && bid.includes("At least 5.25 Cr") && bid.includes("2 more picks"), bid);
+  /* A price that can't be read is never sent, and a new pick of the same club asks again. */
+  const walk = (x, found) => { if (Array.isArray(x)) x.forEach((y) => walk(y, found)); else if (x && typeof x === "object") { if (x.attrs && x.attrs["data-at"]) found[x.attrs["data-at"]] = x.attrs; walk(x.kids, found); } return found; };
+  const sent = [], turn = { team: 1, round: 1, pick: 1, n: 0, next: [] };
+  let now = { ...board, status: "live", counter: 20, turn, coaches: [wanted], mine: { ...own, can: [5], purse: 9e7 } }, page;
+  HQ.private = async (_to, body) => { if (body) sent.push(body); return now; }; HQ.toast = () => {}; HQ.initData = "x"; global.HQ.mine = [{ id: 1, t: 1, coaches: {} }];
+  hook = (tag, attrs) => attrs && attrs.class === "coaches" ? (page = { isConnected: true, querySelector: () => null, replaceChildren(...kids) { this.kids = kids; } }) : null;
+  HQ.coaches.screen(now, { id: 1 }, { tournament: { id: 1 } });
+  const at = () => walk(page.kids, {});
+  at().s5.onclick();
+  for (const wrong of ["", "5.5.5", "abc", "-5", "5.555"]) { at().p5.oninput({ target: { value: wrong } }); await at().s5.onclick(); }
+  assert.deepEqual(sent, []); assert.ok(text(page).includes("Give the price in crore"));
+  at().p5.oninput({ target: { value: " 5,5 " } }); await at().s5.onclick(); assert.deepEqual([sent.length, sent[0].price], [1, 55e6]);
+  at().pass.onclick(); assert.ok(text(page).includes("Pass: sure?"));
+  now = { ...now, turn: { ...turn, n: 1, pick: 2 } }; time += 61e3; await beat();
+  assert.ok(!text(page).includes("Pass: sure?")); assert.equal(sent.length, 1);
+  hook = () => null;
   const played = drawn({ ...own, offers: [] });
   assert.ok(played.includes("Toss Up Games") && !played.includes("Take this offer") && !played.includes("still change"));
   console.log("coaches: ok");

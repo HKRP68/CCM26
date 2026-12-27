@@ -39,16 +39,17 @@ def clock(w, names=None):
 def news(w, last):
     """The lines a group that heard ``last`` hasn't seen, or None when there is nothing new."""
     d, lines = w.draft, []
-    if last and last[1:] == (d.status, d.turn):
+    new = [e for e in w.log if last is None or e["r"] > last[0]]
+    if last and last[1:] == (d.status, d.turn) and not new:
         return None
     since = last[2] if last else 0
     if last is None:
         lines.append(f"🏟 <b>The pitch draft {'is on' if d.status != 'done' else 'is over'}!</b> {d.copies} pitches of each type, three different ones for every team.")
-    elif d.turn < since:
+    elif d.turn < since or any(e["n"] < since for e in new):
         lines.append("↩️ The last pick was taken back.")
     elif last[1] == "paused" and d.status == "live" and d.turn == since:
         lines.append("▶️ The pitch draft goes on.")
-    lines += [f"🏟 <b>{_team(w, e['t'])}</b> {HOW[e['w']]} <b>{e['k']}</b>." for e in w.log if e["n"] >= since]
+    lines += [f"🏟 <b>{_team(w, e['t'])}</b> {HOW[e['w']]} <b>{e['k']}</b>." for e in new]
     if d.status == "paused":
         lines.append("⏸ The pitch draft is paused.")
     elif d.status == "done" and last:

@@ -747,6 +747,22 @@ def test_the_highest_price_gets_the_coach(fight):
     assert C.counters(w, one) == C.counters(w, two) == 1 and C.counters(w, fight.picker) == 0
 
 
+def test_a_price_in_parts_of_a_lakh(fight):
+    """An admin can set 400.5 lakh. What clubs are offered is whole, and can be paid."""
+    from handlers.stats_coaches import turn_rows
+    s, tour = fight, fight.tour
+    s.db.query(TournamentCoach).filter_by(id=s.fleming.id).update(dict(price=4005 * LAKH // 10))
+    s.db.commit()
+    mine = [b.callback_data for row in turn_rows(s.now(), f"p{s.fleming.id}") for b in row if "-" in b.callback_data]
+    assert mine and int(mine[0].split("-")[1].split(":")[0]) == 451
+    C.pick(tour, s.picker, s.fleming.id)
+    w = s.now()
+    assert C.board(s.db, tour)["bid"]["least"] == 426 * LAKH and turn_rows(w)[0][0].callback_data.startswith("co:c426:")
+    with pytest.raises(C.Refused, match="at least 4.26 Cr"):
+        C.counter(tour, s.others[0], 425 * LAKH)
+    C.counter(tour, s.others[0], C.least(w.bid))
+
+
 def test_a_club_names_its_own_price(fight):
     tour = fight.tour
     for wrong, why in ((3 * CR, "at least"), (99 * CR, "only"), (4 * CR + 1, "crore")):

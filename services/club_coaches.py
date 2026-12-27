@@ -294,22 +294,37 @@ def counters(w, team_id):
     return sum(team_id in e.get("x", ()) for e in w.log) + (w.bid is not None and team_id in w.bid.x)
 
 
+def _whole(price):
+    """An admin can price a coach in parts of a lakh. Clubs offer whole ones."""
+    return -(-price // LAKH) * LAKH
+
+
+def least(bid):
+    """The next offer for the coach on the table."""
+    return _whole(bid.p + STEP)
+
+
+def raises(price):
+    """Prices to offer at a tap, above what he costs."""
+    return [_whole(price + more) for more in (50 * LAKH, CRORE, 2 * CRORE)]
+
+
 def no_counter(w, team_id, price=None):
     """Why this club can't offer ``price`` (None: the least) for the coach on the table, or None."""
     bid, club = w.bid, w.clubs[team_id]
     if bid is None:
         return "There is no pick to counter now."
-    coach, least = w.coaches[bid.c], bid.p + STEP
+    coach, need = w.coaches[bid.c], least(bid)
     if bid.t == team_id:
         return f"{money(bid.p)} for {coach.name} is your own offer, and it is the highest."
     if any(s.kind == coach.kind for s in club.staff):
         return f"You already have a {KINDS[coach.kind][0]}."
     if team_id != bid.o and team_id not in bid.x and counters(w, team_id) >= COUNTERS:
         return f"You have countered {COUNTERS} picks of other clubs. That is all in one draft."
-    if price is not None and price < least:
-        return f"The next offer for {coach.name} is at least {money(least)}."
-    if max(least, price or 0) > club.purse:
-        return f"You have {money(club.purse)}, and an offer for {coach.name} is at least {money(least)}." if price is None or least > club.purse else f"You have only {money(club.purse)}."
+    if price is not None and price < need:
+        return f"The next offer for {coach.name} is at least {money(need)}."
+    if max(need, price or 0) > club.purse:
+        return f"You have {money(club.purse)}, and an offer for {coach.name} is at least {money(need)}." if price is None or need > club.purse else f"You have only {money(club.purse)}."
     return None
 
 
@@ -977,7 +992,7 @@ def board(session, tour, now=None):
     return dict(
         status=d.status, grant=d.grant, seconds=d.seconds, rounds=ROUNDS, rev=d.rev, seats=SEATS, tv=TV,
         left=max(0, round((d.ends_at - (now or datetime.utcnow())).total_seconds())) if d.ends_at else d.left,
-        counter=d.counter_seconds, bid=bid and dict(n=bid.n, coach=bid.c, price=bid.p, team=bid.t, by=bid.o, least=bid.p + STEP),
+        counter=d.counter_seconds, bid=bid and dict(n=bid.n, coach=bid.c, price=bid.p, team=bid.t, by=bid.o, least=least(bid)),
         turn=dict(n=d.turn, team=up, round=d.turn // n + 1, pick=d.turn % n + 1) if up else None,
         order=w.order or sorted(w.clubs, key=lambda i: w.clubs[i].purse),
         next=[i for i in (on_turn(w, d.turn + k) for k in range(1, 6)) if i] if up else [],

@@ -71,16 +71,48 @@ def _place(w, turn=None):
     return w.order[place if lap % 2 == 0 else n - 1 - place]
 
 
+def token(w):
+    """Names this very pick. A draft that is held again starts at pick 0 too, so the number alone isn't enough."""
+    return f"{round((w.draft.created_at - datetime(1970, 1, 1)).total_seconds() * 1000)}-{w.draft.turn}"
+
+
+def _enough(left, needs):
+    """Can all these teams still get their pitches? ``needs``: ``[(types they have, how many more)]``."""
+    given = {k: [] for k in left}
+
+    def find(i, tried):
+        for k in left:
+            if k in needs[i][0] or i in given[k] or k in tried:
+                continue
+            tried.add(k)
+            if len(given[k]) < left[k]:
+                given[k].append(i)
+                return True
+            for other in given[k]:
+                if find(other, tried):      # it takes another type instead
+                    given[k][given[k].index(other)] = i
+                    return True
+        return False
+    return all(find(i, set()) for i, (_has, more) in enumerate(needs) for _ in range(more))
+
+
 def options(w, team_id):
-    """The types this team can pick. One extra is laid when all that is spare are types it has."""
-    new = [k for k in w.left if k not in w.clubs[team_id].kinds]
-    return [k for k in new if w.left[k] > 0] or new
+    """The types this team can pick: those that are left, and leave three different ones for everybody."""
+    def fits(kind):
+        needs = [([*c.kinds, kind], G.PITCHES - len(c.kinds) - 1) if i == team_id else (c.kinds, G.PITCHES - len(c.kinds)) for i, c in w.clubs.items() if i in w.order]
+        return _enough({k: n - (k == kind) for k, n in w.left.items()}, needs)
+    return [k for k in w.left if w.left[k] > 0 and k not in w.clubs[team_id].kinds and fits(k)]
 
 
 def _best(w, team_id):
     """The pick made for a team: what it had before, else the type with the most to spare."""
     can = options(w, team_id)
     return next((k for k in G.types(w.clubs[team_id].team) if k in can), None) or max(can, key=lambda k: w.left[k])
+
+
+def _entry(w, team_id, kind, how):
+    """A line of the log. ``r``: the revision it comes with, so the group hears of a pick that replaced another."""
+    return dict(n=w.draft.turn, t=team_id, k=kind, w=how, r=w.draft.rev + 1)
 
 
 class _Change:
@@ -123,7 +155,7 @@ def _settle(c, turn, log, now):
         if team_id in c.w.clubs:
             if C._run_by(c.w.clubs[team_id].team):
                 return c.set(status="live", ends_at=now + timedelta(seconds=c.w.draft.seconds), left=None)
-            log = [*log, dict(n=c.w.draft.turn, t=team_id, k=_best(c.w, team_id), w="auto")]
+            log = [*log, _entry(c.w, team_id, _best(c.w, team_id), "auto")]
         c.set(turn=c.w.draft.turn + 1, log_json=json.dumps(log))
     for team_id, club in c.w.clubs.items():
         if len(club.kinds) == G.PITCHES:
@@ -131,8 +163,9 @@ def _settle(c, turn, log, now):
     c.set(status="done", ends_at=None, left=None)
 
 
-def _began(db, w):
-    return any(G._began(db, club.team) for club in w)
+def _began(db, teams, hold=False):
+    """Is any of these grounds in use? ``hold``: and keep it so until this transaction ends."""
+    return any([G._began(db, team, hold) for team in teams])
 
 
 def start(tour, *, seconds=SECONDS, rng=random):
@@ -151,7 +184,7 @@ def start(tour, *, seconds=SECONDS, rng=random):
         teams = c.db.execute(select(t).where(t.c.tournament_id == c.tour_id)).all()
         if len(teams) < 2:
             raise Refused("The draft needs at least two teams.")
-        if any(G._began(c.db, team) for team in teams):
+        if _began(c.db, teams, hold=True):
             raise Refused("A home match has been played or announced already, so the pitches can't be drafted any more.")
         clubs = C.world(c.db, c.tour_id)
         if clubs and clubs.draft.status in ("live", "paused"):
@@ -167,12 +200,12 @@ def start(tour, *, seconds=SECONDS, rng=random):
 
 
 def pick(tour, team_id, kind, *, only=None, turn=None):
-    """``turn``: the pick the owner was looking at, so a late tap never counts for the next one."""
+    """``turn``: the ``token`` of the pick the owner was looking at, so a late tap never counts for the next one."""
     with _Change(tour.id) as c:
         w = c.w
         if w.draft.status == "paused":
             raise Refused("The draft is paused.")
-        if w.draft.status != "live" or turn is not None and str(turn) != str(w.draft.turn):
+        if w.draft.status != "live" or turn is not None and turn != token(w):
             raise Refused("Too late: that pick is over.")
         if on_turn(w) != int(team_id):
             raise Refused("It isn't your turn.")
@@ -183,8 +216,10 @@ def pick(tour, team_id, kind, *, only=None, turn=None):
         if kind in w.clubs[int(team_id)].kinds:
             raise Refused(f"You have a {kind} pitch already. Choose three different types.")
         if not isinstance(kind, str) or kind not in options(w, int(team_id)):
-            raise Refused(f"All {kind} pitches are gone." if isinstance(kind, str) and kind in w.left else "Choose one of the types.")
-        _settle(c, w.draft.turn + 1, [*w.log, dict(n=w.draft.turn, t=int(team_id), k=kind, w="pick")], now)
+            if not isinstance(kind, str) or kind not in w.left:
+                raise Refused("Choose one of the types.")
+            raise Refused(f"All {kind} pitches are gone." if w.left[kind] < 1 else f"The last {kind} pitch is needed by a team that has no other choice. Choose another type.")
+        _settle(c, w.draft.turn + 1, [*w.log, _entry(w, int(team_id), kind, "pick")], now)
 
 
 def tick(tour_id, now=None):
@@ -202,7 +237,7 @@ def tick(tour_id, now=None):
         elif now - d.ends_at > LATE:
             c.set(ends_at=now + timedelta(seconds=d.seconds))
         else:
-            _settle(c, d.turn + 1, [*w.log, dict(n=d.turn, t=team_id, k=_best(w, team_id), w="time")], now)
+            _settle(c, d.turn + 1, [*w.log, _entry(w, team_id, _best(w, team_id), "time")], now)
         return True
 
 
@@ -229,7 +264,7 @@ def undo(tour):
             raise Refused("There is no pick to take back.")
         if w.draft.status == "done":
             clubs = C.world(c.db, c.tour_id)
-            if any(G._began(c.db, club.team) for club in w.clubs.values()) or clubs and any(club.pitches for club in clubs.clubs.values()):
+            if _began(c.db, [club.team for club in w.clubs.values()], hold=True) or clubs and any(club.pitches for club in clubs.clubs.values()):
                 raise Refused("The pitches are in use by now, so the picks can't be taken back.")
         c.set(status="paused", turn=w.log[at]["n"], log_json=json.dumps(w.log[:at]), left=w.draft.seconds, ends_at=None)
 
@@ -240,7 +275,7 @@ def finish(tour):
         if c.w.draft.status not in ("live", "paused"):
             raise Refused("The draft isn't running.")
         while (team_id := _place(c.w)) is not None:
-            log = [*c.w.log, dict(n=c.w.draft.turn, t=team_id, k=_best(c.w, team_id), w="auto")] if team_id in c.w.clubs else c.w.log
+            log = [*c.w.log, _entry(c.w, team_id, _best(c.w, team_id), "auto")] if team_id in c.w.clubs else c.w.log
             c.set(turn=c.w.draft.turn + 1, log_json=json.dumps(log))
         _settle(c, c.w.draft.turn, c.w.log, datetime.utcnow())
 
@@ -327,7 +362,7 @@ def board(session, tour, now=None):
     n = len(w.order) or 1
     return dict(
         status=d.status, seconds=d.seconds, copies=d.copies, left=left,
-        turn=dict(team=up, no=d.turn, round=d.turn // n + 1, pick=d.turn % n + 1, next=[i for i in (on_turn(w, d.turn + k) for k in (1, 2, 3)) if i], can=options(w, up)) if up else None,
+        turn=dict(team=up, no=token(w), round=d.turn // n + 1, pick=d.turn % n + 1, next=[i for i in (on_turn(w, d.turn + k) for k in (1, 2, 3)) if i], can=options(w, up)) if up else None,
         types=[dict(name=k, about=profile(k).blurb, helps=G.helps(k, 0), left=max(0, w.left[k])) for k in w.left],
         teams=[dict(id=i, kinds=w.clubs[i].kinds) for i in [*(i for i in w.order if i in w.clubs), *(i for i in w.clubs if i not in w.order)]],
         last=[dict(team=e["t"], kind=e["k"], what=e["w"]) for e in w.log[::-1][:6] if e["t"] in w.clubs])
@@ -352,4 +387,4 @@ def website(session, tour):
     if w is None:
         return dict(draft=None, seconds=SECONDS)
     up = on_turn(w) if w.draft.status in ("live", "paused") else None
-    return dict(draft=w.draft, seconds=w.draft.seconds, up=w.clubs[up].team.name if up else None, left=w.left, taken={i: c.kinds for i, c in w.clubs.items()}, began=_began(session, w.clubs.values()))
+    return dict(draft=w.draft, seconds=w.draft.seconds, up=w.clubs[up].team.name if up else None, left=w.left, taken={i: c.kinds for i, c in w.clubs.items()}, began=_began(session, [club.team for club in w.clubs.values()]))

@@ -73,7 +73,7 @@ def clock(w, names=None):
 
 def offer(w):
     bid = w.bid
-    coach, least = w.coaches[bid.c], bid.p + C.STEP
+    coach, least = w.coaches[bid.c], C.least(bid)
     first = f"🧢 <b>{_team(w, bid.o)}</b> want {_named(coach)}, {C.KINDS[coach.kind][0]}, for <b>{C.money(bid.p)}</b>{' (from their list)' if bid.w == 'list' else ''}."
     if bid.q:
         first = f"🔥 <b>{_team(w, bid.t)}</b> offer <b>{C.money(bid.p)}</b> for {_named(coach)}!"
@@ -217,7 +217,7 @@ class CoachDesk:
     @staticmethod
     def ask(w):
         """``(key, words)`` for the people whose turn it is."""
-        return f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", clock(w)
+        return f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}{_table(w) and ':' + _table(w)}", clock(w)
 
     async def look(self, context):
         """The job. Never raises: the next look tries again."""

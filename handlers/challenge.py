@@ -2939,7 +2939,9 @@ def _fixture_block_reason(tournament_id, name1, name2):
             return None
         opts = league_schedule_service.remaining_opponent_names(session, tournament_id, name1)
         if name2 in opts:
-            return None
+            from services import home_ground
+            fixture = league_schedule_service.fixture_for_pair(session, tour.id, name1, name2) if home_ground.on(tour) else None
+            return home_ground.closed(session, tour, fixture) if fixture else None
         ids = {r.name: r.id for r in session.query(TournamentTeam)
                .filter(TournamentTeam.tournament_id == int(tournament_id),
                        TournamentTeam.name.in_([name1, name2])).all()}

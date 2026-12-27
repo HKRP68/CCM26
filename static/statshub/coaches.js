@@ -10,7 +10,8 @@
   const buzz = () => { if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success"); };
   const SAID = { counter: "won with a counter", sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick" };
   const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees" };
-  const whole = (text) => Math.round(parseFloat(String(text).replace(",", ".")) * 100) * LAKH; // crore typed by hand, to whole lakh
+  /* Crore typed by hand, in rupees. NaN when that isn't a price of whole lakhs. */
+  const whole = (text) => { const said = String(text).trim().replace(",", "."); return /^\d{1,5}(\.\d{1,2})?$/.test(said) ? Math.round(+said * 100) * LAKH : NaN; };
   const face = (kind) => h("span", { class: "kind-mark", "aria-hidden": "true" }, { head: "HC", bat: "BAT", pace: "PACE", spin: "SPIN", field: "FLD", mental: "MIND" }[kind]);
 
   /* For everyone, on a team's page. */
@@ -19,7 +20,7 @@
   /* The whole page. `board` is replaced whenever the server says something new. */
   function screen(board, team, ov) {
     const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
-    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false;
+    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false, reads = 0;
     const mine = () => board.mine, sum = () => JSON.stringify({ ...board, left: 0, state: 0 }); // all but the clock
     const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
     let saved = JSON.stringify(wants);
@@ -29,7 +30,8 @@
 
     async function send(body, done) {
       if (busy) return;
-      busy = true; draw();
+      if ("price" in body && Number.isNaN(body.price)) { said = "Give the price in crore, for example 5 or 5.25."; draw(); return; }
+      busy = true; reads++; draw();
       try { const fresh = await HQ.private(address, body); if (body.do === "list") saved = JSON.stringify(body.coaches); take(fresh); said = null; HQ.toast(done); buzz(); }
       catch (e) { said = e.message; try { take(await load()); } catch (x) { /* the next look tries again */ } }
       busy = false; armed = null; own = {}; draw();
@@ -133,7 +135,7 @@
       if (clock && board.status === "live") { clock.textContent = time(left()); clock.classList.toggle("soon", left() <= 15); }
       if (busy || document.hidden || Date.now() - asked < (board.status === "live" ? 3000 : board.status === "done" ? 6e4 : 1e4)) return;
       asked = Date.now();
-      try { const fresh = await load(); if (busy || fresh.error) return; const was = board.turn && board.turn.team; if (!board.bid !== !fresh.bid || fresh.bid && fresh.bid.n !== board.bid.n) own = {}; take(fresh); if (sum() !== drawn) { if (!board.turn || !mine() || board.turn.team !== mine().team) armed = null; draw(); if (mine() && board.turn && board.turn.team === mine().team && was !== mine().team) { buzz(); HQ.toast("It's your turn"); } } } catch (e) { /* the next look tries again */ }
+      const read = ++reads; try { const fresh = await load(); if (busy || read !== reads || fresh.error) return; const was = board.turn && board.turn.team, pick = turnNo(); if (!board.bid !== !fresh.bid || fresh.bid && fresh.bid.n !== board.bid.n) own = {}; take(fresh); if (sum() !== drawn) { if (turnNo() !== pick || !board.turn || !mine() || board.turn.team !== mine().team) armed = null; draw(); if (mine() && board.turn && board.turn.team === mine().team && was !== mine().team) { buzz(); HQ.toast("It's your turn"); } } } catch (e) { /* the next look tries again */ }
     }, 1000);
     return box;
   }

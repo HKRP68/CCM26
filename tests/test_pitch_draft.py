@@ -80,9 +80,10 @@ def test_everybody_gets_three_different_ones_and_no_type_runs_over(grounds):
     for wrong in ("Dead", "Lava", None, 3, ["Green"]):
         with pytest.raises(P.Refused, match="one of the types"):
             P.pick(tour, one, wrong)
-    P.pick(tour, one, "Green", turn=0)
+    this = P.token(w)
+    P.pick(tour, one, "Green", turn=this)
     with pytest.raises(P.Refused, match="that pick is over"):
-        P.pick(tour, one, "Dusty", turn=0)
+        P.pick(tour, one, "Dusty", turn=this)
     P.pick(tour, two, "Green")
     with pytest.raises(P.Refused, match="All Green pitches are gone"):
         P.pick(tour, P.on_turn(grounds.pitch()), "Green")
@@ -101,11 +102,32 @@ def test_everybody_gets_three_different_ones_and_no_type_runs_over(grounds):
 
 
 def test_nobody_is_stuck_when_all_that_is_left_is_what_they_have():
-    club = N(kinds=["Green", "Dry"])
-    w = N(clubs={1: club}, left=dict(Green=1, Dry=2, Flat=0, Even=0))
-    assert P.options(w, 1) == ["Flat", "Even"]
-    w.left["Even"] = 1
-    assert P.options(w, 1) == ["Even"]
+    """Six teams, three of each. Without looking ahead F would be left with nothing but what it has."""
+    picks = dict(A=["Dusty", "Dry"], B=["Dry", "Green"], C=["Green", "Hard"], D=["Hard", "Even"], E=["Even", "Dusty"], F=["Bouncy", "Flat"])
+    used = Counter(k for kinds in picks.values() for k in kinds)
+    w = N(order=list("ABCDEF"), clubs={i: N(kinds=list(k)) for i, k in picks.items()}, left={k: 3 - used[k] for k in G.every_type()})
+    for team, wanted in zip("ABCDE", ("Green", "Hard", "Even", "Dusty", "Dry")):
+        can = P.options(w, team)
+        kind = wanted if wanted in can else can[0]
+        w.clubs[team].kinds.append(kind)
+        w.left[kind] -= 1
+    assert P.options(w, "F") and all(w.left[k] > 0 for k in P.options(w, "F"))
+
+
+@pytest.mark.parametrize("teams", [2, 3, 4, 6, 7, 9, 13, 15])
+def test_every_draft_can_be_finished_with_the_pitches_there_are(teams):
+    for seed in range(6):
+        rng = random.Random(seed)
+        w = N(order=list(range(teams)), clubs={i: N(kinds=[]) for i in range(teams)}, left={k: P.copies(teams) for k in G.every_type()})
+        taste = rng.sample(G.every_type(), 7)                                           # they all want the same ones
+        for lap in range(3):
+            for team in w.order[::-1 if lap % 2 else 1]:
+                can = P.options(w, team)
+                assert can
+                kind = min(can, key=taste.index) if rng.random() < .7 else rng.choice(can)
+                w.clubs[team].kinds.append(kind)
+                w.left[kind] -= 1
+        assert min(w.left.values()) >= 0 and all(len(set(c.kinds)) == 3 for c in w.clubs.values())
 
 
 def test_the_time_and_teams_without_an_owner(grounds):
@@ -148,7 +170,10 @@ def test_pause_undo_and_an_early_end(grounds):
     assert grounds.pitch().draft.status == "paused" and grounds.pitch().draft.turn == 0
     P.resume(tour)
     P.finish(tour)
+    old = grounds.pitch()
     grounds.begin()                                                                     # and it can be held again
+    with pytest.raises(P.Refused, match="that pick is over"):
+        P.pick(tour, P.on_turn(grounds.pitch()), "Even", turn=P.token(N(draft=N(created_at=old.draft.created_at, turn=0))))
     assert grounds.pitch().draft.turn == 0 and grounds.pitch().left["Flat"] == 2
 
 
@@ -167,6 +192,35 @@ def test_not_once_the_grounds_are_in_use(grounds):
     db.commit()
     with pytest.raises(P.Refused, match="home grounds"):
         grounds.begin()
+
+
+def test_a_home_match_waits_for_the_pitch_draft(grounds):
+    from handlers import challenge
+    db, tour, team = grounds.db, grounds.tour, grounds.team
+    game = db.query(F).filter(F.tournament_id == tour.id, F.status == "scheduled", (F.team1_id == team.id) | (F.team2_id == team.id)).order_by(F.round_no, F.match_no).first()
+    game.home_team_id, game.pitch_type, tour.schedule_generated = team.id, None, True
+    db.commit()
+    names = [db.get(TournamentTeam, i).name for i in (game.team1_id, game.team2_id)]
+    with challenge_uses(db):
+        assert challenge._fixture_block_reason(tour.id, *names) is None
+        grounds.begin()
+        for pause in (False, True):
+            if pause:
+                P.pause(tour)
+            with pytest.raises(G.Refused, match="when the pitch draft is over"):
+                G.take(db, tour, game)
+            db.rollback()
+            assert "pitch draft" in challenge._fixture_block_reason(tour.id, *names)
+        P.finish(tour)
+        db.expire_all()
+        assert challenge._fixture_block_reason(tour.id, *names) is None
+    assert G.take(db, tour, game)["type"] in grounds.three()
+
+
+def challenge_uses(db):
+    from unittest.mock import patch
+    import database
+    return patch("handlers.challenge.get_session", database.get_session)
 
 
 def test_a_removed_team_is_passed_over(grounds):
@@ -219,6 +273,27 @@ def test_a_new_pitch_costs_money_and_is_fresh(grounds):
     with pytest.raises(P.Refused, match="the most"):
         P.relay(tour, s.team.id, 1, spare(s))
     assert P.new_pitch(db, tour, s.team)["no"] and G.turned(db, tour, s.team) is not None
+
+
+def test_what_was_played_on_the_old_pitch_stays_what_it_was(grounds):
+    """The news about a pitch that wore out can come after it was replaced."""
+    assert G.fold(["Flat", "Green", "Even"], [0, 0], {}, were=["Dry", "Dry"])[0].wear == G.fold(["Dry", "Green", "Even"], [0, 0], {})[0].wear
+    s, db, tour = grounds, grounds.db, grounds.tour
+    s.pitches()
+    s.ends()
+    G.set_types(db, tour, s.team, ["Dry", "Green", "Even"], force=True)
+    for _ in range(2):
+        game = db.query(F).filter(F.tournament_id == tour.id, F.status == "scheduled", (F.team1_id == s.team.id) | (F.team2_id == s.team.id)).order_by(F.id).first()
+        game.home_team_id, game.ground_slot, game.pitch_type = s.team.id, 0, "Dry"
+        db.commit()
+        G.take(db, tour, game)
+        game.status, game.completed_at, game.inn1_balls = "completed", datetime.utcnow(), 120
+        db.commit()
+    was = G.turned(db, tour, s.team)
+    assert [(p.slot, p.type) for p in was] == [(0, "Dry")]
+    P.relay(tour, s.team.id, 0, spare(s))
+    db.expire_all()
+    assert G.turned(db, tour, s.team) == was and G.pitches(db, tour, s.team)[0].wear == 0
 
 
 def test_a_pitch_that_is_in_use_stays(grounds):
@@ -348,6 +423,14 @@ def test_the_posts_and_the_buttons(grounds):
     assert "taken back" in told()[0][0][1]
     P.resume(tour)
     assert "goes on" in told()[0][0][1]
+    P.pick(tour, first, "Green")
+    assert "take <b>Green</b>" in told()[0][0][1]
+    P.undo(tour)                                                                        # and another one, before anybody looked
+    P.resume(tour)
+    P.pick(tour, first, "Dry")
+    group, _ = told()
+    assert "taken back" in group[0][1] and "take <b>Dry</b>" in group[0][1] and "take <b>Green</b>" not in group[0][1]
+    assert told() == ([], [])
     P.finish(tour)
     group, _ = told()
     assert "is over" in group[0][1] and group[0][2] is None                             # with the picture

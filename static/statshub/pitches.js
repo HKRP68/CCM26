@@ -7,7 +7,7 @@
 
   function screen(board, ov) {
     const box = h("div", { class: "ground" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A team";
-    let busy = false, said = null, armed = null, until = 0, drawn = "";
+    let busy = false, said = null, armed = null, until = 0, drawn = "", reads = 0;
     const own = () => (HQ.mine || []).filter((m) => m.t === tid).map((m) => m.id), sum = () => JSON.stringify({ ...board, left: 0 });
     const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; }, left = () => Math.max(0, Math.round((until - Date.now()) / 1000));
     const load = async () => { const reply = await fetch(`/api/t/${tid}/pitches`); if (!reply.ok) throw new Error("The draft couldn't be loaded. Try again shortly."); return reply.json(); };
@@ -16,7 +16,7 @@
 
     async function pick(kind) {
       if (busy) return;
-      busy = true; draw();
+      busy = true; reads++; draw();
       try {
         await HQ.private(`/api/me/ground/${tid}/${board.turn.team}`, { pick: kind, turn: board.turn.no });
         said = null; HQ.toast(`${kind}: it's yours`);
@@ -60,9 +60,10 @@
       if (clock && board.status === "live") { clock.textContent = time(left()); clock.classList.toggle("soon", left() <= 15); }
       if (busy || document.hidden || Date.now() - asked < (board.status === "live" ? 3000 : board.status === "done" ? 6e4 : 1e4)) return;
       asked = Date.now();
+      const read = ++reads;
       try {
         const fresh = await load(), was = myTurn();
-        if (busy) return;
+        if (busy || read !== reads) return; // a newer answer is on the page, or on its way
         const no = board.turn && board.turn.no;
         take(fresh);
         if (sum() !== drawn) { if (!board.turn || board.turn.no !== no) armed = null; draw(); if (myTurn() && !was) HQ.toast("It's your turn"); }

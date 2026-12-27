@@ -6,8 +6,8 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from types import SimpleNamespace, SimpleNamespace as N
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -436,6 +436,17 @@ def test_a_counter_in_the_group(fight, desk):  # noqa: F811
     assert "called off" in desk.now()[0][0][1]
 
 
+def test_every_offer_that_is_beaten_is_told(fight):  # noqa: F811
+    s, tour, keys = fight, fight.tour, set()
+    C.pick(tour, s.picker, s.fleming.id)
+    for n, team in enumerate((s.others[0], s.picker, s.others[0])):
+        C.counter(tour, team, (5 + n) * C.CRORE)
+        s.db.query(Draft).update(dict(ends_at=datetime(2030, 1, 1)))                      # all within one second
+        s.db.commit()
+        keys.add(D.CoachDesk.ask(s.now())[0])
+    assert len(keys) == 3 and all(len(k) <= 80 for k in keys)
+
+
 def test_the_buttons_of_a_counter(fight):  # noqa: F811
     s, tour = fight, fight.tour
     buyer = s.db.get(TournamentTeam, s.picker).owner_tg_id
@@ -458,14 +469,19 @@ def test_countering_by_button_command_and_app(fight, web):  # noqa: F811
     bid = s.now().bid
     assert re.fullmatch(H.PRESS, f"co:c425:{tour.id}:{bid.n}") and re.fullmatch(H.PRESS, f"co:y7-550:{tour.id}:0") and not re.fullmatch(H.PRESS, f"co:p7-5:{tour.id}:0")
     assert [b.callback_data for row in H.turn_rows(s.now()) for b in row][0] == f"co:c425:{tour.id}:{bid.n}"
-    said = []
+    said, held = [], {}
 
     def command(run, who, *words):
         update = SimpleNamespace(effective_message=SimpleNamespace(reply_text=AsyncMock(side_effect=lambda text: said.append(text))), effective_user=SimpleNamespace(id=who))
-        asyncio.run(run(update, SimpleNamespace(args=list(words))))
+        asyncio.run(run(update, SimpleNamespace(args=list(words), chat_data=held)))
         s.db.expire_all()
         return said[-1]
+    held["tournament"] = 10 ** 6                                                         # a chat that looks at another one, with no draft
     assert command(H.counter, s.owner, "5") == "Alpha offer 5 Cr for Stephen Fleming."
+    here = N(id=tour.id, status="active")
+    other = N(id=tour.id + 1, status="active")
+    with patch("services.stats_hub.club.mine", return_value=[(other, "b"), (here, "a")]), patch.object(H, "_now", side_effect=lambda t: N(draft=N(status="live"), of=t.id)):
+        assert [row[0].id for row in H._drafting(None, 1)] == [other.id, here.id] and [row[0].id for row in H._drafting(None, 1, here.id)] == [here.id]
     assert "at least 5.25 Cr" in command(H.counter, s.rival, "5") and "/counter 5.25" in command(H.counter, s.rival, "lots")
     assert "no pick to counter" in command(H.counter, 987654321, "6")
     mine = web(s.owner).json

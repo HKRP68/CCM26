@@ -8,8 +8,8 @@ from handlers import stats_bot as S
 from services import home_ground as G, pitch_draft as P
 
 logger = logging.getLogger(__name__)
-#: ``pd:<what>:<tournament>:<turn>``. ``p3``: ask, ``y3``: take the fourth type.
-PRESS = r"^pd:(x|[py]\d):\d{1,9}:\d{1,9}$"
+#: ``pd:<what>:<tournament>:<draft and turn>``. ``p3``: ask, ``y3``: take the fourth type.
+PRESS = r"^pd:(x|[py]\d):\d{1,9}:\d{13}-\d{1,4}$"
 
 
 def turn_rows(w, act="x"):
@@ -18,7 +18,7 @@ def turn_rows(w, act="x"):
     if w.draft.status != "live" or team_id is None:
         return []
     every, can = list(G.every_type()), P.options(w, team_id)
-    press = lambda words, what: Button(words, callback_data=f"pd:{what}:{w.draft.tournament_id}:{w.draft.turn}")
+    press = lambda words, what: Button(words, callback_data=f"pd:{what}:{w.draft.tournament_id}:{P.token(w)}")
     if act[0] == "p" and int(act[1:]) < len(every) and every[int(act[1:])] in can:
         return [[press(f"✅ Take {every[int(act[1:])]}", f"y{act[1:]}")], [press("‹ Back", "x")]]
     buttons = [press(f"{k} ({max(0, w.left[k])})", f"p{every.index(k)}") for k in can]
@@ -36,7 +36,7 @@ async def pressed(update, context):
         from services.stats_hub import book, club
         tour = book.visible(session, int(tour_id))
         w = P.world(session, tour.id) if tour else None
-        if w is None or w.draft.status not in ("live", "paused") or str(w.draft.turn) != turn:
+        if w is None or w.draft.status not in ("live", "paused") or P.token(w) != turn:
             return "Too late: that pick is over.", True, []
         team_id = P.on_turn(w)
         if team_id not in [t.id for t in club.run_by(session, tour, me)]:

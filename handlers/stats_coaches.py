@@ -11,7 +11,6 @@ logger = logging.getLogger(__name__)
 #: ``co:<what>:<tournament>:<turn, team, or pick on the table>``. A button of an earlier pick is told so.
 #: ``y<coach>-<lakh>``: at the club's own price, ``c<lakh>``: a counter.
 PRESS = r"^co:(x|q|Q|k(?:head|bat|pace|spin|field|mental)|[pf]\d{1,9}|y\d{1,9}(?:-\d{1,6})?|c\d{1,6}):\d{1,9}:\d{1,9}$"
-RAISES = (0, 50 * C.LAKH, C.CRORE, 2 * C.CRORE)
 
 
 def _short(name):
@@ -26,14 +25,14 @@ def turn_rows(w, act="x"):
         return []
     press = lambda words, what: Button(words, callback_data=f"co:{what}:{w.draft.tournament_id}:{w.draft.turn}")
     if w.bid:
-        least = w.bid.p + C.STEP
-        buttons = [Button(f"Counter: {C.money(least + more)}", callback_data=f"co:c{(least + more) // C.LAKH}:{w.draft.tournament_id}:{w.bid.n}") for more in RAISES]
+        least = C.least(w.bid)
+        buttons = [Button(f"Counter: {C.money(price)}", callback_data=f"co:c{price // C.LAKH}:{w.draft.tournament_id}:{w.bid.n}") for price in (least, *C.raises(least))]
         return [buttons[:2], buttons[2:]]
     can, back = C.options(w, team_id), press("‹ Back", "x")
     if act[0] == "p":
         coach = next((c for c in can if str(c.id) == act[1:]), None)
         if coach:
-            higher = [press(f"for {C.money(coach.price + more)}", f"y{coach.id}-{(coach.price + more) // C.LAKH}") for more in RAISES[1:] if C.contested(w, coach) and coach.price + more <= w.clubs[team_id].purse]
+            higher = [press(f"for {C.money(price)}", f"y{coach.id}-{price // C.LAKH}") for price in C.raises(coach.price) if C.contested(w, coach) and price <= w.clubs[team_id].purse]
             return [[press(f"✅ Sign {coach.name} for {C.money(coach.price)}", f"y{coach.id}")], *([higher] if higher else []), [back]]
     if act == "q":
         return [[press("Pass this round: sure?", "Q")], [back]]
@@ -186,14 +185,16 @@ def outcome(w, coach):
     return f"{coach.name}: other clubs have {w.draft.counter_seconds} seconds to offer more." if w and w.bid and w.bid.c == coach.id else f"{coach.name} signed!"
 
 
-def _drafting(session, person):
-    """``[(tournament, their teams)]`` of this person where the coach draft is on."""
+def _drafting(session, person, held=None):
+    """``[(tournament, their teams, w)]`` of this person where the coach draft is on. Only of the
+    tournament this chat has chosen (``held``), when its draft is one of them."""
     from services.stats_hub import club
     found = {}
     for tour, team in club.mine(session, person):
         if tour.status == "active":
             found.setdefault(tour.id, (tour, []))[1].append(team)
-    return [(tour, teams, w) for tour, teams in found.values() if (w := _now(tour)) and w.draft.status == "live"]
+    on = [(tour, teams, w) for tour, teams in found.values() if (w := _now(tour)) and w.draft.status == "live"]
+    return [row for row in on if row[0].id == held] or on
 
 
 async def _say(update, run):
@@ -211,15 +212,15 @@ async def _say(update, run):
 
 async def counter(update, context):
     """/counter 5.25: offer more for the coach on the table."""
-    text, me = " ".join(context.args or []), update.effective_user.id if update.effective_user else None
+    text, me, held = " ".join(context.args or []), update.effective_user.id if update.effective_user else None, context.chat_data.get("tournament")
 
     def run(session):
         price = C.rupees(text)
-        for tour, teams, w in _drafting(session, me):
+        for tour, teams, w in _drafting(session, me, held):
             if w.bid is None:
                 continue
             if price is None:
-                return f"Give the price in crore, for example /counter {(w.bid.p + C.STEP) / C.CRORE:g}"
+                return f"Give the price in crore, for example /counter {C.least(w.bid) / C.CRORE:g}"
             team = next((t for t in teams if C.no_counter(w, t.id, price) is None), teams[0])
             coach = C.counter(tour, team.id, price, by=me, only=me, n=w.bid.n)
             return f"{team.name} offer {C.money(price)} for {coach.name}."
@@ -229,7 +230,7 @@ async def counter(update, context):
 
 async def sign(update, context):
     """/sign Fleming 5.5: pick a coach on your turn, at your own price."""
-    words, me = list(context.args or []), update.effective_user.id if update.effective_user else None
+    words, me, held = list(context.args or []), update.effective_user.id if update.effective_user else None, context.chat_data.get("tournament")
 
     def run(session):
         name, price = " ".join(words), None
@@ -239,7 +240,7 @@ async def sign(update, context):
                 break
         if not name:
             return "Name the coach and your price in crore, for example /sign Fleming 5.5"
-        on = _drafting(session, me)
+        on = _drafting(session, me, held)
         for tour, teams, w in on:
             team = next((t for t in teams if t.id == C.on_turn(w)), None)
             if team is None:
