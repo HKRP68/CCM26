@@ -17,9 +17,9 @@ Deals made before the draft get a turn below zero, so `undo` still works after t
 
 **Known, by design:** if last season's tournament was deleted, nothing carries over. A club that keeps all six coaches has nothing to draft and keeps its 10 crore; lower "Extra for every club" on the website if that is too much. If every club is full, the draft ends at once without a post. The guide video doesn't show this.
 
-**Pending:** a pull request, when the owner asks for one. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
+**Pending:** pull request #709 is open and watched; the owner has not said to merge it. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
 
-**Exact next step:** if the owner says yes, open a pull request from `claude/confident-galileo-cdwhfd` to `main`. After the merge deploy the main bot and website first, then Stats HQ.
+**Exact next step:** answer the review and checks on #709, and merge only when the owner says so. After the merge deploy the main bot and website first, then Stats HQ.
 
 ## 2026-12-27 — Guide video for team owners (no code changed)
 
