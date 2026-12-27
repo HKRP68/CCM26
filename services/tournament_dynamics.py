@@ -689,29 +689,40 @@ def _standing(session, tt):
 
 def _reasons(session, side, tm):
     """What moved this side's morale and unity, in a few words."""
-    rt, sign = side["result_type"], {"win": 1, "loss": -1}.get(side["result_type"], 0)
-    gap = side["opp_strength"] - side["own_strength"]
-    said = [{"win": "won", "loss": "lost", "tie": "tied"}.get(rt, "no result")]
+    rt = side["result_type"]
+    return reasons(rt, _run(session, side["tt"]), _margin_bucket(tm, rt), side["opp_strength"] - side["own_strength"],
+                   (side.get("captain") or {}).get("contribution_norm"), collapse=side.get("collapse"), comeback=side.get("comeback"),
+                   captain_changed=side.get("captain_changed"), changes=side.get("voluntary_changes", 0))
+
+
+def event_reasons(event, streak):
+    """The same, from a saved fact row (:func:`fold_team` gives the streak)."""
+    facts, unity = _loads(event.morale_input_json), _loads(event.unity_input_json)
+    return reasons(event.result_type, streak, event.margin_bucket, facts.get("opp_strength", 0.5) - facts.get("own_strength", 0.5),
+                   facts.get("captain_contribution"), collapse=facts.get("collapse"), comeback=facts.get("comeback"),
+                   captain_changed=unity.get("captain_changed"), changes=unity.get("voluntary_changes", 0))
+
+
+def reasons(rt, run, margin, gap, norm, *, collapse=False, comeback=False, captain_changed=False, changes=0):
+    sign = {"win": 1, "loss": -1}.get(rt, 0)
+    said = [{"win": "won", "loss": "lost", "tie": "tied", "forfeit_win": "won by forfeit", "forfeit_loss": "lost by forfeit"}.get(rt, "no result")]
     if sign:
-        run = _run(session, side["tt"])
         if abs(run) >= 2:
             said[0] += f" ({abs(run)} in a row)"
-        margin = _margin_bucket(tm, rt)
         if margin == "heavy":
             said.append("big margin")
         if sign * gap > 0.08:
             said.append("beat a stronger team" if sign > 0 else "to a weaker team")
-    if side.get("collapse"):
+    if collapse:
         said.append("batting collapse")
-    if side.get("comeback"):
+    if comeback:
         said.append("great comeback")
-    norm = (side.get("captain") or {}).get("contribution_norm")
     if norm is not None and abs(norm - 50) >= 15:
         said.append("captain led well" if norm > 50 else "captain had a bad day")
-    if side.get("captain_changed"):
+    if captain_changed:
         said.append("new captain")
-    if side.get("voluntary_changes", 0) > 2:
-        said.append(f"{side['voluntary_changes']} players changed")
+    if (changes or 0) > 2:
+        said.append(f"{changes} players changed")
     return said
 
 
@@ -1093,25 +1104,12 @@ def reverse_match_dynamics(session, tm):
 # FOLDS — pure functions of the recorded fact rows
 # ════════════════════════════════════════════════════════════════════════
 
-def recompute_team_dynamics(session, tournament_team_id):
-    """Rebuild morale / unity / campaign_momentum / cpi caches on a
-    TournamentTeam from its ordered fact rows. Pure fold: correct after any
-    append, replay, correction or restart."""
-    from models import (TournamentTeam, TournamentTeamDynamicsEvent,
-                        CaptainMatchPerformance)
-    tt = session.get(TournamentTeam, int(tournament_team_id))
-    if tt is None:
-        return
-    cfg = get_config(session)
-    events = (session.query(TournamentTeamDynamicsEvent)
-              .filter_by(tournament_team_id=int(tournament_team_id))
-              .order_by(TournamentTeamDynamicsEvent.seq,
-                        TournamentTeamDynamicsEvent.id).all())
-
+def fold_team(events, cfg):
+    """``[(event, morale, unity, streak)]``: where a team stood after each of its
+    ordered fact rows. ``streak`` counts wins up and losses down."""
     morale = float(cfg["morale"]["default"])
     unity = float(cfg["unity"]["default"])
-    streak = 0
-    quality_by_match = {}
+    streak, steps = 0, []
     for ev in events:
         facts = _loads(ev.morale_input_json)
         ufacts = _loads(ev.unity_input_json)
@@ -1127,8 +1125,32 @@ def recompute_team_dynamics(session, tournament_team_id):
         if (ev.version or 1) >= 2:
             ufacts["sustained"], ufacts["poor_run"] = streak >= 3, streak <= -3
         unity = _unity_step(unity, ufacts, cfg["unity"])
+        steps.append((ev, morale, unity, streak))
+    return steps
+
+
+def recompute_team_dynamics(session, tournament_team_id):
+    """Rebuild morale / unity / campaign_momentum / cpi caches on a
+    TournamentTeam from its ordered fact rows. Pure fold: correct after any
+    append, replay, correction or restart."""
+    from models import (TournamentTeam, TournamentTeamDynamicsEvent,
+                        CaptainMatchPerformance)
+    tt = session.get(TournamentTeam, int(tournament_team_id))
+    if tt is None:
+        return
+    cfg = get_config(session)
+    events = (session.query(TournamentTeamDynamicsEvent)
+              .filter_by(tournament_team_id=int(tournament_team_id))
+              .order_by(TournamentTeamDynamicsEvent.seq,
+                        TournamentTeamDynamicsEvent.id).all())
+
+    steps = fold_team(events, cfg)
+    morale, unity = steps[-1][1:3] if steps else (cfg["morale"]["default"], cfg["unity"]["default"])
+    quality_by_match = {}
+    for ev in events:
+        facts = _loads(ev.morale_input_json)
         quality_by_match[ev.source_match_id] = _result_quality(
-            rt, facts.get("opp_strength", 0.5), facts.get("own_strength", 0.5))
+            ev.result_type, facts.get("opp_strength", 0.5), facts.get("own_strength", 0.5))
 
     tt.morale = int(round(morale))
     tt.unity = int(round(unity))

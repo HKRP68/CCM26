@@ -321,7 +321,7 @@ async def _send(bot, chat, made, button, quiet):
     from telegram import InlineKeyboardMarkup, InputMediaPhoto
     pictures, words, _path = made
     chat = int(chat) if chat.startswith("-") else chat
-    markup = InlineKeyboardMarkup([[button]]) if button else None
+    markup = InlineKeyboardMarkup([[b] for b in button]) if button else None
     if not pictures:
         return [await bot.send_message(chat, words[:4000], parse_mode="HTML", reply_markup=markup, disable_notification=quiet)]
     words = _fit(words)
@@ -343,7 +343,7 @@ class Desk:
         import database
         try:
             found = await asyncio.to_thread(finished, database.engine)
-            if self.beat_at is None or self.clock() - self.beat_at >= BEAT:
+            if self.chats and (self.beat_at is None or self.clock() - self.beat_at >= BEAT):
                 await asyncio.to_thread(_beat, database.engine, self.chats, found)
                 self.beat_at = self.clock()
         except Exception as exc:
@@ -396,7 +396,10 @@ class Desk:
                 error, sent = None, ()
                 try:
                     from handlers.stats_bot import link_button
-                    button = link_button(context, SimpleNamespace(type="channel"), "Open in Stats HQ", made[2])
+                    from handlers.stats_club import news_button
+                    where = SimpleNamespace(type="channel")
+                    button = [b for b in (link_button(context, where, "Open in Stats HQ", made[2]),
+                                          news_button(context) if key.startswith("hq:table:") else None) if b]
                     # One sound a match is enough.
                     sent = await _send(context.bot, chat, made, button, quiet=not first)
                     first = False

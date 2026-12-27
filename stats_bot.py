@@ -3,8 +3,9 @@
 Run ``python stats_bot.py`` with a new STATS_BOT_TOKEN and the main bot's
 DATABASE_URL. One process answers Telegram and serves the Mini App. It only
 reads: it creates no tables and runs no migrations, and the only things it writes
-are notes: what it posted after a match (``services/stats_hub/after_match.py``)
-or during a franchise draft (``services/stats_hub/draft_posts.py``), and which
+are notes: what it posted after a match (``services/stats_hub/after_match.py``),
+what it told team owners and who doesn't want that (``owner_news.py``), what it posted
+during a franchise draft (``services/stats_hub/draft_posts.py``), and which
 commands it answers (``services/stats_hub/shared_commands.py``).
 Importing this module does no database or network work.
 """
@@ -35,6 +36,7 @@ class Settings:
     post_chats: tuple = ()
     draft_chats: tuple = ()
     keep_awake: bool = False
+    owner_news: bool = True
 
 
 #: Where the points table and the cap holders go after each match, unless STATS_POST_CHAT says otherwise:
@@ -107,7 +109,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     awake = values.get("STATS_KEEP_AWAKE", "").strip().lower()
     if awake not in ("", "on", "off"):
         raise ValueError("STATS_KEEP_AWAKE must be on or off.")
-    return Settings(keep_awake=awake == "on", token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats, draft_chats=drafts)
+    letters = values.get("STATS_OWNER_NEWS", "").strip().lower()
+    if letters not in ("", "on", "off"):
+        raise ValueError("STATS_OWNER_NEWS must be on or off.")
+    return Settings(keep_awake=awake == "on", owner_news=letters != "off", token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats, draft_chats=drafts)
 
 
 def configure_environment(settings: Settings) -> None:
@@ -313,6 +318,12 @@ async def _post_init(application):
         application.job_queue.run_repeating(Desk(data["stats_post_chats"]).look, interval=EVERY, first=10, name="after_match",
                                             job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
         logger.info("After each tournament match, posting to %s.", ", ".join("the tournament's group" if c == POST_CHAT else c for c in data["stats_post_chats"]))
+    if data.get("stats_owner_news"):
+        from services.stats_hub.after_match import EVERY
+        from services.stats_hub.owner_news import Letters
+        application.job_queue.run_repeating(Letters().look, interval=EVERY, first=15, name="owner_news",
+                                            job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
+        logger.info("Team owners get a private message after each match.")
     if data.get("stats_draft_chats"):
         from services.stats_hub import draft_posts
         application.job_queue.run_repeating(draft_posts.DraftDesk(data["stats_draft_chats"]).look, interval=draft_posts.EVERY, first=20, name="draft_posts",
@@ -351,7 +362,7 @@ def build_application(settings: Settings, health: Health | None = None):
                  get_updates_request=HTTPXRequest(connection_pool_size=1, read_timeout=40, connect_timeout=15))
     application = ApplicationBuilder().bot(bot).concurrent_updates(8).post_init(_post_init).post_stop(_post_stop).build()
     application.bot_data.update(stats_site=settings.site, stats_health=health or Health(), stats_main_bot=settings.main_bot,
-                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats, stats_draft_chats=settings.draft_chats, stats_keep_awake=settings.keep_awake)
+                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats, stats_draft_chats=settings.draft_chats, stats_keep_awake=settings.keep_awake, stats_owner_news=settings.owner_news)
     application.add_handler(TypeHandler(Update, _skip_stale), group=-1)
     register(application)
     application.add_error_handler(_error_handler)
