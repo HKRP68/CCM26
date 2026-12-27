@@ -411,3 +411,30 @@ def test_a_team_that_is_removed_leaves_the_draft_too(clubs):
         assert C.on_turn(w) != first
         C.skip(clubs.tour, C.on_turn(w))
     assert first not in clubs.now().clubs and "Stephen Fleming" in {c.name for c in clubs.now().coaches.values()}
+
+
+def test_a_result_taken_back_never_leaves_two_coaches_of_one_kind():
+    head = coach(1, price=CR, fee=20 * CR)
+    left = [signing(head), game(1), game(2)]                                            # unpaid twice: he leaves
+    assert C.fold(5 * CR, left).staff == []
+    back = (5, "sign", coach(1, price=CR, fee=LAKH), CR, LAKH)
+    again = C.fold(5 * CR, [signing(head), game(1), back])                              # match 2 was taken back
+    assert [(s.id, s.fee) for s in again.staff] == [(1, 20 * CR)]
+    assert [b["what"] for b in again.book].count("sign") == 1                           # and he isn't paid for twice
+    other = C.fold(5 * CR, [signing(head), game(1), (5, "sign", coach(2), 4 * CR, LAKH)])
+    assert [s.id for s in other.staff] == [2]
+
+
+def test_the_club_on_the_clock_is_removed(clubs):
+    clubs.start()
+    first, second = clubs.now().order[:2]
+    for game in clubs.db.query(F).filter(F.tournament_id == clubs.tour.id, (F.team1_id == first) | (F.team2_id == first)):
+        clubs.db.delete(game)
+    clubs.db.flush()
+    clubs.db.execute(text("DELETE FROM tournament_teams WHERE id = :t"), dict(t=first))
+    clubs.db.commit()
+    assert C.on_turn(clubs.now()) is None and C.board(clubs.db, clubs.tour)["turn"] is None
+    with pytest.raises(C.Refused, match="next club"):
+        C.pick(clubs.tour, second, clubs.coach("Tom Moody").id)
+    assert C.tick(clubs.tour.id)                                                        # at once, not when its time is up
+    assert C.on_turn(clubs.now()) == second and not C.tick(clubs.tour.id)

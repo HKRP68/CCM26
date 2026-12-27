@@ -300,8 +300,9 @@ def create_app(token=None, health=None, bot=None):
         owner_news.choose(user, value)
         return private(dict(news=value))
 
-    def owned(tid, team_id, change, show):
-        """An editor of a team the viewer runs. ``change(session, tour, team, asked, user)`` saves, ``show(session, tour, team)`` answers."""
+    def owned(tid, team_id, change, show, after=False):
+        """An editor of a team the viewer runs. ``change(session, tour, team, asked, user)`` saves, ``show(session, tour, team)`` answers.
+        ``after``: it can still be read when the tournament is over."""
         from services.stats_hub import book, club
         from services.team_sheet import Refused
         user = viewer()
@@ -314,6 +315,8 @@ def create_app(token=None, health=None, bot=None):
             team = next((t for t in club.run_by(session, tour, user) if t.id == team_id), None) if tour else None
             if team is None:
                 return dict(error="not_yours", message="Only the owner and co-owners of a team can set it."), 403
+            if tour.status == "completed" and (request.method == "POST" or not after):
+                return dict(error="not_used", message="This tournament is over."), 404
             if request.method == "POST":
                 if not isinstance(asked, dict):
                     return dict(error="invalid", message="That could not be read. Open the page again."), 400
@@ -322,7 +325,7 @@ def create_app(token=None, health=None, bot=None):
                 except Refused as no:
                     return dict(error="refused", message=str(no)), 400
                 session.expire_all()
-            board = show(session, tour, team) if tour.status != "completed" else None
+            board = show(session, tour, team)
             if board is None:
                 return dict(error="not_used", message="This tournament doesn't use that."), 404
             return board, 200
@@ -392,7 +395,7 @@ def create_app(token=None, health=None, bot=None):
         def show(session, tour, team):
             board = C.desk(session, tour, team)
             return board and dict(board, state=club.coaches(session, tour.id, team.id))
-        return owned(tid, team_id, change, show)
+        return owned(tid, team_id, change, show, after=True)
 
     @app.get("/api/t/<int:tid>/coaches")
     def coaches(tid):

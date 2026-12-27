@@ -106,6 +106,10 @@ def fold(opening, events, team_id=0):
         held = {c.id: c for c in club.staff}
         if what == "sign":
             coach, price, fee = given
+            if coach.id in held:        # he had left and come back, and the result that made him leave was taken back
+                continue
+            for other in [c for c in club.staff if c.kind == coach.kind]:       # the same, and someone else had replaced him
+                drop(other)
             club.staff.append(SimpleNamespace(id=coach.id, name=coach.name, kind=coach.kind, stars=coach.stars, price=price, fee=fee, owed=0, since=at))
             move(at, "sign", -price, coach=coach.name)
         elif what == "taken" and given[0] in held:      # signed elsewhere since: only after a result was taken back
@@ -248,14 +252,20 @@ def options(w, team_id):
     return heads or can
 
 
-def on_turn(w, turn=None):
-    """The club whose pick it is. Every round goes the other way round."""
+def _place(w, turn=None):
+    """Whose place in the order it is. Every round goes the other way round."""
     n = len(w.order)
     turn = w.draft.turn if turn is None else turn
     if not n or turn >= n * ROUNDS:
         return None
     lap, place = divmod(turn, n)
     return w.order[place if lap % 2 == 0 else n - 1 - place]
+
+
+def on_turn(w, turn=None):
+    """The club whose pick it is. None after the last pick, and for a team that was removed: ``tick`` moves on."""
+    team_id = _place(w, turn)
+    return team_id if team_id in w.clubs else None
 
 
 def _run_by(team):
@@ -306,6 +316,11 @@ def _team(c, team_id, only):
     if club is None:
         raise Refused("That team isn't in this tournament.")
     _still_theirs(c.db, int(team_id), only)
+    if only is not None:
+        from models import Tournament
+        T = Tournament.__table__
+        if c.db.execute(select(T.c.status).where(T.c.id == c.tour_id)).scalar() == "completed":
+            raise Refused("This tournament is over, and so is the club's season.")
     return club
 
 
@@ -375,7 +390,7 @@ def remaining(session, tour):
 def _settle(c, now):
     """Move past the clubs that can't pick, and start the clock of the next one that can."""
     w, turn, log = c.w, c.w.draft.turn, list(c.w.log)
-    while (team_id := on_turn(w, turn)) is not None and not (_run_by(w.clubs[team_id].team) and options(w, team_id) if team_id in w.clubs else False):
+    while (team_id := _place(w, turn)) is not None and not (_run_by(w.clubs[team_id].team) and options(w, team_id) if team_id in w.clubs else False):
         log.append(dict(n=turn, t=team_id, w="skip", r=w.draft.rev + 1))
         turn += 1
     if team_id is None:
@@ -388,7 +403,7 @@ def _settle(c, now):
 def _after(c, what, now, coach=None):
     """This turn is over."""
     d = c.w.draft
-    entry = dict(n=d.turn, t=on_turn(c.w), w=what, r=d.rev + 1)
+    entry = dict(n=d.turn, t=_place(c.w), w=what, r=d.rev + 1)
     if coach is not None:
         entry["c"] = coach.id
     t = _tables().draft
@@ -438,6 +453,8 @@ def pick(tour, team_id, coach_id, *, by=None, only=None, turn=None):
         if status != "live":
             raise Refused("The draft is paused." if status == "paused" else "The draft hasn't started yet.")
         _same(c, turn)
+        if on_turn(c.w) is None:
+            raise Refused("The next club is being called. Try again in a moment.")
         if on_turn(c.w) != team_id:
             raise Refused(f"It's {c.w.clubs[on_turn(c.w)].team.name}'s turn.")
         _sign(c, team_id, coach, by=by, turn=c.w.draft.turn)
@@ -466,6 +483,9 @@ def tick(tour_id, now=None):
     now = now or datetime.utcnow()
     with _Change(tour_id) as c:
         d = c.w.draft
+        if d.status == "live" and on_turn(c.w) is None:         # that team was removed
+            _settle(c, now)
+            return True
         if d.status != "live" or d.ends_at is None or d.ends_at > now:
             return False
         if now - d.ends_at > LATE:
@@ -713,13 +733,13 @@ def desk(session, tour, team):
     out = board(session, tour)
     if out is None:
         return None
-    w = world(session, tour.id)
+    w, over = world(session, tour.id), tour.status == "completed"
     club = w.clubs[team.id]
-    return dict(out, mine=dict(
+    return dict(out, mine=dict(over=over,
         team=team.id, purse=club.purse, opening=club.opening, had=club.team.club_purse, ticket=club.ticket, tickets=list(TICKETS), gate=club.gate,
-        sponsor=club.sponsor, offers=[] if club.sponsor else Biz.offers(team.id), played=len(club.form),
+        sponsor=club.sponsor, offers=[] if club.sponsor or over else Biz.offers(team.id), played=len(club.form),
         targets=[dict(key=t.key, title=t.title, need=t.need, bonus=t.bonus, now=min(t.need, club.marks.get(t.key, 0)), done=t.key in club.done) for t in Biz.TARGETS],
-        fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" else [],
+        fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" and not over else [],
         staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, price=s.price, fee=s.fee, owed=s.owed) for s in _sorted(club.staff)],
         book=_book(club)))
 
@@ -736,12 +756,14 @@ def _book(club, most=60):
 
 
 def standing(session, tour, team):
-    """``(state, words)`` for reminders: setup | pick | unpaid | hire | ok. None where it isn't used."""
-    w = world(session, tour.id) if tour is not None and tour.status != "completed" else None
+    """``(state, words)`` for reminders: setup | pick | unpaid | hire | sponsor | ok | over. None where it isn't used."""
+    w = world(session, tour.id) if tour is not None else None
     if w is None or team.id not in w.clubs:
         return None
     club, status = w.clubs[team.id], w.draft.status
     have = f"Your purse: {money(club.purse)}."
+    if tour.status == "completed":
+        return "over", f"The season is over. Your purse at the end: {money(club.purse)}."
     if status == "setup":
         return "setup", f"The coach draft is coming. {have} Make a list of the coaches you want."
     if status in ("live", "paused"):

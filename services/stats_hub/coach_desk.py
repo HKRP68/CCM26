@@ -142,10 +142,12 @@ def staff_picture(session, tour, w):
 # ── The job ──────────────────────────────────────────────────────────
 
 def _drafts(engine):
+    """``[(tournament, rev, status, end of the pick, whether the team on the clock was removed)]``"""
     from models import TournamentCoachDraft
     d = TournamentCoachDraft.__table__
     with engine.connect() as db:
-        return [(r.tournament_id, r.rev, r.status, r.ends_at) for r in db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.rev, d.c.status, d.c.ends_at).where(d.c.status != "setup"))]
+        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.rev, d.c.status, d.c.ends_at).where(d.c.status != "setup")).all()
+        return [(r.tournament_id, r.rev, r.status, r.ends_at, r.status == "live" and C.on_turn(C.world(db, r.tournament_id)) is None) for r in rows]
 
 
 def _look(tournament_id, view):
@@ -182,9 +184,9 @@ class CoachDesk:
         except Exception as exc:
             logger.warning("Coach drafts could not be looked up (%s).", type(exc).__name__)
             return
-        for tid, rev, status, ends_at in drafts:
+        for tid, rev, status, ends_at, gone in drafts:
             try:
-                if status == "live" and ends_at and ends_at <= datetime.utcnow() and await asyncio.to_thread(C.tick, tid):
+                if (gone or status == "live" and ends_at and ends_at <= datetime.utcnow()) and await asyncio.to_thread(C.tick, tid):
                     rev = None
                 if rev is not None and self.done.get(tid) == rev or self.clock() < self.wait.get(tid, 0):
                     continue
@@ -213,7 +215,7 @@ class CoachDesk:
         engine = database.engine
         for tid, mark, teams in await asyncio.to_thread(_finals, engine):
             for team_id, person in teams:
-                note = await self._mine(engine, tid, f"hq:report:{mark}:{team_id}", person)
+                note, _told = await self._mine(engine, tid, f"hq:report:{mark}:{team_id}", person)
                 if note is None:
                     continue
                 error = None
@@ -229,11 +231,12 @@ class CoachDesk:
 
     @staticmethod
     async def _mine(engine, tid, key, person):
-        """The note for a private message, or None: they don't want any, or it went out."""
+        """``(note, told)`` for a private message. Without a note: they want none or it went out, or (not ``told``) someone is sending it."""
         from services.stats_hub import owner_news
         if not await asyncio.to_thread(owner_news.tournament_on, tid) or await asyncio.to_thread(owner_news.wants, person) != owner_news.ON:
-            return None
-        return await asyncio.to_thread(A._claim, engine, tid, key, str(person), PRIVATE)
+            return None, True
+        note = await asyncio.to_thread(A._claim, engine, tid, key, str(person), PRIVATE)
+        return note, note is not None or key in await asyncio.to_thread(A._posted, engine, tid, str(person))
 
     @staticmethod
     async def _failed(person, exc):
@@ -252,13 +255,16 @@ class CoachDesk:
         if not found:
             return -1
         w, group = found
+        if w.draft.status == "live" and C.on_turn(w) is None:
+            return None         # removed this moment: the next look moves on
         if w.draft.status == "live" and self.private:
             fine = await self._owners(context, engine, tid, w)
         for chat in A._places(self.chats, group):
             out = await asyncio.to_thread(A._posted, engine, tid, chat)
             for key, make in self._due(tid, w, out):
                 note = await asyncio.to_thread(A._claim, engine, tid, key, chat, KIND)
-                if note is None:
+                if note is None:        # out already, or someone is sending it: then make sure later that it went
+                    fine = fine and key in await asyncio.to_thread(A._posted, engine, tid, chat)
                     continue
                 error = None
                 try:
@@ -328,7 +334,8 @@ class CoachDesk:
         """The people whose turn it is, each once for each turn."""
         fine, key = True, f"hq:coachturn:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
         for person in club.people(w.clubs[C.on_turn(w)].team):
-            note = await self._mine(engine, tid, key, person)
+            note, told = await self._mine(engine, tid, key, person)
+            fine = fine and told
             if note is None:
                 continue
             error = None

@@ -51,7 +51,7 @@ def coaches_card(session, tour, team=None):
     if w is None:
         return card.text("Coaches and club money are not used in this tournament."), ()
     d, up, rows = w.draft, C.on_turn(w), []
-    if d.status in ("live", "paused"):
+    if d.status in ("live", "paused") and up:
         card.text(f"The coach draft is {'on' if d.status == 'live' else 'paused'}: round {d.turn // len(w.order) + 1} of {C.ROUNDS}, {w.clubs[up].team.name} to pick.")
     if team is None:
         card.table(["Club", "Coaches", "Purse"], [[c.team.name, f"{len(c.staff)}" + (" 😡" if any(s.owed for s in c.staff) else ""), C.money(c.purse)] for c in sorted(w.clubs.values(), key=lambda c: (-c.purse, c.team.name))])
@@ -67,7 +67,9 @@ def coaches_card(session, tour, team=None):
     said = C.standing(session, tour, team)
     if said and said[0] != "ok":
         card.text(("⚠️ " if said[0] in ("unpaid", "pick") else "") + said[1])
-    if up == team.id:
+    if tour.status == "completed":
+        rows = []
+    elif up == team.id:
         rows = turn_rows(w)
     elif d.status == "done":
         rows = [[Button(f"Pay {s.name} {C.money(s.owed)}", callback_data=f"co:f{s.id}:{tour.id}:{team.id}")] for s in club.staff if s.owed and s.owed <= club.purse]
@@ -124,6 +126,8 @@ async def pressed(update, context):
             if w is None or w.draft.status != "live" or w.draft.turn != int(given):
                 return "That pick is over." if w is None or w.draft.status != "paused" else "The draft is paused.", True, []
             team_id = C.on_turn(w)
+            if team_id is None:
+                return "The next club is being called. Try again in a moment.", True, None
             if team_id not in own:
                 return f"It's {w.clubs[team_id].team.name}'s turn. Only its owner can pick.", True, None
             if act[0] == "y":

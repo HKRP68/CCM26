@@ -1,4 +1,4 @@
-## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; built on the branch, no pull request yet)
+## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; pull request #708 open)
 
 **Asked for:** "merge it then build the coach draft". Pull request #707 (home grounds) is merged (`93a7b41`); this is new work on the restarted branch.
 
@@ -23,7 +23,9 @@ Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script
 
 **Known, not from this work:** the 21 failures in 12 files listed in the entry below fail on `main` too.
 
-**Next step:** a pull request when the owner asks for one. Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
+**Review of #708 (Codex), all four real and fixed:** a result taken back could bring back a coach beside his own later signing or his replacement (`fold`); an owner couldn't read their club once the tournament was over (`owned(after=True)`, `standing` says `over`, and owners can't change anything then); a post another copy was sending counted as sent (`coach_desk`); a team removed while on the clock stopped the draft (`_place` / `on_turn`, `tick` moves on at once). Each has a test that fails on the old code: `test_club_coaches.py` 30 passed, `test_club_coaches_hq.py` 16.
+
+**Next step:** merge #708 when the reviews are done (the owner asked for that). Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
 
 ## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)
 

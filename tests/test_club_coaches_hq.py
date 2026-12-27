@@ -241,6 +241,60 @@ def test_a_post_that_fails_is_tried_again(clubs, desk):  # noqa: F811
     assert len(desk.now()[0]) == 1
 
 
+def test_a_post_someone_else_is_sending_is_looked_at_again(clubs, desk):  # noqa: F811
+    from services.stats_hub import after_match as A
+    import database
+    clubs.start()
+    until_mine(clubs)
+    w = clubs.now()
+    note = A._claim(database.engine, clubs.tour.id, D._mark(w), "-1005", D.KIND)       # another copy, which then dies
+    assert note and desk.now()[0] == [] and clubs.tour.id not in desk.done
+    A._finish(database.engine, note, error="gone")
+    desk.wait.clear()
+    assert len(desk.now()[0]) == 1 and desk.done[clubs.tour.id] == clubs.now().draft.rev
+    C.skip(clubs.tour, clubs.team.id)
+    until_mine(clubs)
+    w = clubs.now()
+    note = A._claim(database.engine, clubs.tour.id, f"hq:coachturn:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", str(clubs.owner), D.PRIVATE)
+    desk.now()
+    assert clubs.tour.id not in desk.done or desk.done[clubs.tour.id] != w.draft.rev
+    A._finish(database.engine, note, error="gone")
+    desk.wait.clear()
+    assert clubs.owner in {p[0] for p in desk.now()[1]}
+
+
+def test_a_removed_club_does_not_stop_the_posts(clubs, desk):  # noqa: F811
+    from models import TournamentMatch, TournamentTeam
+    clubs.start()
+    first, second = clubs.now().order[:2]
+    clubs.db.query(TournamentMatch).filter((TournamentMatch.team1_id == first) | (TournamentMatch.team2_id == first)).delete()
+    clubs.db.query(TournamentTeam).filter_by(id=first).delete()
+    clubs.db.commit()
+    assert "Alpha" in Asked(clubs.owner, text="/coaches").run(H.coaches)[0]
+    (post,), _ = desk.now()
+    assert "it's your turn" in post[1] and C.on_turn(clubs.now()) == second
+
+
+def test_a_finished_season_can_be_read_but_not_changed(clubs, web):  # noqa: F811
+    clubs.draft("Stephen Fleming")
+    clubs.play()
+    clubs.tour.status = "completed"
+    clubs.db.commit()
+    seen = web(clubs.owner)
+    assert seen.status_code == 200 and seen.json["state"]["state"] == "over" and seen.json["mine"]["over"] and seen.json["mine"]["book"]
+    assert seen.json["mine"]["offers"] == [] and seen.json["mine"]["can"] == []
+    before = clubs.db.query(Deal).count()
+    assert web(clubs.owner, dict(do="ticket", price=50)).status_code == 404 and web(clubs.rival).status_code == 403
+    me = web.client.get("/api/me", headers={"Authorization": "tma " + signed(clubs.owner)}).json
+    assert [t["coaches"]["state"] for t in me["teams"] if t["id"] == clubs.team.id] == ["over"]
+    for act in (lambda: C.set_ticket(clubs.tour, clubs.team.id, 50, only=clubs.owner), lambda: C.sign_sponsor(clubs.tour, clubs.team.id, "safe", only=clubs.owner)):
+        with pytest.raises(C.Refused, match="over"):
+            act()
+    assert clubs.db.query(Deal).count() == before
+    html, keys = Asked(clubs.owner, text="/coaches").run(H.coaches)
+    assert "season is over" in html and "co:" not in str(keys)
+
+
 def test_without_a_group_only_the_owners_hear(clubs):  # noqa: F811
     assert D.CoachDesk().chats == ()
 
