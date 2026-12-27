@@ -1,3 +1,19 @@
+## 2026-12-27 — Guide video for team owners (no code changed)
+
+**Asked for:** a guide video from a team owner's point of view about every new or upgraded tournament feature.
+
+**Completed:** a 3:27 vertical video (1080 x 1920) made outside the repo and sent to the owner in the chat. It shows the real Stats HQ screens of a made-up season and the Season 7 pictures: Start in Stats HQ, match days, My club, coach draft, club money, home ground, Playing XI with five Impact options, team talk, messages after a match, playoffs, season report, commands.
+
+**Modified files:** only this one. The video is not in the repo because of its size.
+
+**Pending:** the owner has not said yet whether coaches and sponsors carry over to the next season or start fresh. Nothing is built for that.
+
+**Known bugs:** none new; the earlier list below still stands.
+
+**Tests:** none needed, no code changed.
+
+**Exact next step:** wait for the owner's answer on carry-over. If a feature shown in the video changes, the video is out of date.
+
 ## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; pull request #708 merged)
 
 **Asked for:** "merge it then build the coach draft". Pull request #707 (home grounds) is merged (`93a7b41`); this is new work on the restarted branch.
