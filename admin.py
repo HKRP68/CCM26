@@ -20284,7 +20284,8 @@ def admin_tournament_match_day_card(tournament_id, day_no, kind):
         png = match_day_card.render(db, t, day, kind)
     if not png:
         return "The picture could not be drawn.", 503
-    return png, 200, {"Content-Type": "image/png", "Cache-Control": "private, no-store"}
+    kind = "image/png" if png.startswith(b"\x89PNG") else "image/jpeg"
+    return png, 200, {"Content-Type": kind, "Cache-Control": "private, no-store"}
 
 
 @app.route("/tournaments/<int:tournament_id>/points", methods=["POST"])

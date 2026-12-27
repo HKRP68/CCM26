@@ -1,8 +1,9 @@
 """The day's picture: what is to play when it opens, what happened when it ends.
 
-``render(session, tour, day, "open" | "close")`` gives a PNG in the bot's
-dark-navy card style (``services.xi_image``), or None without Pillow. The watch
-posts it (``services.match_days``) and the website previews the same picture.
+``render(session, tour, day, "open" | "close")`` gives the picture: a JPEG in the
+Season 7 design for a tournament that wears it (``services.s7.day``), otherwise
+a PNG in the bot's dark-navy card style (``services.xi_image``). The watch posts
+it (``services.match_days``) and the website previews the same picture.
 """
 import io
 import logging
@@ -71,7 +72,7 @@ def _score(runs, wickets, balls):
     return text + (f" ({balls // 6}.{balls % 6})" if balls else "")
 
 
-def _verdict(fx, teams):
+def verdict(fx, teams):
     """"won by 26 runs": the winner is already gold, so it is not named again."""
     text = (fx.result_text or "Completed").replace("(simulated)", "").strip()
     winner = teams.get(fx.winner_team_id)
@@ -109,7 +110,7 @@ def _match(pen, y, fx, teams, crests, outcome):
             place += " · simulated"
         if done:
             pen.text(middle, y + 30, place, 18, x._MUTED, anchor="mm", width=2 * half - 16)
-            pen.text(middle, y + 62, _verdict(fx, teams), 22, x._WHITE, anchor="mm", width=2 * half - 16)
+            pen.text(middle, y + 62, verdict(fx, teams), 22, x._WHITE, anchor="mm", width=2 * half - 16)
         else:
             pen.text(middle, y + 30, place, 18, x._MUTED, anchor="mm", width=2 * half - 16)
             pen.text(middle, y + 62, "being played" if fx.status == "live" else "not played yet", 20, RED,
@@ -123,13 +124,13 @@ def _match(pen, y, fx, teams, crests, outcome):
 
 
 def _injuries(session, tour, teams, today):
-    """``[(team name, "Player (2), Player (1)")]`` for the teams playing today."""
+    """``[(team id, [(player, matches still to miss)])]`` for the teams playing today."""
     from services import injury_service
     playing, out = {tid for f in today for tid in (f.team1_id, f.team2_id) if tid}, {}
     for row in injury_service.active_injuries(session, tour.id):
         if row.tournament_team_id in playing and row.tournament_team_id in teams:
-            out.setdefault(row.tournament_team_id, []).append(f"{row.player_name} ({row.matches_remaining})")
-    return sorted((teams[tid].name or "—", ", ".join(names)) for tid, names in out.items())
+            out.setdefault(row.tournament_team_id, []).append((row.player_name, row.matches_remaining))
+    return sorted(out.items(), key=lambda each: teams[each[0]].name or "")
 
 
 def _tables(session, tour, today):
@@ -140,40 +141,50 @@ def _tables(session, tour, today):
             for group, rows in tournament_service.standings_tables(session, tour) if rows]
 
 
+def facts(session, tour, day, kind="open"):
+    """Everything either design shows of the day."""
+    from services.tournament_recap import best_player
+    outcome = kind == "close"
+    today = match_days.fixtures(session, tour, TournamentMatch.match_day == day.day_no)
+    teams = {t.id: t for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
+    return dict(
+        day=day, days=match_days.days(session, tour)[-1].day_no, outcome=outcome, today=today,
+        shown=today[:MOST_MATCHES], teams=teams, rounds=match_days._rounds_text(today),
+        tables=_tables(session, tour, today) if outcome else [],
+        star=best_player(session, tour, {f.id for f in today if f.status == "completed"}) if outcome else None,
+        late=[] if outcome else match_days.fixtures(
+            session, tour, TournamentMatch.match_day < day.day_no, TournamentMatch.status == "scheduled"),
+        hurt=[] if outcome else _injuries(session, tour, teams, today))
+
+
 def render(session, tour, day, kind="open"):
     try:
         from PIL import Image
     except ImportError:
         logger.error("PIL not available")
         return None
+    from services.s7 import day as season7
+    found = facts(session, tour, day, kind)
+    drawn = season7.picture(session, tour, found)
+    if drawn:
+        return drawn
     from services.card_identity import team_logo_png
-    from services.tournament_recap import best_player
     from services.xi_image import _ACCENT, _GOLD, _HEADER_BG, _MUTED, _WHITE, _gradient_bg
 
-    outcome = kind == "close"
-    today = match_days.fixtures(session, tour, TournamentMatch.match_day == day.day_no)
-    teams = {t.id: t for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
-    shown = today[:MOST_MATCHES]
+    outcome, today, teams, shown = (found[key] for key in ("outcome", "today", "teams", "shown"))
+    tables, star, total = found["tables"], found["star"], found["days"]
     crests = {tid: team_logo_png(session, tournament_team_id=tid, tournament_id=tour.id, team_name=teams[tid].name)
               for tid in {t for f in shown for t in (f.team1_id, f.team2_id)} if tid in teams}
-    total = match_days.days(session, tour)[-1].day_no
-    notes, tables, star = [], [], None
-    if outcome:
-        tables = _tables(session, tour, today)
-        star = best_player(session, tour, {f.id for f in today if f.status == "completed"})
-    else:
-        late = match_days.fixtures(session, tour, TournamentMatch.match_day < day.day_no,
-                                   TournamentMatch.status == "scheduled")
-        if late:
-            notes.append(("Still to play from earlier days", [
-                (f"M{f.match_no} · Day {f.match_day}",
-                 " vs ".join(teams[t].name if t in teams else "TBD" for t in (f.team1_id, f.team2_id)))
-                for f in late]))
-        hurt = _injuries(session, tour, teams, today)
-        if hurt:
-            notes.append(("Injured (matches still to miss)", hurt))
-    notes = [(title, rows[:MOST_NOTES] + ([("", f"and {len(rows) - MOST_NOTES} more")]
-                                          if len(rows) > MOST_NOTES else [])) for title, rows in notes]
+    notes = []
+    if found["late"]:
+        notes.append(("Still to play from earlier days", [
+            (f"M{f.match_no} · Day {f.match_day}",
+             " vs ".join(teams[t].name if t in teams else "TBD" for t in (f.team1_id, f.team2_id)))
+            for f in found["late"]]))
+    if found["hurt"]:
+        notes.append(("Injured (matches still to miss)", [
+            (teams[tid].name or "—", ", ".join(f"{name} ({left})" for name, left in players))
+            for tid, players in found["hurt"]]))
 
     high = (HEAD + 26 + len(shown) * (ROW + GAP) + (40 if len(today) > len(shown) else 0)
             + (112 if star else 0) + sum(TITLE + len(rows) * LINE + 16 for _t, rows in notes)
@@ -190,7 +201,7 @@ def render(session, tour, day, kind="open"):
     state = ("COMPLETE" if today and played == len(today) else f"{played} OF {len(today)} PLAYED") if outcome else "MATCHES"
     pen.text(SIDE + wide + 24, 80, state, 36, _GOLD if outcome else _ACCENT, display=True)
     pen.text(W - SIDE, 46, tour.name or "Tournament", 28, _WHITE, anchor="rm", width=470)
-    pen.text(W - SIDE, 82, match_days._rounds_text(today), 24, _ACCENT, anchor="rm", width=470)
+    pen.text(W - SIDE, 82, found["rounds"], 24, _ACCENT, anchor="rm", width=470)
     pen.text(SIDE, 140, format_ist(day.opens_at) + "   to   " + format_ist(day.closes_at), 24, _MUTED, width=W - 2 * SIDE)
 
     y = HEAD + 26

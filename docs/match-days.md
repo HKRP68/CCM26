@@ -24,6 +24,10 @@ day, see or send a picture, balance home matches, turn match days off.
 also sent privately), and the results card. A match whose extra day has passed
 goes to the admins with buttons. The bot never simulates a match by itself.
 
+**Look of the pictures:** a tournament whose graphics are set to *CMU Season 7*
+gets the day's fixtures and results in that design (`services/s7/day.py`), with
+the franchise logos and colours. Every other tournament gets the plain dark card.
+
 **Strict daily mode:** the day is the match day, and a team owes each match on
 its last day, not only one match a day.
 

@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, caps, matchday, milestone, playoffs, summary
+from services.s7 import award, board, brand as B, caps, day, matchday, milestone, playoffs, summary
 
 
 def _sides(sides):
@@ -53,6 +53,26 @@ def matchday_view(sides=(), tournament="CMU Season 7", final=False):
                 form=(list("LWWLW"), list("LLWTW")), met=(4, 2, 1), foot=f"{B.latin(tournament)}  ·  Sample Stadium  ·  Dusty pitch")
 
 
+def day_view(sides=(), tournament="CMU Season 7", done=False):
+    a, b = _sides(sides)
+    c, d = (list(sides)[2:4] + [B.franchise("Bihar Babuaans"), B.franchise("Gujarati Sherrs")])[:2]
+    def match(number, one, two, first, second, words):
+        ahead = int(first.split("/")[0]) > int(second.split("/")[0])
+        sides = [(who, "", (runs, "20.0 OVERS") if done else None, ("won" if won else "lost") if done else "open")
+                 for who, runs, won in ((one, first, ahead), (two, second, not ahead))]
+        return dict(sides=sides, place=f"MATCH {number}  ·  ROUND {3 if number < 7 else 4}", open=False,
+                    words=words if done else "V", under="" if done else "GREEN PITCH  ·  SAMPLE STADIUM")
+    row = lambda who, place, *values: (who, place, values)
+    return dict(day=2, days=7, outcome=done, rounds="ROUNDS 3–4", said="DAY COMPLETE" if done else "4 MATCHES", opens="12 JAN, 10:00", closes="13 JAN, 10:00",
+                matches=[match(5, a, b, "186/6", "172/8", "WON BY 14 RUNS"), match(6, c, d, "143/9", "144/4", "WON BY 6 WICKETS"),
+                         match(7, d, a, "158/7", "159/5", "WON BY 5 WICKETS"), match(8, b, c, "201/5", "188/7", "WON BY 13 RUNS")],
+                more="", foot=f"{B.latin(tournament)}  ·  ALL TIMES IST".upper(),
+                star=dict(name="SANJU SAMSON", who=a, points="112", line="84 (47) & 1/12", face=None) if done else None,
+                notes=[] if done else [("INJURED  ·  MATCHES STILL TO MISS", [([a], "", "Trent Boult (2)"), ([c], "", "Arshdeep Singh (1)")])],
+                tables=[("POINTS TABLE", [row(a, "1", "4", "4", "0", "+1.12", "8"), row(b, "2", "4", "2", "2", "+0.31", "4"),
+                                          row(d, "3", "4", "1", "3", "-0.44", "2"), row(c, "4", "4", "1", "3", "-0.98", "2")])] if done else [])
+
+
 def bracket_view(sides=(), tournament="CMU Season 7"):
     a, b = _sides(sides)
     more = list(sides)[2:4]
@@ -92,6 +112,8 @@ def caps_view(cap="orange", sides=(), tournament="CMU Season 7"):
 
 def cards(sides=(), tournament="CMU Season 7"):
     a, b = _sides(sides)
+    yield "The day's fixtures", day.draw(day_view(sides, tournament))
+    yield "The day's results", day.draw(day_view(sides, tournament, done=True))
     yield "Match day", matchday.draw(matchday_view(sides, tournament))
     yield "The final", matchday.draw(matchday_view(sides, tournament, final=True))
     yield "Match summary", summary.draw(summary_view(sides, tournament))

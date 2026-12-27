@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from services import cipl_card_image as league, cipl_match as cm, score_projection
-from services.s7 import award, board, brand, caps, matchday, milestone, playoffs, preview, scorecard, summary
+from services.s7 import award, board, brand, caps, day, matchday, milestone, playoffs, preview, scorecard, summary
 from tools import cipl_card_samples as played
 
 
@@ -71,6 +71,8 @@ def samples():
         foot="HIT BY LIAM LIVINGSTONE  ·  LOS REYES JAIPUR"))
     yield from boards()
     yield "5-player-of-the-match", award.draw(preview.award_view())
+    yield "6-day-fixtures", day.draw(preview.day_view())
+    yield "6-day-results", day.draw(preview.day_view(done=True))
     yield "6-match-day", matchday.draw(preview.matchday_view())
     yield "6-the-final", matchday.draw(preview.matchday_view(final=True))
     yield "9-orange-cap", caps.draw(preview.caps_view("orange"))

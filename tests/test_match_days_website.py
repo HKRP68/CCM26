@@ -109,6 +109,39 @@ class PageTests(F.FourTeamCase):
         self.assertIn("3/8 played", payload["caption"])
         self.assertTrue(photo.startswith(b"\x89PNG"))
 
+    def test_a_season_seven_tournament_gets_its_own_look(self):
+        from unittest import mock as m
+        from PIL import Image
+        from services.s7 import day as season7
+        self.turn_on()
+        self.post("open_next")
+        self.tour.special_graphics_enabled, self.tour.special_graphics_type = True, 4
+        for fx in self.day(1)[:3]:
+            self.ts.simulate_fixture(self.session, fx.id, "1")
+        # Playoff-like gaps, names the fonts lack and an injured player all fit.
+        odd = self.day(1)[-1]
+        odd.team2_id, odd.slot2_label = None, "Winner of Qualifier 1"
+        self.teams["Alpha"].name = "मुंबई Mumbai Very Long Franchise Name United"
+        from models import TournamentInjury
+        self.session.add(TournamentInjury(
+            tournament_id=self.tour.id, tournament_team_id=self.teams["Alpha"].id, roster_id=1, player_name="A Bowler",
+            injury_type="Side Strain", severity="strain", matches_out=2, matches_remaining=2))
+        self.session.commit()
+        for kind in ("open", "close"):
+            r = self.client.get(f"{self.url}/1/{kind}.png")
+            self.assertEqual((r.status_code, r.mimetype), (200, "image/jpeg"))
+            self.assertEqual(Image.open(io.BytesIO(r.data)).size[0], season7.W)
+        # A long list says how much it leaves out.
+        from services import match_day_card
+        rows = self.md.days(self.session, self.tour)
+        found = match_day_card.facts(self.session, self.tour, rows[3])
+        title, lines = season7.view_of(self.session, self.tour, found)["notes"][0]
+        self.assertEqual((title, len(lines), lines[-1][2]),
+                         ("STILL TO PLAY FROM EARLIER DAYS", match_day_card.MOST_NOTES + 1, "and 11 more"))
+        # If that drawing ever fails, the plain card still goes out.
+        with m.patch.object(season7, "draw", side_effect=RuntimeError):
+            self.assertEqual(self.client.get(f"{self.url}/1/open.png").mimetype, "image/png")
+
     def test_the_other_pages_still_open(self):
         self.turn_on()
         for page in ("", "/schedule", "/dashboard"):
