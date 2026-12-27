@@ -1,4 +1,4 @@
-## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; pull request #708 open)
+## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; pull request #708 merged)
 
 **Asked for:** "merge it then build the coach draft". Pull request #707 (home grounds) is merged (`93a7b41`); this is new work on the restarted branch.
 
@@ -36,7 +36,7 @@ Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script
 **Deadlock found and fixed:** on PostgreSQL an owner's action and a result saved at the same moment could wait for each other (one held the team and wanted the tournament, the other the reverse), and one was thrown out, sometimes the result. `_Change` now locks the tournament first, then the draft, then teams: keep that order. Checked on PostgreSQL 16 with 8 threads for 35 seconds (three saving and deleting results, three clubs, two admins): 34 deadlocks in 25 seconds before, none after in about 1,250 actions, stored morale right for every team, slowest 0.34 s. The earlier race (owners, clocks, admin) again: nothing wrong. SQLite can't show this. `services/home_ground.py` never locks the tournament, so it isn't affected.
 Each file alone: `test_club_coaches.py` 35 passed, `test_club_coaches_hq.py` 20, and ten related files, all passed.
 
-**Next step:** merge #708 when the reviews are done (the owner asked for that). Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
+**Next step:** #708 is merged (`aa3c22a`), Codex found nothing in its last look. Deploy the main bot first, then the website and Stats HQ, and only then switch "Clubs and coaches" on for a tournament. Nothing else is started. Open question for the owner: should coaches and sponsors go on to the next season? They don't yet (`league_season_service.TEAM_CARRY_FIELDS`).
 
 ## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)
 
