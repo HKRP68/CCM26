@@ -187,14 +187,18 @@ def outcome(w, coach):
 
 def _drafting(session, person, held=None):
     """``[(tournament, their teams, w)]`` of this person where the coach draft is on. Only of the
-    tournament this chat has chosen (``held``), when its draft is one of them."""
+    tournament this chat has chosen (``held``) when its draft is on, also when they have no club there."""
+    from models import Tournament
     from services.stats_hub import club
     found = {}
     for tour, team in club.mine(session, person):
         if tour.status == "active":
             found.setdefault(tour.id, (tour, []))[1].append(team)
     on = [(tour, teams, w) for tour, teams in found.values() if (w := _now(tour)) and w.draft.status == "live"]
-    return [row for row in on if row[0].id == held] or on
+    here = [row for row in on if row[0].id == held]
+    if on and not here and held and (tour := session.get(Tournament, held)) and (w := _now(tour)) and w.draft.status == "live":
+        raise C.Refused(f"This chat is on {tour.name}, and you have no club there. Choose your tournament with /tournaments first.")
+    return here or on
 
 
 async def _say(update, run):

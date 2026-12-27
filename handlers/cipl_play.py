@@ -2236,20 +2236,19 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
                                     "Restart the challenge to see the right pitch.")
                         return
                 from services import home_ground as _home_ground
-                if _home_ground.on(_tour):
-                    _next = _lss.fixture_for_pair(session, tid, host_team, target_team)
-                    _closed = _home_ground.closed(session, _tour, _next) if _next else None
-                    if _closed:         # before it is reserved, so it can still be played later
-                        await _fail(_closed)
-                        return
                 _fx = _lss.reserve_fixture_by_names(session, tid, host_team, target_team)
                 if not _fx:
                     await _fail(
                         "That fixture has already been taken or played. Restart and "
                         "pick a scheduled opponent.")
                     return
+                try:
+                    draft["home_ground"] = _home_ground.take(session, _tour, _fx)
+                except _home_ground.Refused as exc:
+                    session.rollback()          # the fixture is open again, to be played later
+                    await _fail(str(exc))
+                    return
                 draft["reserved_fixture_id"] = _fx.id
-                draft["home_ground"] = _home_ground.take(session, _tour, _fx)
                 from services.tournament_match_settings import apply_to_draft
                 apply_to_draft(session, _fx, draft)
                 # The fixture's ground (home stadium / tournament list) is where

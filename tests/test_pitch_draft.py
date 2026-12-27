@@ -217,6 +217,58 @@ def test_a_home_match_waits_for_the_pitch_draft(grounds):
     assert G.take(db, tour, game)["type"] in grounds.three()
 
 
+@pytest.fixture
+def home_game(grounds):
+    """The next match of the team, on its own ground: the row and the two names."""
+    db, tour, team = grounds.db, grounds.tour, grounds.team
+    game = db.query(F).filter(F.tournament_id == tour.id, F.status == "scheduled", (F.team1_id == team.id) | (F.team2_id == team.id)).order_by(F.round_no, F.match_no).first()
+    game.home_team_id, game.pitch_type, tour.schedule_generated = team.id, None, True
+    db.commit()
+    return game, [db.get(TournamentTeam, i).name for i in (game.team1_id, game.team2_id)]
+
+
+def test_a_pitch_draft_that_starts_while_two_teams_are_picked(grounds, home_game):
+    """The teams were free to play when that was checked. The host is not asked for a pitch then: the match waits."""
+    from unittest.mock import patch
+    from handlers import challenge
+    (_game, names), tour = home_game, grounds.tour
+    said, key, lock = AsyncMock(), challenge._challenge_team_draft_key(77), challenge._challenge_draft_chat_key(-5)
+    ctx = N(bot_data={key: dict(draft_id=77, chat_id=-5, host_tg_id=1, target_tg_id=2, league_name="Cup", teams=names, turn="target", host_team=names[0], host=dict(tg_id=1, name="A"),
+                                target=dict(tg_id=2, name="B"), is_tournament=True, tournament_id=tour.id), lock: 77}, job_queue=None, bot=AsyncMock())
+    query = N(data="cl_team_77_1", from_user=N(id=2), answer=AsyncMock(), edit_message_caption=AsyncMock(), edit_message_text=AsyncMock(), message=N(message_id=9, chat_id=-5, reply_text=said))
+    free = challenge._fixture_block_reason
+
+    def then_it_starts(*args):
+        why = free(*args)
+        grounds.begin()
+        return why
+    with challenge_uses(grounds.db), patch.object(challenge, "_fixture_block_reason", then_it_starts), patch.object(challenge, "_allowed_teams_for", return_value=None), \
+            patch.object(challenge.R, "reply_rich", AsyncMock()) as picker:
+        asyncio.run(challenge.challenge_team_callback(N(callback_query=query), ctx))
+    assert not picker.await_count and "when the pitch draft is over" in said.await_args.args[0]
+    assert key not in ctx.bot_data and lock not in ctx.bot_data                          # and both can set it up again later
+
+
+def test_a_pitch_draft_that_starts_before_the_toss_is_over(grounds, home_game):
+    from unittest.mock import patch
+    import database
+    from handlers import cipl_play
+    from models import Match, User
+    (game, names), db, tour = home_game, grounds.db, grounds.tour
+    grounds.begin()
+    db.add_all([User(id=901, telegram_id=9901, first_name="A"), User(id=902, telegram_id=9902, first_name="B")])
+    db.commit()
+    before = db.query(Match).count()
+    draft = dict(draft_id=78, chat_id=-6, host_user_id=901, target_user_id=902, host_tg_id=9901, target_tg_id=9902, host_team=names[0], target_team=names[1], is_tournament=True, tournament_id=tour.id, turn="complete")
+    said = AsyncMock()
+    with patch.object(cipl_play, "get_session", database.get_session), patch.object(cipl_play, "build_xi_from_draft", return_value=[]), patch.object(cipl_play, "_injured_ids_for_draft", return_value=set()), \
+            patch("handlers.challenge.refresh_challenge_xi_rules"), patch("services.challenge_squad.team_id_for_players", return_value=1):
+        asyncio.run(cipl_play._launch_after_toss(N(bot_data={}, job_queue=None, bot=AsyncMock()), N(answer=said), draft, 78, "bat", "host"))
+    db.expire_all()
+    assert "when the pitch draft is over" in said.await_args.args[0]
+    assert db.get(F, game.id).status == "scheduled" and db.query(Match).count() == before and not draft.get("reserved_fixture_id") and not draft["launch_in_progress"]
+
+
 def challenge_uses(db):
     from unittest.mock import patch
     import database

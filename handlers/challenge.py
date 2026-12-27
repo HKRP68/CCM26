@@ -1063,9 +1063,12 @@ def _resolve_fixture_venue(draft):
     *reserved* later, at the toss, so this looks up the pair's earliest open
     fixture. Anything unexpected (no tournament, no schedule, host-picked pitch)
     comes back empty and the host's pitch picker runs as it always has.
+
+    Raises ``home_ground.Refused`` when the match has to wait: its home pitch is being picked.
     """
     if not draft.get("is_tournament") or not draft.get("tournament_id"):
         return None, None
+    from services.home_ground import Refused
     session = get_session()
     try:
         from models import Tournament
@@ -1078,6 +1081,8 @@ def _resolve_fixture_venue(draft):
             draft["fixture_day_night"] = fixture_period(session, fixture)
         return league_schedule_service.locked_pitch_for_pair(
             session, tour, draft.get("host_team"), draft.get("target_team"), draft)
+    except Refused:
+        raise
     except Exception:
         logger.exception("Failed to resolve the fixture's locked pitch")
         return None, None
@@ -1320,6 +1325,14 @@ async def challenge_pitch_callback(update: Update, context: ContextTypes.DEFAULT
                                 getattr(query, "message", None))
 
 
+async def _call_off(context, draft, draft_id):
+    """Take a challenge down: both players and the chat are free again."""
+    draft["called_off"] = True
+    await _disarm_selection_timer(context, draft)
+    _release_draft_chat_lock(context.bot_data, draft)
+    context.bot_data.pop(_challenge_team_draft_key(draft_id), None)
+
+
 async def challenge_deny_match_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """cl_denymatch_{draft_id} — only the guest may deny the match.
 
@@ -1354,10 +1367,7 @@ async def challenge_deny_match_callback(update: Update, context: ContextTypes.DE
         await query.answer("Only the guest can deny this match.", show_alert=True)
         return
 
-    draft["called_off"] = True
-    await _disarm_selection_timer(context, draft)
-    _release_draft_chat_lock(context.bot_data, draft)
-    context.bot_data.pop(_challenge_team_draft_key(draft_id), None)
+    await _call_off(context, draft, draft_id)
     await query.answer("Match denied.")
     target = draft.get("target") or {}
     message = (
@@ -3600,7 +3610,13 @@ async def challenge_team_callback(update: Update, context: ContextTypes.DEFAULT_
             # A tournament fixture can pin the surface this match must be played
             # on. When it does, nobody picks: the pitch is announced and setup
             # goes straight to the Playing XI.
-            locked_pitch, home_team = _resolve_fixture_venue(draft)
+            from services.home_ground import Refused
+            try:
+                locked_pitch, home_team = _resolve_fixture_venue(draft)
+            except Refused as wait:         # a pitch draft began since the teams were checked
+                await _call_off(context, draft, draft_id)
+                await message_obj.reply_text(f"⏳ {wait}")
+                return
             if locked_pitch:
                 draft["pitch_locked"] = True
                 draft["home_team"] = home_team

@@ -15,7 +15,7 @@ from test_club_coaches import clubs, fight, next_season  # noqa: F401  (fixtures
 from test_team_sheet import empty, world  # noqa: F401
 from test_team_sheet_hq import Asked
 from handlers import stats_bot as S, stats_coaches as H
-from models import TournamentClubDeal as Deal, TournamentCoachDraft as Draft, TournamentTeam
+from models import Tournament, TournamentClubDeal as Deal, TournamentCoachDraft as Draft, TournamentTeam
 from services import club_coaches as C
 from services.stats_hub import club, coach_desk as D, owner_news
 from test_stats_hub import TOKEN, signed
@@ -482,6 +482,14 @@ def test_countering_by_button_command_and_app(fight, web):  # noqa: F811
     other = N(id=tour.id + 1, status="active")
     with patch("services.stats_hub.club.mine", return_value=[(other, "b"), (here, "a")]), patch.object(H, "_now", side_effect=lambda t: N(draft=N(status="live"), of=t.id)):
         assert [row[0].id for row in H._drafting(None, 1)] == [other.id, here.id] and [row[0].id for row in H._drafting(None, 1, here.id)] == [here.id]
+    away = Tournament(name="Other Cup", status="active", kind="challenge")
+    s.db.add(away)
+    s.db.commit()
+    held["tournament"], now = away.id, H._now
+    with patch.object(H, "_now", side_effect=lambda t: N(draft=N(status="live")) if t.id == away.id else now(t)):      # its draft is on, and they have no club there
+        for told in (command(H.counter, s.rival, "9"), command(H.sign, s.rival, "Moody", "5")):
+            assert told == "This chat is on Other Cup, and you have no club there. Choose your tournament with /tournaments first."
+    assert s.now().bid.p == 5 * C.CRORE
     assert "at least 5.25 Cr" in command(H.counter, s.rival, "5") and "/counter 5.25" in command(H.counter, s.rival, "lots")
     assert "no pick to counter" in command(H.counter, 987654321, "6")
     mine = web(s.owner).json
