@@ -8,7 +8,7 @@ import pytest
 
 from test_team_sheet import empty, world  # noqa: F401  (fixtures)
 from models import TournamentClubDeal as Deal, TournamentCoach, TournamentCoachDraft, TournamentDynamicsConfig, TournamentMatch as F, TournamentTeam
-from services import club_coaches as C, tournament_dynamics as TD, tournament_service as TS
+from services import club_business as Biz, club_coaches as C, tournament_dynamics as TD, tournament_service as TS
 from services.tournament_dynamics_config import DEFAULTS, invalidate_cache, match_power
 
 LAKH, CR = C.LAKH, C.CRORE
@@ -72,8 +72,8 @@ def signing(c):
     return (0, "sign", c, c.price, c.fee)
 
 
-def game(i, home=True, res=1, playoff=False, counts=True):
-    return (i, "match", N(id=i, home=home, res=res, playoff=playoff, counts=counts))
+def game(i, home=True, res=1, playoff=False, counts=True, final=False):
+    return (i, "match", N(id=i, home=home, res=res, playoff=playoff, final=final, counts=counts))
 
 
 def test_the_figures_the_league_was_promised():
@@ -111,10 +111,10 @@ def test_an_unpaid_coach_is_angry_then_leaves():
 
 
 def test_paying_what_is_owed_calms_him():
-    begin = [signing(coach(1, price=0, fee=40 * LAKH)), game(1)]
-    assert C.fold(0, begin).staff[0].owed == 40 * LAKH
-    assert C.fold(0, [*begin, (2, "pay", 1)]).staff[0].owed == 40 * LAKH               # 30 lakh is not enough
-    paid = C.fold(0, [*begin, game(2, home=False), game(3, home=False), (4, "pay", 1)])
+    begin = [signing(coach(1, price=0, fee=34 * LAKH)), game(1)]
+    assert C.fold(0, begin).staff[0].owed == 34 * LAKH
+    assert C.fold(0, [*begin, (2, "pay", 1)]).staff[0].owed == 34 * LAKH               # 28 lakh is not enough
+    paid = C.fold(0, [*begin, game(2, home=False), game(3, home=False, res=0), (4, "pay", 1)])
     assert paid.staff[0].owed == 0 and C.power(paid)["trouble"] == 0 and paid.purse == 0
     rich = C.fold(0, [*begin, *(game(n, home=False) for n in range(2, 12)), game(12)])
     assert rich.staff[0].owed == 0 and rich.games[12]["mood"] == 0                     # with the money there, both are paid
@@ -123,6 +123,33 @@ def test_paying_what_is_owed_calms_him():
 def test_letting_a_coach_go_costs_a_fee():
     club = C.fold(CR, [signing(coach(1, price=0)), (1, "go", 1), (2, "go", 1)])
     assert club.staff == [] and club.purse == CR - 21 * LAKH and club.shaken == []
+
+
+def test_a_sponsor_pays_from_the_day_it_is_signed():
+    def earned(key, *games):
+        club = C.fold(0, [game(1, home=False), (1, "sponsor", key), *games], 7)
+        return sum(b["amount"] for b in club.book if b["what"] == "sponsor")
+    won, lost = game(2, home=False), game(3, home=False, res=-1)
+    assert [earned(k, won, lost) for k in ("safe", "win", "stage")] == [10 * LAKH, 10 * LAKH, 6 * LAKH]
+    assert earned("safe", game(2, counts=False)) == 0                                  # no match, no money
+    late = (game(4, home=False, playoff=True), game(5, home=False, playoff=True, final=True))
+    assert earned("stage", *late) == 6 * LAKH + CR and earned("safe", *late) == 10 * LAKH    # the playoffs count once
+    assert C.fold(0, [(0, "sponsor", "safe"), (1, "sponsor", "win")], 7).sponsor["key"] == "safe"
+    assert C.fold(0, [], 7).sponsor is None
+    names = [o["name"] for o in Biz.offers(7)]
+    assert names == [o["name"] for o in Biz.offers(7)] and len(set(names)) == 3 and names != [o["name"] for o in Biz.offers(8)]
+
+
+def test_each_target_pays_once():
+    club = C.fold(0, [game(n) for n in range(1, 9)])
+    paid = [(b["name"], b["match"]) for b in club.book if b["what"] == "target"]
+    assert paid[:2] == [("Win three in a row", 3), ("Win four home matches", 4)] and len(paid) == len(set(n for n, _ in paid))
+    broken = C.fold(0, [game(1, home=False), game(2, home=False), game(3, home=False, res=-1), game(4, home=False), game(5, home=False, res=0), game(6, home=False)])
+    assert broken.done == {} and broken.marks["run"] == 2
+    lost = C.fold(0, [game(1, home=False, res=-1, playoff=True, final=True)])
+    champions = C.fold(0, [game(1, home=False, playoff=True, final=True)])
+    assert set(lost.done) == {"playoffs"} and set(champions.done) == {"playoffs", "title"}
+    assert Biz.value(champions) - Biz.value(lost) >= Biz.WORTH["title"]
 
 
 # ── The draft ────────────────────────────────────────────────────────

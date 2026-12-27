@@ -268,6 +268,12 @@ def _champions(session, tour):
     return ([made[0]], made[1], f"/t/{tour.id}") if made else None
 
 
+def _values(session, tour):
+    from services.stats_hub import season_report
+    made = season_report.values(session, tour)
+    return ([made[0]], made[1], f"/t/{tour.id}/coaches") if made else None
+
+
 def due(session, tour, now=None):
     """Everything the results of the last hours call for, in the order it goes out."""
     from models import TournamentMatch as M
@@ -292,6 +298,9 @@ def due(session, tour, now=None):
     posts.append(Post(f"hq:caps:{tag(last)}", lambda: _caps(session, tour, last, over)))
     if seven and last.stage == "final":
         posts.append(Post(f"hq:champions:{tag(last)}", lambda: _champions(session, tour)))
+    from services import club_coaches
+    if last.stage == "final" and last.winner_team_id and club_coaches.on(session, tour):
+        posts.append(Post(f"hq:values:{tag(last)}", lambda: _values(session, tour)))
     return posts
 
 

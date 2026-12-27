@@ -3,7 +3,8 @@
 Every few seconds: a pick whose time is up is made from the club's list, or
 passed (``club_coaches.tick``). Then the group gets one message with what is new
 and whose turn it is, with the buttons to pick, and that club's owner gets the
-same in private. Free coaches signed after the draft are told too.
+same in private. Free coaches signed after the draft are told too, and after the
+final every owner gets their club's season report.
 
 What was posted is noted like the posts after a match (``after_match``), so a
 restart or two copies during a deploy never post twice.
@@ -20,6 +21,7 @@ from services.stats_hub import after_match as A, club
 
 logger = logging.getLogger(__name__)
 EVERY = 3
+REPORTS = 60                    # seconds between looks for a finished final
 KIND, PRIVATE = "hq_coach", "hq_coach_dm"
 WINDOW = timedelta(hours=6)     # signings after the draft that are older stay untold
 AGAIN = 60                      # seconds before a post that failed is tried again
@@ -154,12 +156,23 @@ def _look(tournament_id, view):
     return A.Desk._open(tournament_id, lambda session, tour: view(session, tour, w)) if w else None
 
 
+def _finals(engine):
+    """``[(tournament, mark of its final, [(team, person)])]`` of the clubs whose season has just ended."""
+    from sqlalchemy import select
+    t = C._tables()
+    m, now = t.match, datetime.utcnow()
+    with engine.connect() as db:
+        rows = db.execute(select(m.c.id, m.c.tournament_id, m.c.completed_at).join(t.draft, t.draft.c.tournament_id == m.c.tournament_id).where(
+            m.c.stage == "final", m.c.status == "completed", m.c.winner_team_id.isnot(None), m.c.completed_at > now - WINDOW, m.c.completed_at < now - timedelta(seconds=A.SETTLE))).all()
+        return [(f.tournament_id, A.mark_of(f), [(team.id, person) for team in db.execute(select(t.team).where(t.team.c.tournament_id == f.tournament_id)) for person in club.people(team)]) for f in rows]
+
+
 class CoachDesk:
     """``chats``: where the posts go, as for the posts after a match. Without any, only owners hear of it."""
 
     def __init__(self, chats=(), private=True, clock=time.monotonic):
         self.chats, self.private, self.clock = tuple(chats), private, clock
-        self.done, self.wait = {}, {}
+        self.done, self.wait, self.reported = {}, {}, None
 
     async def look(self, context):
         """The job. Never raises: the next look tries again."""
@@ -183,6 +196,53 @@ class CoachDesk:
             except Exception:
                 logger.exception("the coach draft of tournament %s could not be told", tid)
                 self.wait[tid] = self.clock() + AGAIN
+
+        if self.private and (self.reported is None or self.clock() - self.reported >= REPORTS):
+            self.reported = self.clock()
+            try:
+                await self.reports(context)
+            except Exception:
+                logger.exception("the season reports could not be sent")
+
+    async def reports(self, context):
+        """After the final: each club's season on one picture, for its owners."""
+        import database
+        from handlers.stats_bot import link_button
+        from telegram import InlineKeyboardMarkup
+        import io
+        engine = database.engine
+        for tid, mark, teams in await asyncio.to_thread(_finals, engine):
+            for team_id, person in teams:
+                note = await self._mine(engine, tid, f"hq:report:{mark}:{team_id}", person)
+                if note is None:
+                    continue
+                error = None
+                try:
+                    from services.stats_hub import season_report
+                    made = await asyncio.to_thread(A.Desk._open, tid, lambda session, tour: season_report.report(session, tour, team_id))
+                    if made:
+                        button = link_button(context, SimpleNamespace(type="private"), "Open my club", f"/t/{tid}/coaches/{team_id}")
+                        await context.bot.send_photo(person, io.BytesIO(made[0]), caption=A._fit(made[1]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[button]]) if button else None)
+                except Exception as exc:
+                    error = await self._failed(person, exc)
+                await asyncio.to_thread(A._finish, engine, note, "", (), error)
+
+    @staticmethod
+    async def _mine(engine, tid, key, person):
+        """The note for a private message, or None: they don't want any, or it went out."""
+        from services.stats_hub import owner_news
+        if not await asyncio.to_thread(owner_news.tournament_on, tid) or await asyncio.to_thread(owner_news.wants, person) != owner_news.ON:
+            return None
+        return await asyncio.to_thread(A._claim, engine, tid, key, str(person), PRIVATE)
+
+    @staticmethod
+    async def _failed(person, exc):
+        """What to note about a message that didn't go; None when it probably did."""
+        from services.stats_hub import owner_news
+        if owner_news._refused(exc):
+            await asyncio.to_thread(owner_news._blocked, person)
+            return "They have not started the Stats HQ bot."
+        return None if A._maybe_sent(exc) else type(exc).__name__
 
     async def post(self, context, tid):
         """Tell what is new. Returns the ``rev`` that everyone now knows, or None to try again."""
@@ -266,22 +326,16 @@ class CoachDesk:
 
     async def _owners(self, context, engine, tid, w):
         """The people whose turn it is, each once for each turn."""
-        from services.stats_hub import owner_news
         fine, key = True, f"hq:coachturn:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}"
         for person in club.people(w.clubs[C.on_turn(w)].team):
-            if await asyncio.to_thread(owner_news.wants, person) != owner_news.ON:
-                continue
-            note = await asyncio.to_thread(A._claim, engine, tid, key, str(person), PRIVATE)
+            note = await self._mine(engine, tid, key, person)
             if note is None:
                 continue
             error = None
             try:
                 await self._send(context, str(person), [], clock(w), tid, w)
             except Exception as exc:
-                if owner_news._refused(exc):
-                    error = "They have not started the Stats HQ bot."
-                    await asyncio.to_thread(owner_news._blocked, person)
-                elif not A._maybe_sent(exc):
-                    error, fine = type(exc).__name__, False
+                error = await self._failed(person, exc)
+                fine = fine and (error is None or "started" in error)
             await asyncio.to_thread(A._finish, engine, note, "", (), error)
         return fine

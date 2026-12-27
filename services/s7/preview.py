@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, caps, coach, day, lineups, matchday, milestone, pitch, playoffs, summary
+from services.s7 import award, board, brand as B, caps, club_report, coach, day, lineups, matchday, milestone, pitch, playoffs, summary
 
 
 def _sides(sides):
@@ -153,6 +153,14 @@ def cards(sides=(), tournament="CMU Season 7"):
     yield "Coach signed, with clubs and coaches", coach.signed_card(dict(
         who=a, name="Stephen Fleming", kind="Head Coach", stars=3, under=f"{B.latin(tournament)}  ·  COACH DRAFT".upper(), right="ROUND 1, PICK 3",
         facts=[("PRICE", "4 CR", ""), ("FEE, HOME MATCH", "21 L", ""), ("PURSE LEFT", "7.5 CR", ""), ("COACHES", "1 / 6", "")]))
+    frame = lambda words, right: dict(under=f"{B.latin(tournament)}  ·  {words}".upper(), right=right)
+    yield "Season report, after the final", club_report.report_card(dict(frame(a.name, "2ND OF 15"), who=a, done=["WIN THREE IN A ROW", "REACH THE PLAYOFFS"],
+        people=[("MOST RUNS", "Virat Kohli", "512 RUNS", "SR 148"), ("MOST WICKETS", "Jasprit Bumrah", "21 WKTS", "ECON 6.85"), ("HEAD COACH", "Stephen Fleming", "3 STARS", "4 IN THE STAFF")],
+        facts=[("WON, LOST", "9 - 5", ""), ("POINTS", 18, ""), ("HIGHEST TOTAL", 231, ""), ("AVERAGE CROWD", "26,400", "")],
+        money=[("EARNED", "3.4 CR", ""), ("SPENT", "7.9 CR", ""), ("PURSE", "6.5 CR", ""), ("CLUB VALUE", "18.2 CR", "1st of 15")]))
+    yield "Club values, after the final", club_report.value_card(dict(frame("THE RICHEST CLUBS", "15 CLUBS"),
+        facts=[("ALL CLUBS TOGETHER", "192 CR", ""), ("BIGGEST CROWD", "31,200", a.name), ("TARGETS REACHED", 24, "")],
+        rows=[dict(who=who, won=won, fans=fans, purse=purse, value=worth) for who, won, fans, purse, worth in ((a, 9, "26,400", "6.5 CR", "18.2 CR"), (b, 7, "25,100", "4.2 CR", "14.6 CR"))]))
     yield "Playoffs", playoffs.draw(bracket_view(sides, tournament))
     yield "Champions", playoffs.draw_champions(champions_view(sides))
 

@@ -4101,14 +4101,14 @@ class TournamentCoach(Base):
 
 
 class TournamentClubDeal(Base):
-    """What a club did with its money: signed a coach, let one go, paid what it owed, or set
-    its ticket price. Purse, unpaid fees and who has left are worked out from these and the matches."""
+    """What a club did with its money: signed a coach, let one go, paid what it owed, set its
+    ticket price or took a shirt sponsor (``price``: which of the three offers). Purse, unpaid fees and who has left are worked out from these and the matches."""
     __tablename__ = "tournament_club_deals"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
     tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), nullable=False, index=True)
-    what = Column(String(8), nullable=False)            # sign | go | pay | ticket
+    what = Column(String(8), nullable=False)            # sign | go | pay | ticket | sponsor
     coach_id = Column(Integer, ForeignKey("tournament_coaches.id", ondelete="CASCADE"), nullable=True)
     price = Column(BigInteger, nullable=True)           # of the signing, or of a ticket
     fee = Column(BigInteger, nullable=True)

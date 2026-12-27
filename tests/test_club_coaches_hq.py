@@ -58,8 +58,18 @@ def test_an_owner_in_the_app(clubs, web):  # noqa: F811
     assert web(clubs.owner, dict(do="ticket", price=150)).json["mine"]["ticket"] == 150
     assert web(clubs.owner, dict(do="sign", coach=hussey)).status_code == 200
     assert web(clubs.owner, dict(do="release", coach=hussey)).json["mine"]["book"][0]["what"] == "go"
-    me = web.client.get("/api/me", headers={"Authorization": "tma " + signed(clubs.owner)}).json
-    assert [t["coaches"]["state"] for t in me["teams"] if t["id"] == clubs.team.id] == ["ok"]
+    def state():
+        me = web.client.get("/api/me", headers={"Authorization": "tma " + signed(clubs.owner)}).json
+        return [t["coaches"]["state"] for t in me["teams"] if t["id"] == clubs.team.id]
+    assert state() == ["sponsor"]
+    offers = web(clubs.owner).json["mine"]["offers"]
+    assert [o["key"] for o in offers] == ["safe", "win", "stage"]
+    for wrong in (dict(do="sponsor"), dict(do="sponsor", sponsor="x"), dict(do="sponsor", sponsor=[1])):
+        assert web(clubs.owner, wrong).status_code == 400
+    mine = web(clubs.owner, dict(do="sponsor", sponsor="win")).json["mine"]
+    assert mine["sponsor"]["name"] == offers[1]["name"] and mine["offers"] == [] and state() == ["ok"]
+    assert web(clubs.owner, dict(do="sponsor", sponsor="safe")).status_code == 400        # one for the season
+    assert web(clubs.rival, dict(do="sponsor", sponsor="safe")).status_code == 403
 
 
 def test_strangers_and_nonsense(clubs, web):  # noqa: F811
@@ -133,9 +143,9 @@ def test_the_command(clubs):  # noqa: F811
     assert "Bravo" in html
     html, _ = Asked(clubs.owner, text="/start coaches").run(S.start)
     assert "Stephen Fleming" in html
-    clubs.db.query(Deal).update(dict(fee=C.CRORE, price=1335 * C.LAKH))
+    clubs.db.query(Deal).update(dict(fee=C.CRORE, price=1331 * C.LAKH))
     clubs.db.commit()
-    clubs.play()                # 95 lakh is not enough
+    clubs.play()                # 97 lakh is not enough
     clubs.play(home=False)      # with this TV money it is
     html, keys = Asked(clubs.owner, text="/coaches").run(H.coaches)
     assert "😡" in html and "Pay Stephen Fleming" in str(keys)
@@ -239,7 +249,37 @@ def test_the_owner_reads_the_money_after_a_match(clubs):  # noqa: F811
     clubs.draft("Stephen Fleming")
     game = clubs.play()
     words = owner_news.after(clubs.db, clubs.tour, clubs.team, [game])
-    assert "25,000 fans at 100 a ticket: +25 lakh" in words and "coaches -21 lakh" in words and "purse 10.09 Cr" in words
+    assert "25,000 fans at 100 a ticket: +25 lakh" in words and "coaches -21 lakh" in words and "purse 10.07 Cr" in words
+
+
+def test_the_season_ends_with_a_report_and_the_richest_clubs(clubs, desk, web):  # noqa: F811
+    from services.stats_hub import after_match, book, season_report as R
+    where = f"/media/report/{clubs.tour.id}"
+    assert web.client.get(f"{where}/{clubs.team.id}.jpg").status_code == 404 == web.client.get(f"{where}/0.jpg").status_code     # nothing played
+    clubs.draft("Stephen Fleming")
+    C.sign_sponsor(clubs.tour, clubs.team.id, "stage", only=clubs.owner)
+    game = clubs.play()
+    desk.now()
+    assert not any("season report" in s[1] for s in desk.bot.sent)
+    game.stage, game.winner_team_id = "final", clubs.team.id
+    game.completed_at = datetime.utcnow() - timedelta(minutes=5)
+    clubs.db.query(Draft).update(dict(created_at=datetime.utcnow() - timedelta(hours=1)))
+    clubs.db.query(Deal).update(dict(at=datetime.utcnow() - timedelta(minutes=30)))
+    clubs.db.commit()
+    assert set(clubs.club().done) == {"crowd", "playoffs", "title"}      # a home final fills the ground
+    book._BOOKS.clear()         # it is read again a few seconds after a result
+    picture, words = R.report(clubs.db, clubs.tour, clubs.team.id)
+    assert picture[:3] == b"\xff\xd8\xff" and "1 won, 0 lost" in words and "1st of 4" in words
+    assert "1. Alpha" in R.values(clubs.db, clubs.tour)[1]
+    for team in (0, clubs.team.id):
+        assert web.client.get(f"{where}/{team}.jpg").data[:3] == b"\xff\xd8\xff"
+    assert web.client.get(f"{where}/99999.jpg").status_code == 404
+    assert any(p.key.startswith("hq:values:") for p in after_match.due(clubs.db, clubs.tour))
+    desk.reported = None
+    reports = [s for s in desk.now()[1] if "season report" in s[1]]
+    assert [s[0] for s in reports].count(clubs.owner) == 1 and reports[0][2][:3] == b"\xff\xd8\xff"
+    desk.reported = None
+    assert not [s for s in desk.now()[1] if "season report" in s[1]]                    # once
 
 
 def test_the_app_draws_it(clubs, web):  # noqa: F811

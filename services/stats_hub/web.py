@@ -382,6 +382,8 @@ def create_app(token=None, health=None, bot=None):
                 C.pay(tour, team.id, coach, by=user, only=user)
             elif what == "release":
                 C.let_go(tour, team.id, coach, by=user, only=user)
+            elif what == "sponsor":
+                C.sign_sponsor(tour, team.id, asked.get("sponsor"), by=user, only=user)
             elif what == "ticket":
                 C.set_ticket(tour, team.id, asked.get("price"), by=user, only=user)
             else:
@@ -577,6 +579,16 @@ def create_app(token=None, health=None, bot=None):
     @app.get("/media/card/<int:player_id>")
     def card(player_id):
         return picture(lambda s: media.player_card(s, player_id))
+
+    @app.get("/media/report/<int:tid>/<int:team_id>.jpg")
+    def season_report(tid, team_id):
+        """A club's season so far on one picture; team 0 is every club by its value."""
+        def build(session):
+            from services.stats_hub import book, season_report as R
+            tour = book.visible(session, tid)
+            made = R.report(session, tour, team_id) if team_id else R.values(session, tour)
+            return made and (made[0], "image/jpeg")
+        return picture(build, seconds=60)
 
     @app.get("/media/news/<int:article_id>.jpg")
     def news_image(article_id):

@@ -379,3 +379,5 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .stars{color:#e3a008;letter-spacing:1px;white-space:nowrap}.stars i{font-style:normal;color:var(--line)}
 .wish{min-width:48px;min-height:44px;font-size:19px;color:var(--ink-2)}.wish.on{color:var(--pink);font-weight:700}
 .tickets{grid-template-columns:repeat(6,minmax(0,1fr));margin:0}.coaches .purse{min-width:76px;text-align:right}
+.offers{display:grid;gap:8px}.offers .offer{display:grid;gap:5px;place-content:start;justify-items:start;margin:0}.offer>small{color:var(--accent);font:italic 700 17px/1 var(--big);text-transform:uppercase}.offer>b{font:italic 800 25px/1.05 var(--big);text-transform:uppercase}.offer .btn{margin-top:6px}.reached .who b{color:var(--good)}
+@media(min-width:960px){.offers{grid-template-columns:repeat(3,minmax(0,1fr))}}

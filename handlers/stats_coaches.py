@@ -58,7 +58,7 @@ def coaches_card(session, tour, team=None):
         card.note = "Every club pays its coaches after each home match. An unpaid coach gets angry, then leaves."
         return card, turn_rows(w)
     club = w.clubs[team.id]
-    money = [["Purse", C.money(club.purse)], ["Coaches cost a home match", C.money(sum(s.fee for s in club.staff))], ["Ticket", str(club.ticket)]]
+    money = [["Purse", C.money(club.purse)], ["Coaches cost a home match", C.money(sum(s.fee for s in club.staff))], ["Ticket", str(club.ticket)], ["Shirt sponsor", club.sponsor["name"] if club.sponsor else "none yet"]]
     if club.gate:
         money.append(["Last home crowd", f"{club.gate['crowd']:,} fans, +{C.money(club.gate['income'])}"])
     card.table(None, money)

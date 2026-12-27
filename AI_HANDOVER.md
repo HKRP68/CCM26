@@ -1,4 +1,4 @@
-## 2026-12-27 — Clubs with money and a coach draft (built on the branch, no pull request yet)
+## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; built on the branch, no pull request yet)
 
 **Asked for:** "merge it then build the coach draft". Pull request #707 (home grounds) is merged (`93a7b41`); this is new work on the restarted branch.
 
@@ -9,20 +9,21 @@
 - `services/tournament_dynamics.py`, `tournament_dynamics_config.py`: coaches in the match snapshot (`coach_deltas`, inside `combined_cap`; `fielding`; the captaincy lean), and in the morale fold (`coach_moods`). `coaches` is a new strength key (light 0.5, normal 1, strong 1.5).
 - Stats HQ: `services/stats_hub/coach_desk.py` (a job every 3 s: the clock of a pick, posts, the owner whose turn it is), `handlers/stats_coaches.py` (`/coaches`, `co:` buttons), `static/statshub/coaches.js`, addresses `/api/t/T/coaches` and `/api/me/coaches/T/TEAM` in `web.py`, a line on My club and team pages, money lines in `owner_news.after`.
 - Website: section "Clubs and coaches" on the tournament page, action `club_coaches` in `admin.py` (`club_coaches.from_website`).
+- Sponsors, targets, value: `services/club_business.py` (rules, applied in `club_coaches.fold`; a sponsor is a deal with `what = "sponsor"` and `price` = which offer). Pictures `services/s7/club_report.py`, figures `services/stats_hub/season_report.py`, address `/media/report/T/TEAM.jpg` (team 0: all clubs). After the final `after_match.due` posts the values and `coach_desk.reports` sends each owner the report.
 - Cards: `services/s7/coach.py` (one signing, all staffs); the start uses `draft.start_card`.
 - `tools/dynamics_impact.py`: cases head, bat, pace, spin, field, mental, staff, unpaid, shaken.
 - Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`.
 
-**Measured** (2,500 matches each, equal teams, +/- 2 points): three-star Head Coach 53.5%, Batting 53.0, Pace 52.3, Spin 50.5; all six with three stars 66.4% (costs 14 crore). The last cases are still being measured.
-Money: 25 single and 12 double round robins with 15 clubs (a script, not in the repo): clubs that buy stars lose a coach in 19% (single) and 58% (double) of seasons, careful ones never, and win rates stay between 48.7 and 51.6%.
+**Measured** (2,500 matches each, equal teams, +/- 2 points): three-star Head Coach 53.5%, Batting 53.0, Pace 52.3, Spin 50.5; all six with three stars 66.4% (costs 14 crore). Fielding 51.2, Mental 50.1; an unpaid Head Coach 45.8, the match after one left 43.9.
+Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script, not in the repo; results come from a simple win chance, not the match engine): clubs that buy stars lose a coach in 8% (single) and 28% (double) of seasons, careful ones never. A sponsor brings 71 to 79 lakh in a single round robin, targets 64 lakh a club. TV money went from 5 to 3 lakh a match when the sponsors came.
 
 **Checked on PostgreSQL 16:** 11 threads for 38 seconds (owners picking, letting go, prices, two clocks, an admin undoing and pausing): no deadlock, no coach in two clubs, no purse below zero, every turn logged once, slowest 0.27 s. A read outside the lock can see the draft and the deals of two moments (READ COMMITTED); the screens put that right at the next look, changes are not affected.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto`, each file alone: `test_club_coaches.py` 25 passed, `test_club_coaches_hq.py` 12, `test_dynamics_admin_web.py` 10. The wide run is still going.
+**Tests:** `python -m pytest -q --asyncio-mode=auto`, each file alone: `test_club_coaches.py` 27 passed, `test_club_coaches_hq.py` 13, `test_dynamics_admin_web.py` 10. The wide run (190 files) on the commit before this one is still going.
 
 **Known, not from this work:** the 21 failures in 12 files listed in the entry below fail on `main` too.
 
-**Next step:** shirt sponsors (one of three offers per club: a safe amount for each match, or more for each win), as another entry in `fold` with a deal kind `sponsor`; then owner targets with a money bonus; then the season report picture and a table of the richest clubs. Coaches don't go on to the next season yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
+**Next step:** a pull request when the owner asks for one. Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
 
 ## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)
 
