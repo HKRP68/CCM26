@@ -398,3 +398,29 @@
   .completed-actions { grid-template-columns: 1fr; }
   .tour-card-grid { grid-template-columns: 1fr; }
 }
+
+/* --- Match days --- */
+.fixture-release-mode:has(option[value="matchday"]:checked) ~ .standard-release { display: none; }
+.md-note { border-left: 3px solid #f59e0b; }
+.md-small { color: var(--muted); font-size: .82rem; margin: .9rem 0 0; }
+.md-tools { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: end; margin-top: .8rem; }
+.md-tools label, .md-label { display: block; color: var(--muted); margin-bottom: .3rem; font-size: .82rem; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.md-pair { display: flex; gap: .5rem; }
+.md-pair input { width: 100px; }
+.md-day { border: 1px solid var(--border); border-left: 3px solid #f59e0b; border-radius: 12px; margin-top: .7rem; background: var(--card); }
+.md-day.md-today { border-left-color: var(--accent); }
+.md-day.md-over { border-left-color: #22c55e; }
+.md-day summary { display: flex; flex-wrap: wrap; gap: .3rem .9rem; align-items: center; padding: .85rem 1rem; cursor: pointer; }
+.md-day summary .md-when { color: var(--muted); font-size: .84rem; }
+.md-day summary .status-badge { margin-left: auto; }
+.md-day > p { padding: 0 1rem; }
+.md-cards-row { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0 1rem .8rem; }
+.md-cards-row form, .md-list form { display: flex; gap: .4rem; align-items: center; }
+.md-list { list-style: none; margin: 0; padding: 0 1rem .6rem; }
+.md-list li { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: center; padding: .6rem 0; border-top: 1px solid var(--border); }
+.md-no { color: var(--muted); min-width: 2.6rem; }
+.md-match { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
+.md-match small { display: block; color: var(--muted); }
+.md-day .action-btn, .md-tools .action-btn, .md-homes + form .action-btn { width: auto; white-space: nowrap; }
+.md-homes { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
+.md-homes span { border: 1px solid var(--border); border-radius: 8px; padding: .3rem .6rem; }

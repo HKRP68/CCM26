@@ -68,6 +68,22 @@ DEFAULTS = {
         "captaincy_cpi_weight": 0.4,
         "captaincy_pressure_weight": 0.3,
         "captaincy_knockout_weight": 0.3,
+        # Rating points a full home crowd is worth to the home team, and what a
+        # team talk moves between batting and bowling. Nothing on "light".
+        "crowd_max": 0.0,
+        "crowd_full_at": 40000,
+        "talk": 0.0,
+    },
+
+    # ── Team talks: the captain's one choice before a match ──────────────────
+    # bat / bowl are shares of match_power.talk; swing multiplies what the
+    # result does to morale; unity is added after the match. A bowling point
+    # wins more matches than a batting point, so the trade is not one for one:
+    # ``tools.dynamics_impact 3000 talk`` should stay near 50%.
+    "talks": {
+        "attack": {"bat": 1.0, "bowl": -0.7, "swing": 1.5, "unity": 0.0},
+        "calm": {"bat": -1.0, "bowl": 0.7, "swing": 0.6, "unity": 0.0},
+        "together": {"bat": 0.0, "bowl": 0.0, "swing": 1.0, "unity": 3.0},
     },
 
     # ── Team Morale (Section 2) ──────────────────────────────────────────────
@@ -243,6 +259,23 @@ DEFAULTS = {
         "band_excellent": 75, "band_good": 60, "band_fair": 45,
     },
 }
+
+# How strongly a tournament feels it (``Tournament.dynamics_strength``). Laid
+# over ``match_power``; "light" is the plain defaults. The captain bonus is the
+# same on every level. ``tools/dynamics_impact.py`` measures what each is worth.
+STRENGTHS = {
+    "light": {},
+    "normal": {"combined_cap": 4.0, "small_team_max": 2.0, "captaincy_band": 0.08,
+               "captaincy_cpi_weight": 0.8, "crowd_max": 0.6, "talk": 1.0},
+    "strong": {"combined_cap": 6.0, "small_team_max": 3.5, "captaincy_band": 0.12,
+               "captaincy_cpi_weight": 0.8, "crowd_max": 1.0, "talk": 1.5},
+}
+
+
+def match_power(cfg, strength=None) -> dict:
+    """The match-power settings a tournament of this strength plays with."""
+    return {**cfg["match_power"], **STRENGTHS.get(strength or "light", {})}
+
 
 # Columns on the row that mirror top-level boolean keys in DEFAULTS.
 _FLAG_COLUMNS = (

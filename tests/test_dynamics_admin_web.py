@@ -134,6 +134,72 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.session.rollback()
         self.session.close()
 
+    def test_the_strength_is_chosen_here(self):
+        from models import Tournament
+        self.assertEqual(self.tour.dynamics_strength, "normal")
+        self.save(dynamics_master="on", dynamics_enabled="on", dynamics_strength="strong")
+        self.session.expire_all()
+        self.assertEqual(self.session.get(Tournament, self.tour.id).dynamics_strength, "strong")
+        self.save(dynamics_master="on", dynamics_enabled="on", dynamics_strength="mad")
+        self.session.expire_all()
+        self.assertEqual(self.session.get(Tournament, self.tour.id).dynamics_strength, "strong")
+        page = self.client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True)
+        self.assertIn('<option value="strong" selected>', page)
+
+    def test_messages_to_team_owners_are_switched_here(self):
+        from models import TournamentTeam, User
+        from services.stats_hub import owner_news
+        tag = 880000000 + self.tour.id * 10
+        self.session.add_all([User(telegram_id=tag, first_name="Asha <3"),
+                              TournamentTeam(tournament_id=self.tour.id, name="Alpha", owner_tg_id=tag),
+                              TournamentTeam(tournament_id=self.tour.id, name="Beta", owner_tg_id=tag + 1),
+                              TournamentTeam(tournament_id=self.tour.id, name="Gamma")])
+        self.session.commit()
+        owner_news.choose(tag + 1, owner_news.BLOCKED)
+        page = " ".join(self.client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True).split())
+        self.assertIn("Asha &lt;3 (no message yet)", page)
+        self.assertIn(f"{tag + 1} (must press Start)", page)
+        self.assertIn("<strong>Gamma</strong>: no owner set", page)
+        self.assertIn("Stats HQ is not running now", page)
+        for on in ("0", "1"):
+            self.client.post(f"/tournaments/{self.tour.id}", data={"action": "set_owner_news", "on": on}, follow_redirects=True)
+            self.assertEqual(owner_news.tournament_on(self.tour.id), on == "1")
+
+    def test_playing_xis_are_saved_here(self):
+        import json
+        from models import ChallengePlayer, ChallengeTeam, Tournament, TournamentTeam
+        from services import team_sheet
+        side = ChallengeTeam(league_id=self.league.id, name="Alpha")
+        self.session.add(side)
+        self.session.flush()
+        team = TournamentTeam(tournament_id=self.tour.id, name="Alpha", challenge_team_id=side.id)
+        roles = ["Wicket Keeper"] * 2 + ["Batsman"] * 8 + ["Bowler"] * 9
+        self.session.add_all([team, *(ChallengePlayer(team_id=side.id, name=f"Man <{n}", sort_order=n, details_json=json.dumps(dict(category=r, rating=90 - n))) for n, r in enumerate(roles))])
+        self.session.commit()
+        where = f"/tournaments/{self.tour.id}"
+        page = " ".join(self.client.get(f"{where}?sheet={team.id}").get_data(as_text=True).split())
+        self.assertIn("Playing XIs before the match", page)
+        self.assertIn("Man &lt;0", page)
+        form = {f"p_{p['id']}": place for p, place in team_sheet.website(self.session, self.tour, team.id)["rows"]}
+        short = {**form, next(iter(form)): ""}
+        reply = self.client.post(where, data={"action": "save_team_sheet", "team": team.id, "plan": "main", **short}, follow_redirects=True)
+        self.assertIn("You have 10", reply.get_data(as_text=True))
+        self.assertEqual(team_sheet.saved(self.session, team.id), {})
+        self.client.post(where, data={"action": "save_team_sheet", "team": team.id, "plan": "main", **form})
+        self.session.expire_all()
+        self.assertEqual(set(team_sheet.saved(self.session, team.id)), {"main"})
+        self.client.post(where, data={"action": "clear_team_sheet", "team": team.id, "plan": "main"})
+        self.session.expire_all()
+        self.assertEqual(team_sheet.saved(self.session, team.id), {})
+        self.client.post(where, data={"action": "best_team_sheet", "team": team.id})
+        self.session.expire_all()
+        self.assertEqual(set(team_sheet.saved(self.session, team.id)), {"main"})
+        self.client.post(where, data={"action": "best_team_sheet", "team": 10 ** 6})      # not a team of this tournament
+        for on in ("0", "1"):
+            self.client.post(where, data={"action": "switch_team_sheets", "on": on})
+            self.session.expire_all()
+            self.assertEqual(self.session.get(Tournament, self.tour.id).team_sheets_enabled, on == "1")
+
     def save(self, **fields):
         data = {"action": "save_dynamics"}
         data.update(fields)

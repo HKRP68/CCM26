@@ -20,6 +20,7 @@
   {{ nav('Status & lifecycle','power-off','settings','lifecycle',manage_url) }}
   <h2>Competition</h2>
   {{ nav('Fixtures & schedule','calendar-week','schedule','',schedule_url) }}
+  {{ nav('Match days','calendar-day','matchdays','',url_for('admin_tournament_match_days', tournament_id=t.id)) }}
   {{ nav('Stages & playoffs','sitemap','settings','stages',manage_url) }}
   {{ nav('Standings','ranking-star','overview','standings',dash_url) }}
   {{ nav('Results & match history','clipboard-list','overview','results',dash_url) }}

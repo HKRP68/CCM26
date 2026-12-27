@@ -27,7 +27,9 @@ See [the ten matches, keepsakes and deadlines](docs/CMU_REWIND_2026.md).
 
 Tournament tables, scorecards, every kind of stat, records and media have their
 own bot with a Mini App: `/hub`, `/table`, `/live`, `/leaders`, `/player`,
-`/team`, `/compare`, `/media` and more. It also answers this bot's own
+`/team`, `/compare`, `/media` and more. Team owners have `/myclub`, `/teamsheet`
+(Playing XI and five Impact options before the match), `/spirit`
+and private messages after their matches (`/teamnews on|off`). It also answers this bot's own
 tournament stats commands (`/statstour`, `/mvp`, `/cttable`, `/seasons`…), with
 a picture. In a group with both bots it answers tournament
 stats and the main bot stays quiet; for the rest add its name: `/cttable@StatsBot`. See
@@ -1271,6 +1273,7 @@ overdraw somebody is refused by name.
 | `/tfixturemode phased 1 3 YYYY-MM-DD HH:MM 1 24h` | Open rounds **1–3** with a shared fixed deadline in IST. After all their fixtures are complete, open the remaining rounds **one at a time**, each with **24 hours** from release. Set the last two values to change the follow-up batch size and hours |
 | `/tfixturemode manual 3` · `/tfixturemode next 2` | Open an initial batch manually, then release any number of additional rounds. Completing a batch waits for the admin |
 | `/tfixturemode scheduled 3 48h` | Release 3 more rounds every 48 hours while active. The tournament watch handles releases and catches up after restarts; no matches are settled automatically |
+| *Match days* (website: tournament → **Match days**) | Play by calendar: two rounds a day by default, a daily opening time, optional rest days, one extra day for a missed match, playoffs one a day, and a morning and results picture in the group. Any `/tfixturemode` mode above or below turns the calendar off |
 | `/tfixturemode 3` · `/tfixturemode round` · `/tfixturemode all` | Keep a rolling window of 3 rounds, open one round at a time, or release all fixtures. Existing tournaments retain their current mode |
 | `/tsetchat` | Post the tournament's recaps, deadline alerts, bracket and ceremony in this group (default: the first group a tournament match is played in) |
 | `/ttiebreak h2h\|nrr\|nrr_wins_h2h` | Teams level on points: head-to-head first; wins then NRR; or NRR, wins, head-to-head and admin priority |

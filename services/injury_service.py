@@ -29,8 +29,15 @@ Rules that hold no matter what the dice say
 * Counting down and rolling both happen inside the match-recording transaction,
   which is idempotent on ``match_id`` — so a replayed finalize cannot serve a
   match twice or injure a second player.
+* Every settled result serves a match: played, simulated, imported or typed in
+  by an admin. Only played ones can hurt somebody.
+* Removing a result takes back what it did (``undo_fixture``): injuries from it
+  disappear and the matches served in it are owed again.
+* A player who left a match hurt is that team's casualty for it. He goes on the
+  list; nobody else in the team is rolled for.
 """
 
+import json
 import logging
 import random
 from datetime import datetime, timedelta
@@ -60,11 +67,31 @@ WORKLOAD_SEVERITIES = (
     ("serious", "Serious", 2, 1),
 )
 RECOVERY_HOURS = {"niggle": 1, "strain": 2, "serious": 4}
+EARLY = "early"  # in ``served_json``: healed by an admin or by the clock
+OWED = "owed"    # a match given back while the player was out with a newer injury
+
+
+def timed_recovery(tour):
+    """True in gentle workload mode, where injuries also heal by the clock."""
+    return bool(getattr(tour, "workload_injuries_enabled", False)
+                and getattr(tour, "injury_gentle", False))
+
+
+def _served(row):
+    try:
+        value = json.loads(getattr(row, "served_json", None) or "[]")
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _note_served(row, entry):
+    row.served_json = json.dumps(_served(row) + [entry])
 
 
 def recovery_deadline(tour, row):
     """Automatic workload-mode injury can clear on time OR matches served."""
-    if (not getattr(tour, "workload_injuries_enabled", False)
+    if (not timed_recovery(tour)
             or not row.match_id or not row.tournament_match_id or row.created_at is None):
         return None
     hours = RECOVERY_HOURS.get(row.severity)
@@ -89,7 +116,7 @@ def recover_due(session, tour, now=None):
     Lock rows to serialize with the ordinary match countdown. No deletion,
     no recovery of manually imposed injuries, no change to global player cards.
     """
-    if not enabled_for(tour) or not getattr(tour, "workload_injuries_enabled", False):
+    if not enabled_for(tour) or not timed_recovery(tour):
         return []
     now = now or datetime.utcnow()
     rows = (session.query(TournamentInjury)
@@ -105,6 +132,7 @@ def recover_due(session, tour, now=None):
         if at is not None and at <= now:
             row.matches_remaining = 0
             row.recovered_at = now
+            _note_served(row, EARLY)
             recovered.append(row)
     if recovered:
         session.flush()
@@ -262,7 +290,9 @@ def filter_impact_benches(session, state):
                  .filter(ChallengePlayer.team_id == team_id)
                  .order_by(ChallengePlayer.sort_order, ChallengePlayer.id).all())
         # Preserve snapshotted engine values for valid substitutes.
-        saved = {int(p["roster_id"]): p for p in state.get(f"{side}_bench") or []}
+        options = (state.get("impact_options") or {}).get(str(uid))
+        spare = (state.get("squad_reserves") or {}).get(str(uid)) or []
+        saved = {int(p["roster_id"]): p for p in [*spare, *(state.get(f"{side}_bench") or [])]}
         pool = [dict(saved[p.id]) if p.id in saved else cipl_match.cp_to_player_dict(p)
                 for p in squad if p.id not in xi_ids]
         if (isinstance(medical_pool, list)
@@ -272,8 +302,15 @@ def filter_impact_benches(session, state):
                     if int(p["roster_id"]) in squad_ids and int(p["roster_id"]) not in xi_ids]
         hurt_ids, _rows = unavailable_for_team(session, tour, team_id)
         candidate = dict(state, **{f"{side}_bench": pool})
-        benches[f"{side}_bench"] = [p for p in impact_player.cipl_bench_for(candidate, side)
-                                    if int(p["roster_id"]) not in hurt_ids]
+        ready = lambda c: [p for p in impact_player.cipl_bench_for(c, side) if int(p["roster_id"]) not in hurt_ids]
+        fit = ready(candidate)
+        # A team named ahead of the match has its Impact options; the rest of
+        # the squad is kept apart for a concussion.
+        if options is not None:
+            state.setdefault("squad_reserves", {})[str(uid)] = [
+                p for p in ready(dict(candidate, ball_format=None)) if int(p["roster_id"]) not in options]     # also in an ODI
+            fit = [p for p in fit if int(p["roster_id"]) in options]
+        benches[f"{side}_bench"] = fit
     state.update(benches)
     state["tournament_team_by_user"] = mapping
 
@@ -286,7 +323,8 @@ def severity_label(key):
 # Counting down and healing
 # ──────────────────────────────────────────────────────────────────────
 
-def serve_match(session, tournament_id, team_ids, *, tour=None, now=None):
+def serve_match(session, tournament_id, team_ids, *, tour=None, now=None,
+                fixture_id=None):
     """Count one match off every active injury of the given teams. Caller commits.
 
     Called as a completed match is recorded, *before* new injuries are rolled —
@@ -301,17 +339,29 @@ def serve_match(session, tournament_id, team_ids, *, tour=None, now=None):
                     TournamentInjury.tournament_team_id.in_(ids),
                     TournamentInjury.matches_remaining > 0)
             .order_by(TournamentInjury.id).populate_existing().with_for_update().all())
+    if fixture_id is not None:
+        # A match owed behind a newer injury is served by the next one, like any other.
+        for row in (session.query(TournamentInjury)
+                    .filter(TournamentInjury.tournament_id == int(tournament_id), TournamentInjury.tournament_team_id.in_(ids),
+                            TournamentInjury.matches_remaining == 0, TournamentInjury.served_json.like(f'%"{OWED}"%'))
+                    .order_by(TournamentInjury.id).populate_existing().with_for_update().all()):
+            served = _served(row)
+            served[served.index(OWED)] = int(fixture_id)
+            row.served_json = json.dumps(served)
     recovered = []
     now = now or datetime.utcnow()
     for row in rows:
         deadline = recovery_deadline(tour, row) if tour is not None else None
-        row.matches_remaining = (0 if deadline is not None and deadline <= now
-                                 else max(0, int(row.matches_remaining or 0) - 1))
+        healed = deadline is not None and deadline <= now
+        row.matches_remaining = 0 if healed else max(0, int(row.matches_remaining or 0) - 1)
+        if healed:
+            _note_served(row, EARLY)
+        elif fixture_id is not None:
+            _note_served(row, int(fixture_id))
         if row.matches_remaining == 0:
             row.recovered_at = now
             recovered.append(row)
-    if rows:
-        session.flush()
+    session.flush()
     return recovered
 
 
@@ -321,10 +371,70 @@ def heal(session, injury_id):
     row = session.get(TournamentInjury, int(injury_id))
     if row is None:
         return None
+    if row.matches_remaining:
+        _note_served(row, EARLY)
     row.matches_remaining = 0
     row.recovered_at = datetime.utcnow()
     session.flush()
     return row
+
+
+def serve_fixture(session, tour, tm):
+    """Count a result nobody played ball by ball off the layoffs. Caller commits.
+
+    Simulated, imported and typed-in results use this: the team has had its
+    match, but there is no real workload to injure anybody from.
+    """
+    if tm is None or not enabled_for(tour):
+        return []
+    return serve_match(session, tour.id, (tm.team1_id, tm.team2_id), tour=tour,
+                       fixture_id=tm.id)
+
+
+def undo_fixture(session, tm):
+    """Take back what a result did to the treatment room. Caller commits.
+
+    Call before the result is cleared or replaced. Injuries picked up in it are
+    deleted, and layoffs it counted towards are owed that match again — unless
+    the player was healed early, or has been hurt again since.
+    """
+    if tm is None or tm.id is None:
+        return
+    fid = int(tm.id)
+    gone = {(team, player) for team, player in session.query(TournamentInjury.tournament_team_id, TournamentInjury.roster_id)
+            .filter(TournamentInjury.tournament_match_id == fid)}
+    (session.query(TournamentInjury)
+     .filter(TournamentInjury.tournament_match_id == fid)
+     .delete(synchronize_session="fetch"))
+    rows = (session.query(TournamentInjury)
+            .filter(TournamentInjury.tournament_id == int(tm.tournament_id),
+                    TournamentInjury.served_json.isnot(None))
+            .order_by(TournamentInjury.id).populate_existing().with_for_update().all())
+    out = {(r.tournament_team_id, r.roster_id)
+           for r in active_injuries(session, tm.tournament_id)}
+    for row in rows:
+        served, who = _served(row), (row.tournament_team_id, row.roster_id)
+        back = 1 if fid in served else 0
+        if back:
+            served.remove(fid)
+        if not back and not (who in gone and OWED in served):
+            continue
+        if EARLY not in served:
+            if not row.matches_remaining and who in out:
+                served += [OWED] * back     # given back once the newer injury is gone
+                back = 0
+            else:
+                back += served.count(OWED)
+                served = [s for s in served if s != OWED]
+        else:
+            back = 0
+        row.served_json = json.dumps(served)
+        if not back:
+            continue
+        out.add(who)
+        row.matches_remaining = min(int(row.matches_out or 1), int(row.matches_remaining or 0) + back)
+        row.recovered_at = None
+    session.flush()
 
 
 def clear_for_tournament(session, tournament_id, *, only_active=False):
@@ -394,10 +504,10 @@ def _pick_severity(cap_key, max_matches, rng, *, workload_mode=False):
     key, label, matches, _w = rng.choices(
         options, weights=[o[3] for o in options], k=1)[0]
     matches = max(1, min(int(max_matches), int(matches)))
-    # The top rung stretches to the tournament's ceiling, so a 4-match cap
-    # actually produces the occasional 4-match layoff rather than never.
+    # The top rung stretches to the tournament's ceiling: a serious injury is
+    # four matches out wherever the cap allows it, up to five.
     if not workload_mode and key == "serious" and max_matches > 3:
-        matches = rng.randint(3, int(max_matches))
+        matches = rng.randint(4, int(max_matches))
     return key, label, matches
 
 
@@ -431,9 +541,10 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
         return None
     workload_mode = bool(getattr(tour, "workload_injuries_enabled", False))
     if workload_mode:
-        from services.tournament_workload import adjusted_chance
+        from services.tournament_workload import adjusted_chance, FRESH_SHARE, GENTLE_SHARE
         eligible = _eligible_lines(lines, {int(user_id)}, injured_roster_ids(session, tour.id, tt.id))
-        chance = adjusted_chance(chance, eligible, workload_profiles or {})
+        chance = adjusted_chance(chance, eligible, workload_profiles or {},
+                                 GENTLE_SHARE if timed_recovery(tour) else FRESH_SHARE)
     if rng.randint(1, 100) > chance:
         return None
 
@@ -457,7 +568,7 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     line = rng.choices(pool, weights=weights, k=1)[0]
     activity = _activity_for(line, rng)
     name, how, worst = rng.choice(INJURIES[activity])
-    severity, _label, matches = _pick_severity(worst, cap, rng, workload_mode=workload_mode)
+    severity, _label, matches = _pick_severity(worst, cap, rng, workload_mode=timed_recovery(tour))
 
     injury = TournamentInjury(
         tournament_id=int(tour.id),
@@ -477,6 +588,42 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     session.flush()
     logger.info("Tournament %s: %s (%s) out for %s match(es) — %s",
                 tour.id, injury.player_name, tt.name, matches, name)
+    return injury
+
+
+def casualty_for_team(session, tour, tt, incident, lines, *, match_id=None,
+                      tournament_match_id=None, rng=None):
+    """Put a player who left the match hurt on the injury list. Caller commits.
+
+    ``incident`` is one record of ``state["concussion_substitutions"]``. Returns
+    None when he is already listed or the squad could not field an XI without him.
+    """
+    rng = rng or random
+    try:
+        rid = int(incident.get("out_roster_id"))
+    except (TypeError, ValueError):
+        return None
+    already_out = injured_roster_ids(session, tour.id, tt.id)
+    if rid in already_out or _squad_size(session, tt.id) - len(already_out) - 1 < XI_SIZE:
+        return None
+    from models import ChallengePlayer
+    card = session.get(ChallengePlayer, rid)
+    if card is None or card.team_id != tt.challenge_team_id:
+        return None
+    batting = incident.get("side") == "bat"
+    severity, _label, matches = _pick_severity(
+        "strain", settings(tour)[2], rng, workload_mode=timed_recovery(tour))
+    line = next((l for l in lines or [] if str(l.get("roster_id")) == str(rid)), {})
+    injury = TournamentInjury(
+        tournament_id=int(tour.id), tournament_team_id=int(tt.id), roster_id=rid,
+        player_id=line.get("player_id") or card.source_player_id,
+        player_name=(incident.get("out_player") or card.name or "Player")[:150],
+        injury_type="Concussion" if batting else "Shoulder Injury", severity=severity,
+        how="retired hurt while batting" if batting else "went off after bowling",
+        matches_out=matches, matches_remaining=matches,
+        match_id=match_id, tournament_match_id=tournament_match_id)
+    session.add(injury)
+    session.flush()
     return injury
 
 
@@ -527,11 +674,13 @@ def describe(injury, *, team_name=None):
     return f"{who}{where} — {injury.injury_type}, out {span}"
 
 
-def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None):
+def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None,
+                  incidents=None):
     """Serve one match off the clock, then roll for fresh injuries.
 
     ``user_by_team`` maps ``TournamentTeam.id`` → the db user id that played it,
-    which is how a scorecard line is matched to a side. Returns
+    which is how a scorecard line is matched to a side. ``incidents`` are the
+    match's medical substitutions. Returns
     ``{"new": [...], "recovered": [...]}`` of ``TournamentInjury`` rows — empty
     lists when injuries are off, so the caller needs no guard of its own.
 
@@ -547,13 +696,23 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None):
     if not team_ids:
         return blank
     try:
-        recovered = serve_match(session, tour.id, team_ids, tour=tour)
+        recovered = serve_match(session, tour.id, team_ids, tour=tour,
+                                fixture_id=tm.id)
         created = []
         for tid in team_ids:
             uid = (user_by_team or {}).get(int(tid))
             if uid is None:
                 continue
             tt = session.get(TournamentTeam, int(tid))
+            hurt = next((i for i in incidents or []
+                         if isinstance(i, dict) and str(i.get("user_id")) == str(uid)), None)
+            if hurt is not None and tt is not None:
+                injury = casualty_for_team(
+                    session, tour, tt, hurt, lines, match_id=getattr(tm, "match_id", None),
+                    tournament_match_id=tm.id, rng=rng)
+                if injury is not None:
+                    created.append(injury)
+                continue
             profiles = None
             if getattr(tour, "workload_injuries_enabled", False) and tt is not None:
                 from services.tournament_workload import previous_profiles

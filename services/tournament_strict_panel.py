@@ -33,7 +33,7 @@ def panel_data(session, tour, view="review", page=0, now=None):
     now = now or datetime.utcnow()
     if view not in VIEWS:
         raise ValueError("Unknown panel view.")
-    today = daily.window(now)[0]
+    today = daily.window_for(session, tour, now)[0]
     rows = (session.query(TournamentStrictDay, TournamentTeam)
             .join(TournamentTeam, TournamentTeam.id == TournamentStrictDay.team_id)
             .filter(TournamentStrictDay.tournament_id == tour.id,

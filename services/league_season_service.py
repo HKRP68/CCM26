@@ -1255,8 +1255,10 @@ TOURNAMENT_RULE_FIELDS = (
     "announce_chat_id", "round_hours", "tiebreak", "stadiums_json", "prizes_json",
     "playoff_conditions_json", "channels_json",
     "league_match_target", "fixture_release_mode", "fixture_batch_hours",
-    "workload_injuries_enabled", "strict_daily_enabled", "mid_match_injury_chance",
-    "dynamics_enabled", "special_graphics_enabled", "special_graphics_type",
+    "workload_injuries_enabled", "injury_gentle", "strict_daily_enabled", "mid_match_injury_chance",
+    "dynamics_enabled", "dynamics_strength", "team_sheets_enabled", "special_graphics_enabled", "special_graphics_type",
+    "match_rounds_per_day", "match_rest_every", "match_carry_days",
+    "match_playoffs_per_day", "match_day_cards",
 )
 TOURNAMENT_RUN_STATE = (
     "id", "league_id", "league_name", "command_snapshot", "name", "kind",
@@ -1296,6 +1298,9 @@ def _next_season_settings(prev_tour):
         # a batch that opens when the last one is complete.
         settings["fixture_release_mode"] = "batch"
         notes.append("Rounds open batch by batch. Set the first rounds and their deadline again if you want them.")
+    elif settings["fixture_release_mode"] == "matchday":
+        settings["fixture_release_mode"] = "rolling"
+        notes.append("Match days need a new start date: choose it on the tournament's Match days page.")
     elif settings["fixture_release_mode"] == "manual" and not settings["fixtures_all_at_once"]:
         notes.append("Rounds are opened by hand, as at the end of last season.")
     if season7.enabled(prev_tour):

@@ -9,7 +9,7 @@ from services import injury_service as injuries, concussion_substitute as medica
 class FastRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 15, 10)
-        self.tour = SimpleNamespace(workload_injuries_enabled=True, mid_match_injury_chance=5)
+        self.tour = SimpleNamespace(workload_injuries_enabled=True, injury_gentle=True, mid_match_injury_chance=5)
         self.row = SimpleNamespace(match_id=1, tournament_match_id=2,
                                    created_at=self.now, severity="niggle",
                                    matches_remaining=1)

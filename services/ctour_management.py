@@ -58,7 +58,7 @@ def load(session, tour, viewer=None, page=1, metric="morale", team_id=None):
         row["designated_captain"] = captain.name if captain else None
         row["captain"] = perf[0].captain_name if perf else None
         row["captain_scores"] = " · ".join(str(round(p.contribution_norm)) for p in reversed(perf))
-        row["modifier"] = TD._small_team_nudge(row["morale"], row["unity"], C.get_config(session)["match_power"])
+        row["modifier"] = TD._small_team_nudge(row["morale"], row["unity"], C.match_power(C.get_config(session), tour.dynamics_strength))
     return data
 
 

@@ -61,6 +61,45 @@ source of truth for the switches.
 
 ---
 
+### How strongly it is felt
+
+Website: tournament, **Team Management**, *How strongly it is felt in a match*
+(`Tournament.dynamics_strength`). Tournaments from before this choice stay on
+**Light**; new ones start on **Normal**. `STRENGTHS` in the config module holds
+the values and `python3 -m tools.dynamics_impact` measures them.
+
+| | Light | Normal | Strong |
+|---|---|---|---|
+| Morale and unity, at most | ±0.8 | ±2.0 | ±3.5 |
+| Home crowd, at most (40,000 fans) | none | +0.6 | +1.0 |
+| Team talk, batting / bowling | none | 1.0 / 0.7 | 1.5 / 1.05 |
+| Captain form, per ball | ±4% | ±8% | ±12% |
+| Limit for one player | 2 | 4 | 6 |
+| Happy team's wins against an equal, unhappy one | about 50% | 59% | 64% |
+
+The captain bonus is the same on every level.
+
+### What captains see (`services/dressing_room.py`)
+
+- **Before the toss:** morale, unity, captain bonus, home crowd and the total for
+  both teams, with a **team talk** on Normal and Strong. Each captain picks one in
+  secret and can change it until the match starts. It is frozen in the match
+  snapshot as `sides[n]["talk"]`.
+  - *Attack*: batting up, bowling down; morale moves 1.5 times as much.
+  - *Stay calm*: bowling up, batting down; morale moves 0.6 times as much.
+  - *Together*: nothing today; +3 unity afterwards.
+- **After the match:** what moved for both teams, and why.
+- **Season 7 match-day picture:** a *Team spirit* row.
+- **The website's** Team Management panel (which also names teams without a
+  captain: they get no captain bonus). The main bot's Mini App does not show it.
+- **Stats HQ:** `/myclub`, `/spirit`, *My club* and the *Dressing room* views in
+  its Mini App, and a private message to the owners after each match
+  (see `docs/stats-bot.md`).
+
+The sections below give the Light values.
+
+---
+
 ## 2. Architecture (why it is safe)
 
 Every system is an **append-only fact log keyed by `source_match_id`** plus a
@@ -119,7 +158,8 @@ double-apply. Weights: `captaincy_cpi_weight 0.4`, `captaincy_pressure_weight
 0.3`, `captaincy_knockout_weight 0.3`. Pressure amplifies CPI (a composed captain
 holds up, a poor one cracks). Frozen in the snapshot → replay-stable.
 
-Reputation and Fans **never** affect match power.
+Reputation **never** affects match power. Fans do only as the home crowd, on
+Normal and Strong. Reputation makes a club win fans 0.75 to 1.25 times as fast.
 
 ---
 
@@ -213,6 +253,10 @@ The `/ctour` Management room uses a native sortable leaderboard and collapsible 
 ---
 
 ## 7. Tests
+
+`tests/test_dressing_room.py`: levels, crowd, talks, the message, the buttons,
+injured players, comebacks, titles, and that rows written before
+`FOLD_VERSION 2` still fold as they did.
 
 `tests/test_tournament_dynamics_core.py` (formulas, cap, folds, reputation/fans),
 `test_dynamics_postmatch.py` (abstract record/idempotency/reversal/result-types),

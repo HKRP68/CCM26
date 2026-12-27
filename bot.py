@@ -107,7 +107,7 @@ from handlers.challenge import (
     challenge_xi_pick_callback, challenge_xi_confirm_callback, challenge_start_match_callback,
     challenge_xi_clear_callback, challenge_xi_edit_callback, challenge_xi_quickselect, challenge_change_handler,
     challenge_xi_useprev_callback,
-    challenge_pitch_callback, challenge_deny_match_callback,
+    challenge_pitch_callback, challenge_talk_callback, challenge_deny_match_callback,
 )
 from handlers.onboarding import (
     send_start_card, commands_handler, gcjoin_check_callback,
@@ -2147,6 +2147,7 @@ def main():
         # /cipl multi — each side picks a league before its team.
         app.add_handler(CallbackQueryHandler(challenge_multi_league_callback, pattern=r"^cl_mlg_"))
         app.add_handler(CallbackQueryHandler(challenge_pitch_callback, pattern=r"^cl_pitch_"))
+        app.add_handler(CallbackQueryHandler(challenge_talk_callback, pattern=r"^cl_talk_"))
         app.add_handler(CallbackQueryHandler(challenge_deny_match_callback, pattern=r"^cl_denymatch_"))
         app.add_handler(CallbackQueryHandler(challenge_team_cancel_callback, pattern=r"^cl_cancel_"))
         app.add_handler(CallbackQueryHandler(challenge_xi_callback, pattern=r"^cl_xi_"))

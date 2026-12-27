@@ -255,11 +255,12 @@
           </label>
         </div>
         <div><label>Strict daily participation (IST)</label><input type="hidden" name="strict_daily_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="strict_daily_enabled" {{ 'checked' if t.strict_daily_enabled else '' }}> One released fixture per day; verified fault required for discipline</label><small>/ctactivity #{{ t.id }} · Admin: /ctstrict help</small></div>
-        <div><label>Workload-based injury risk</label><input type="hidden" name="workload_injuries_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled" {{ 'checked' if t.workload_injuries_enabled else '' }}> Balanced fatigue, fewer injuries and faster automatic recovery (requires injuries enabled)</label></div>
+        <div><label>Workload-based injury risk</label><input type="hidden" name="workload_injuries_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled" {{ 'checked' if t.workload_injuries_enabled else '' }}> Tired players are hurt more often (requires injuries enabled)</label>
+          <label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="injury_gentle" {{ 'checked' if t.injury_gentle else '' }}> Gentle: fewer injuries, and they also heal after 1–4 hours</label></div>
         <div><label>Post-match injury chance (% per team, per match)</label>
           <input type="number" name="injury_chance" min="0" max="100"
                  value="{{ t.injury_chance if t.injury_chance is not none else 12 }}">
-          <small>Workload mode: fresh teams use 35% of this reference chance (12% → 4% actual); fatigue increases it. 0% and 100% are explicit overrides.</small></div>
+          <small>Workload mode: a fresh team rolls at 75% of this (12% → 9%), or 35% when gentle; tiredness increases it. 0% and 100% are explicit overrides.</small></div>
         <div><label>Max matches out</label>
           <input type="number" name="injury_max_matches" min="1" max="5"
                  value="{{ t.injury_max_matches if t.injury_max_matches is not none else 3 }}"></div>
@@ -373,11 +374,31 @@
           Opt <b>{{ t.name }}</b> in
         </label>
       </div>
+      <div style="margin-top:.5rem;"><label for="dynamics-strength">How strongly it is felt in a match</label>
+        <select name="dynamics_strength" id="dynamics-strength">
+          <option value="light" {{ 'selected' if t.dynamics_strength == 'light' }}>Light: almost no effect, no team talks (the old way)</option>
+          <option value="normal" {{ 'selected' if t.dynamics_strength == 'normal' }}>Normal: a small edge for a happy team</option>
+          <option value="strong" {{ 'selected' if t.dynamics_strength == 'strong' }}>Strong: a clear edge for a happy team</option>
+        </select>
+        <p style="color:var(--muted); font-size:.85rem; margin:.3rem 0 0;">When two equal teams meet, a happy one beats an unhappy one about 50 times in 100 on Light, 59 on Normal and 64 on Strong. Changing it affects matches that start afterwards. The captain bonus is always +1 for a batsman or bowler captain and +0.5 for an all-rounder.</p>
+      </div>
       {% if t.dynamics_enabled and not dynamics_master %}
       <p style="color:var(--warn, #c60); font-size:.85rem;">⚠️ This tournament is opted in, but the global master switch is off — nothing changes until you enable it above.</p>
       {% endif %}
       <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save Team Management</button>
     </form>
+    {% if dynamics_teams %}
+    <div style="overflow-x:auto; margin-top:1rem;">
+      <table>
+        <thead><tr><th>Team</th><th>Morale</th><th>Unity</th><th>Captain form</th><th>Fans</th><th>Edge now</th><th>Captain</th></tr></thead>
+        <tbody>{% for row in dynamics_teams %}
+          <tr><td>{{ row.name }}</td><td>{{ row.morale }}</td><td>{{ row.unity }}</td><td>{{ row.cpi }}</td>
+            <td>{{ '{:,}'.format(row.fans) if row.fans is not none else '—' }}</td><td>{{ '%+.1f'|format(row.spirit) }}</td>
+            <td>{% if row.captain %}{{ row.captain }}{% else %}<span style="color:var(--warn, #c60);">Not set: no captain bonus</span>{% endif %}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
   </section>
 </section>
 <section class="studio-panel" data-studio-panel id="awards">
@@ -691,6 +712,33 @@
     </p>
     {% endif %}
   </section>
+{% if team_sheets %}
+<section class="section-card" id="team-sheets">
+  <h2>📋 Playing XIs before the match</h2>
+  <p>Owners save their Playing XI and five Impact Player options in Stats HQ, any time. After the toss nobody picks: both teams are posted as a picture. The Impact Player can only be one of the five. A team that saved nothing plays its last Playing XI, or its best one.</p>
+  <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="switch_team_sheets"><input type="hidden" name="on" value="{{ 0 if team_sheets.on else 1 }}">
+    <p>This is <strong>{{ 'on' if team_sheets.on else 'off' }}</strong> for this tournament.{% if not team_sheets.on %} Captains pick in the chat after the toss.{% endif %}</p>
+    <button class="btn" type="submit">{{ 'Turn off' if team_sheets.on else 'Turn on' }}</button>
+  </form>
+  {% if team_sheets.on %}
+  <ul style="margin:1rem 0;padding-left:1.2rem;">{% for team, state in team_sheets.teams %}<li><strong>{{ team.name }}</strong>: {% if state %}{{ {'ready': '✅', 'none': '⚠️', 'fix': '⚠️'}[state[0]] }} {{ state[1] }} <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id, sheet=team.id, _anchor='team-sheets') }}">Set team</a>{% else %}no squad{% endif %}</li>{% endfor %}</ul>
+  {% if team_sheets.team %}
+  <h3 style="margin-top:1.2rem;">{{ team_sheets.team.name }}: {{ team_sheets.plans[team_sheets.plan] }}</h3>
+  <p>{% for key, name in team_sheets.plans.items() if key != team_sheets.plan %}<a href="{{ url_for('admin_tournament_detail', tournament_id=t.id, sheet=team_sheets.team.id, plan=key, _anchor='team-sheets') }}">{{ name }}</a>{% endfor %}</p>
+  {% if not team_sheets.kept %}<p>Not saved yet. This is {{ 'the main team' if team_sheets.plan == 'bowl' else 'a suggestion' }}.</p>{% endif %}
+  <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="team" value="{{ team_sheets.team.id }}"><input type="hidden" name="plan" value="{{ team_sheets.plan }}">
+    <p>Give eleven players a place in the batting order{% if team_sheets.options %} and {{ team_sheets.options }} players “Impact”{% endif %}.</p>
+    <div class="table-wrap"><table><thead><tr><th>Player</th><th>Overall</th><th>Place</th></tr></thead><tbody>
+    {% for p, place in team_sheets.rows %}<tr><td>{{ p.name }}{{ ' ✈️' if p.overseas }}{% if p.hurt %} (injured, {{ p.hurt }}){% endif %}<br><small>{{ p.role }}</small></td><td>{{ p.rating or '–' }}</td>
+      <td><select name="p_{{ p.id }}" aria-label="Place of {{ p.name }}"><option value="">Not playing</option>{% for n in range(1, 12) %}<option value="{{ n }}" {{ 'selected' if place == n|string }}>{{ n }}</option>{% endfor %}{% if team_sheets.options %}<option value="I" {{ 'selected' if place == 'I' }}>Impact</option>{% endif %}</select></td></tr>{% endfor %}
+    </tbody></table></div>
+    <button class="btn" type="submit" name="action" value="save_team_sheet">Save team</button>
+    <button class="btn" type="submit" name="action" value="best_team_sheet">Best team by itself</button>
+    {% if team_sheets.kept %}<button class="btn" type="submit" name="action" value="clear_team_sheet">Remove saved team</button>{% endif %}
+  </form>
+  {% endif %}{% endif %}
+</section>
+{% endif %}
 </section>
 <section class="studio-panel" data-studio-panel id="discipline">
   {% if not strict_panel %}<div class="tour-card"><h3>Disciplinary centre</h3><p>Strict daily participation is not active or no review data is available. Configure the rule in <a href="#settings">Tournament settings</a>.</p></div>{% endif %}
@@ -743,9 +791,9 @@
     <h3 style="margin-top:0;">🚑 Injuries {% if not t.injuries_enabled %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
     <p style="color:var(--muted); font-size:.84rem; margin:.1rem 0 .7rem;">
       An injured player is removed from their team's XI picker until they are fit. The count comes
-      down by one every time that team plays another tournament match. With workload mode enabled,
-      automatic injuries may also clear after 1, 2 or 4 hours depending on severity; manual injuries
-      keep their chosen match duration. Players see this list with
+      down by one for every result that team gets: played, simulated or entered here. Removing a result
+      also takes back its injuries.{% if t.workload_injuries_enabled and t.injury_gentle %} Gentle mode is on, so automatic
+      injuries also clear after 1, 2 or 4 hours.{% endif %} Players see this list with
       <code>/ctinjuries</code>.
     </p>
     {% if injuries %}
@@ -1113,6 +1161,20 @@
   {% if channel_posts %}<details><summary>Recent channel deliveries</summary><ul>{% for post in channel_posts %}<li>{{ post.chat_id }} · {{ post.kind }} · {{ post.status }}{% if post.last_error %} — {{ post.last_error }}{% endif %}</li>{% endfor %}</ul></details>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="retry_channel_posts"><button class="btn" type="submit">Retry pending posts</button></form>{% endif %}
 </section>
+{% if owner_news %}
+<section class="section-card" id="owner-news">
+  <h2>🔔 Private messages to team owners</h2>
+  <p>After each match, Stats HQ writes to the owner and co-owners of both teams: the result, their place and what they still need, morale, unity, captain and fans, injuries, and the next match.</p>
+  <p>{% if owner_news.hub %}Stats HQ is running as @{{ owner_news.hub.name }}.{% else %}<strong>Stats HQ is not running now</strong>, so no messages go out.{% endif %}</p>
+  <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="set_owner_news"><input type="hidden" name="on" value="{{ 0 if owner_news.on else 1 }}">
+    <p>These messages are <strong>{{ 'on' if owner_news.on else 'off' }}</strong> for this tournament.</p>
+    <button class="btn" type="submit">{{ 'Turn off' if owner_news.on else 'Turn on' }}</button>
+  </form>
+  <details open><summary>Who gets them</summary>
+  <p>Telegram lets a bot write only to people who have pressed Start in it. Send the ones marked “must press Start” this link{% if owner_news.hub %}: <a href="https://t.me/{{ owner_news.hub.name }}?start=teamnews" rel="noopener" target="_blank">t.me/{{ owner_news.hub.name }}?start=teamnews</a>{% endif %}.</p>
+  <ul>{% for team, people in owner_news.teams %}<li><strong>{{ team.name }}</strong>: {% for name, state in people %}{{ name }} ({{ {'told': 'gets them', 'off': 'turned them off', 'blocked': 'must press Start', 'new': 'no message yet'}[state] }}){{ ', ' if not loop.last }}{% else %}no owner set{% endfor %}</li>{% endfor %}</ul></details>
+</section>
+{% endif %}
 </section>
 </div>
 </div></div>

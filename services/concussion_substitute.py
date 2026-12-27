@@ -114,6 +114,13 @@ def swap_error(state, side, outgoing, incoming):
     return '' if ok else error
 
 
+def _squad(state, side):
+    """The bench, and whoever a named team left off its Impact options: a
+    concussion may bring on any fit player of the squad."""
+    spare = (state.get('squad_reserves') or {}).get(str(state.get(f'{side}_team_id'))) or []
+    return [*(state.get(f'{side}_bench') or []), *spare]
+
+
 def _reserves(state, side, outgoing):
     # Never re-use anybody who has already taken part, including an Impact
     # Player taken off. Inactive historical identities still count as spent.
@@ -123,7 +130,7 @@ def _reserves(state, side, outgoing):
     spent_names = {_name_key(p) for p in played if _name_key(p)}
     usage = (state.get('impact_players') or {}).get('usage') or {}
     spent.update(impact_player._spent_roster_ids(usage))
-    return [p for p in state.get(f'{side}_bench') or []
+    return [p for p in _squad(state, side)
             if p.get('roster_id') not in spent
             and _identity(p) not in spent_identities
             and (not _name_key(p) or _name_key(p) not in spent_names)
@@ -216,7 +223,7 @@ def maybe_replace(state, *, rng=None):
         state['concussion_pending'] = rec
         # Preserve the original reserve pool through temporary injury filtering.
         # An admin declaring a reserve fit must be able to unblock this pause.
-        state['concussion_reserve_pool'] = [dict(p) for p in state.get(f'{side}_bench') or []]
+        state['concussion_reserve_pool'] = [dict(p) for p in _squad(state, side)]
         state.setdefault('commentary_log', []).append(dict(
             type='injury', text=rec['text'], over=str(state['current_over']), concussion=True))
         return rec

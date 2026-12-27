@@ -1,3 +1,122 @@
+## 2026-12-27 — Review of pull request #705 worked through (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** fix what CodeRabbit finds, then merge.
+
+**Completed:** all 26 inline findings and the ones listed in the review itself. The larger ones: both captains can press the team talk (`cl_talk_` is a shared button); a full simulation uses the bowling-first team; phased release drops the calendar; the last day's carry-over has strict windows; strict duties follow a changed calendar (`match_days._duties`); playoffs get their days as the bracket is made; messages to owners are claimed whole, asked again before sending, and due again after Start; a team that changed hands can't be overwritten by its former owner; removing two results gives the same injuries in any order (`"owed"` in `served_json`); home balancing turns chains of matches round.
+
+**Not changed as suggested:** opening the next day early keeps the old deadline of the day before (teams keep the time they were promised). An older bot version doesn't know the opening times: turn match days off before going back (`docs/match-days.md`).
+
+**Modified files:** `admin.py`, `handlers/` (`named_teams.py`, `stats_club.py`, `tournament_daily_schedule.py`, `tournament_today.py`), `services/` (`button_access.py`, `dressing_room.py`, `injury_service.py`, `knockout_service.py`, `league_schedule_service.py`, `match_days.py`, `s7/brand.py`, `s7/lineups.py`, `scorecard_import.py`, `stats_hub/club.py`, `owner_news.py`, `web.py`, `team_sheet.py`, `tournament_controlled_sim.py`, `tournament_dynamics.py`, `tournament_service.py`, `tournament_today.py`), `static/statshub/` (`app.js`, `club.js`, `sheet.js`), `templates/admin_tournament_schedule.html`, and the test files of each.
+
+**Tests:** `pip install "pytest-asyncio<1"`, then 205 related files, each alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`. 3846 pass. 18 fail, the same 18 as on `main` (checked in a separate worktree of `origin/main`): `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_concussion_substitute`, `test_impact_player`, `test_league_seasons_command`, `test_match_dynamics`, `test_stats_fairness`, `test_tournament_injuries`, `test_tournament_presentation`, `test_tournament_studio`, `test_tournament_summary_card`, `test_webapp_tournament`. `test_cdraft` (the abandoned lobby test) also fails on any machine that has been up for less than 10 minutes, with or without this change: it compares `time.monotonic()` with 600 s. The calendar, injury, import, dressing room, saved team and owner message tests were also run against a local PostgreSQL 16; the only failures there were foreign keys to invented match ids in the test data.
+
+**Known bugs (pre-existing):** as in the sections below.
+
+**Exact next step:** #705 is merged on the owner's word. Deploy the main bot first, then Stats HQ, and play one test match in Telegram.
+
+## 2026-12-27 — Playing XI saved before the match, five Impact options, Playing XI picture (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** a team sets its Playing XI any time before the match with five Impact Player options; the Impact Player can only be one of the five; after the toss a Playing XI graphic and no selection.
+
+**Completed**
+1. `services/team_sheet.py`: storage, rules, stand-ins for the injured, best XI. Table `tournament_team_sheets`, switch `Tournament.team_sheets_enabled` (on for every tournament, also existing ones).
+2. The match (`handlers/named_teams.py`): the toss message says whose team is saved, with a button to Stats HQ; after the toss both teams go on by themselves, the picture is posted, then Match Ready. Impact Player only from the five, also after a restart and on a new injury. A concussion may still bring on anyone of the squad.
+3. The picture `services/s7/lineups.py`, in the Graphics page preview.
+
+4. Stats HQ: `GET`/`POST /api/me/team/<tournament>/<team>` (signed by Telegram, owner and co-owners only), Mini App page `/t/ID/xi/TEAM` (`static/statshub/sheet.js`), a block on My club, `/teamsheet` and `?start=teamsheet`, a line in the owners' messages.
+5. Website: switch, every team's state and a form, section `team-sheets` in the Teams panel.
+6. Docs.
+
+**Pending:** nothing of this request.
+
+**Modified files:** `models.py`, `database.py`, `league_season_service.py` (switch carried to the next season), `handlers/challenge.py` (`_send_toss_prompt`, `_after_toss_decided`, `_send_match_ready` split out, `/change` closed), `handlers/cipl_play.py` (`build_bench_from_draft`, `keep_impact_options`, toss wording), `services/injury_service.py` (`filter_impact_benches` keeps the five), `services/concussion_substitute.py` (`_squad`), `services/tournament_controlled_sim.py` (simulated matches use the saved team), `services/s7/preview.py`, `tests/test_team_sheet.py` (new), `tests/test_s7_graphics.py` (one more preview picture). Second step: `services/team_sheet.py` (`set_right`, `website`, `from_form`), `services/stats_hub/web.py`, `club.py` (`run_by`, `sheet`), `owner_news.py` (`_sheet`), `handlers/stats_club.py`, `handlers/stats_bot.py`, `static/statshub/` (`sheet.js` new, `app.js` `HQ.private`, `club.js`, `style.css`), `admin.py` (four `*_team_sheet*` actions), `templates/admin_tournament_detail.html`, `tests/test_team_sheet_hq.py` and `statshub_sheet_ui_test.cjs` (new), `statshub_club_ui_test.cjs`, `test_dynamics_admin_web.py`.
+
+**Traps:** the picker after the toss stays for friendlies, bot matches, drafts and super overs, and in a tournament when Stats HQ is not running and a side has saved nothing. `state["impact_options"]` and `state["squad_reserves"]` are keyed by user id.
+
+**Tests:** each file alone (setup in `CLAUDE.md`). Pass: `test_team_sheet` 35, `test_team_sheet_hq` 11, `test_dynamics_admin_web` 8, `test_stats_club` 15, `test_stats_bot` 16, `test_stats_hub` 18, `test_stats_after_match` 20, `test_stats_commands` 39, `test_stats_two_bots` 18, `test_tournament_rounds_and_sim` 58, `test_tournament_planned_winner` 52, `test_captain_review` 15, `test_match_handover` 14, `test_impact_xi_rules` 19, `test_no_overseas_rule` 25. A baseline of 18 match, Impact, injury and graphics files was taken first; the same failures after, none new. The editor was used in Chromium at 390 and 1200 px (swap, save, reload, second eleven, remove) and the website form at 390 and 1200 px. **Not tried:** real Telegram, the production database.
+
+**Known bugs (pre-existing):** `test_bot_menu_commands` 1 (commands of the main bot without a menu entry; none of them new), and the failures listed in the sections below.
+
+**Exact next step:** pull request #705 to `main` is open, for this and the sections below made on the same branch; the owner merges it. Then deploy the main bot first (it adds the table and the column), then Stats HQ, and play one test match in Telegram.
+
+## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** nothing of the dressing room in the main bot's Mini App; put it in Stats HQ; Stats HQ Mini App in the CMU Season 7 look; team owners get told about their progress in the tournament and about morale, unity, fans and captains. Not merged, no pull request yet.
+
+**Completed**
+1. The block is out of the main bot's Mini App (`templates/webapp.html`, `services/tournament_webapp.py` are as before the feature).
+2. Stats HQ commands `/myclub`, `/spirit`, `/teamnews`.
+3. Private messages to owners after each match, on by default. Switches: `STATS_OWNER_NEWS`, one per tournament on the website, one per person.
+4. Mini App: My club tab, Dressing room on each team page, Dressing rooms under Table, message switch.
+5. The whole Mini App in the Season 7 look; night by default, light in the guide under Display.
+
+**Modified files**
+- `services/tournament_dynamics.py`: `fold_team` returns every step, so the reasons and the chart come from the same sum as the stored figures.
+- New `services/stats_hub/club.py` (figures), `owner_news.py` (messages, who wants them, `website()` for the admin page), `handlers/stats_club.py` (commands).
+- `services/stats_hub/after_match.py`, `views.py` (`rooms`, `room`, `stands`), `web.py` (`POST /api/me/news`, the only address that writes, signed by Telegram), `book.py` and `media.py` (Season 7 colour and logo when none is set), `handlers/stats_bot.py`, `stats_bot.py`.
+- `admin.py` (`set_owner_news`), `templates/admin_tournament_detail.html` (section `owner-news`).
+- `static/statshub/`: new `club.js`, `facets.svg` (drawn by script), `mark.webp` (small copy of `assets/cmu_s7/logo.webp`); `style.css` has the theme at the top; Big Shoulders removed, `static/fonts/sairaextracondensed-extrabold.woff2` added (from `assets/fonts`, Latin only). Two older faults fixed: the big story card without a picture collapsed, and the team page failed when no match had ball-by-ball data.
+- Tests: new `test_stats_club.py` (15) with `statshub_club_ui_test.cjs`; one more in `test_dynamics_admin_web.py`; `test_stats_bot.py`.
+- Docs: `docs/stats-bot.md`, `docs/tournament-dynamics.md`, `BOT_COMMANDS.md`, `render.stats-bot.yaml`.
+
+**Traps:** no new table or column; choices are rows in `stats_hub_notes` (`dm:<telegram id>`, `owners:<tournament id>`), sent messages are rows in `tournament_channel_posts` with kind `hq_owner`. A bot can write only to people who pressed Start in it. The addresses `/t/ID/club/TEAM` and `/t/ID/table/spirit` are linked from messages: keep them. `style.css` may use `{{v}}`, which `web.py` fills in.
+
+**Tests:** each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>.py` (setup in `CLAUDE.md`). Pass: `test_stats_club` 15, `test_stats_bot` 16, `test_stats_hub` 18, `test_stats_after_match` 20, `test_stats_commands` 39, `test_stats_speed` 29, `test_stats_platform` 61, `test_stats_archive` 12, `test_stats_two_bots` 18, `test_stats_reports_bot` 10, `test_stats_hub_evidence` 6, `test_stats_hub_investment` 4, `test_stats_hub_fixture_id` 2, `test_stats_website_command` 2, `test_statstour_fielding` 3, `test_dressing_room` 15, `test_dynamics_admin_web` 7, and the other dynamics files. Screens looked at in Chromium at 360, 390 and 1200 px with a made-up tournament: no script error, nothing wider than the screen. **Not tried:** real Telegram, the production database.
+
+**Known bugs (pre-existing):** `test_stats_fairness` 1 (same on a clean `main`), `test_match_dynamics` 2 (same on a clean worktree), `test_webapp_tournament` 1, `test_live_payload_renders_in_miniapp` (same on the commit before the feature).
+
+**Exact next step:** the owner says whether to open a pull request to `main`. Deploy the main bot first (it adds columns), then Stats HQ, then send the owners the `?start=teamnews` link.
+
+## 2026-12-27 — Morale, unity, captain, reputation and fans that are felt (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** these existed but had no effect and users did not care. Not merged, no pull request yet.
+
+**Found:** a happy team beat an equal unhappy one 48% of the time (1,500 engine matches, +/- 2.5), so nothing was felt. The Mini App was sent the figures but never drew them. Leaving out an injured player cost unity. Good runs, poor runs and comebacks were in the settings but never set. A title was squeezed to the same reputation as a playoff win. A team without a designated captain got no bonus and nobody was told. Captains had nothing to choose.
+
+**Completed**
+1. `Tournament.dynamics_strength` (light, normal, strong), chosen on the website. Existing tournaments stay light, new ones are normal. Values in `tournament_dynamics_config.STRENGTHS`, measured by `tools/dynamics_impact.py`.
+2. `services/dressing_room.py`: message before the toss with a secret team talk (`cl_talk_` buttons), and what moved and why after the match.
+3. Home crowd from fans; reputation speeds up fan growth; the faults above fixed.
+4. Season 7 match-day picture has a Team spirit row; the website panel shows every team. (The main Mini App showed it too; removed at the owner's request, see the Stats HQ section above.)
+
+**Modified files:** `models.py`, `database.py` (new column), `services/tournament_dynamics.py` (`FOLD_VERSION 2`), `tournament_dynamics_config.py`, `ctour_management.py`, `league_season_service.py`, `tournament_webapp.py`, `s7/matchday.py`, `s7/preview.py`, `handlers/challenge.py` (message and button), `handlers/cipl_play.py` (talk into the snapshot, news on the result), `bot.py`, `admin.py`, `templates/admin_tournament_detail.html`, `templates/webapp.html`, `docs/tournament-dynamics.md`, new `tests/test_dressing_room.py`, `tests/test_dynamics_admin_web.py`.
+
+**Traps:** rows recorded as version 1 must keep folding the old way. The captain bonus is fixed on purpose: +1 batsman, +1 bowler, +0.5 all-rounder. Let's Play tournaments get the strength and the news, but not the message before the toss.
+
+**Tests:** `test_dressing_room.py` (15) and the nine dynamics and captain review files pass, each file alone (setup in `CLAUDE.md`). `test_match_dynamics.py` has 2 failures, the same on a clean worktree. 182 related files on the first commit: 42 failures, every one also on a clean worktree of the commit before. After it only the team talk numbers changed (1.0 batting for 0.7 bowling; Attack against Stay calm wins 50.4% +/- 1.4 over 5,000 matches), and `test_dressing_room.py` was run again. The top against the bottom of the scale on Strong wins 81%, so Normal is the one to start with. Mini App and website panel looked at in Chromium at 390 px. **Not tried:** real Telegram, the production database, the new column on PostgreSQL.
+
+**Exact next step:** the owner tries one tournament on Normal, with a captain set for every team. Ideas not built: captains choosing their own on-field captain in chat, agreed match times, tired players playing weaker.
+
+## 2026-12-27 — Match days, daily pictures, injuries and home games (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** a tournament system that fits together: matches day by day, two a day for each team, rounds kept, graphics used, everything from the website. Not merged, no pull request yet.
+
+**Completed**
+1. *Injuries count in matches.* Simulated, hand-entered and imported results now serve a match for the injured; removing a result gives it back. A player hurt mid-match joins the injury list. The timed 1/2/4-hour healing of tired-bowler tournaments is now the option "Gentle" (`injury_gentle`, off). Ladder 1 / 2 / serious 4 where `injury_max_matches` allows (3 below that).
+2. *Fair home games.* Every team hosts within one match of every other; `league_schedule_service.balance_homes` repairs an existing schedule (button on the Match days page; not for Studio tournaments).
+3. *Match days* (`services/match_days.py`, release mode `matchday`, see `docs/match-days.md`): calendar over the rounds, rest days, carry-over, playoffs on their own days, works across Studio stages. Nothing is simulated by itself.
+4. *Website*: `/tournaments/<id>/match-days` (`admin_tournament_match_days`, `_match_day_action`), linked from the studio navigation and the schedule page.
+5. *Pictures* (`services/match_day_card.py`): morning and results card, previewed and sent from the website, posted by the tournament watch. They replace the text recap of each round while they are on.
+6. *Season 7 look* (asked for next): `services/s7/day.py` draws both day pictures for a tournament with the CMU Season 7 graphics; `match_day_card.facts` gathers the figures for either design, and the plain card is the fallback. Both are in the Graphics page preview (`services/s7/preview.py`) and `tools/s7_samples.py`.
+
+**Modified files**
+- `models.py`, `database.py`: `Tournament.injury_gentle`, `match_rounds_per_day`, `match_rest_every`, `match_carry_days`, `match_playoffs_per_day`, `match_day_cards`; `TournamentInjury.served_json`; `TournamentMatch.match_day`, `opens_at`; `TournamentStrictDay.target`; new table `tournament_match_days`.
+- `services/league_schedule_service.py`: `is_round_locked` and `_open_round_filter` read `opens_at`; leaving the mode clears the calendar. `services/tournament_watch.py`: ticks match days instead of round deadlines, `sim_buttons` shared.
+- `services/tournament_strict_days.py`, `tournament_today.py`, `tournament_daily_notices.py`, `tournament_strict_panel.py`: with match days on, a strict day is the match day (`window_for`) and a team owes every match on its last day.
+- `services/tournament_studio.py`: a new stage continues the calendar. `services/league_season_service.py`: the next season goes back to rolling, with a note asking for a start date.
+- `services/injury_service.py`, `tournament_workload.py`, `tournament_service.py`, `scorecard_import.py`: injuries. `services/tournament_recap.py`: `best_player` split out.
+- `handlers/tournament_admin.py`, `tournament_daily_schedule.py`, `tournament_professionalism.py`, `admin.py`, templates, `static/css/admin_tournament.css`, `BOT_COMMANDS.md`.
+- Season 7 look: new `services/s7/day.py`; `services/match_day_card.py` split into `facts` and `render`; `admin.py` serves the picture as PNG or JPEG by its first bytes.
+- Tests: new `test_match_days.py` (26), `test_match_days_website.py` (7), `test_match_days_stages.py` (2), `test_tournament_injury_links.py` (15); `test_workload_fast_recovery.py` now sets `injury_gentle`; `test_s7_graphics.py` counts two more preview pictures (62 pass).
+
+**Traps:** `opens_at` on a match is a copy of its day's time: change days only through `match_days` (`_restamp`). Pausing a tournament does not stop its calendar.
+
+**Tests:** `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file alone, with `pip install "pytest-asyncio<1"`. Baseline first: 217 tournament-related files on a clean worktree, 25 failures. Same files with steps 1 to 3: no failure that is not in that baseline. The 120 affected files run again with the page and the plain cards in: nothing new either. After the Season 7 look: `test_match_days.py`, `test_match_days_website.py` and `test_s7_graphics.py` pass (the 120 were not repeated for it), and playoffs with undecided teams, a team without a logo and a long carry-over list were looked at. Page and cards looked at in Chromium at 390 and 1280 px. On PostgreSQL 16 a database made by the old version was upgraded and a tournament run through opening, results, overdue, reset and delete. **Not tried:** real Telegram, the production database.
+
+**Known bugs (pre-existing, same on the clean worktree):** `test_league_seasons_command` 4, `test_match_summary_delivery` 4, `test_tournament_studio` 2, `test_concussion_substitute` 2, `test_tournament_summary_card` 2, and one each in `test_admin_fixture_delete_and_reset`, `test_bot_menu_commands`, `test_card_identity`, `test_challenge_league_commands`, `test_event_studio`, `test_hitfest`, `test_live_event_gameplay_registration`, `test_super_over_latency`, `test_tournament_injuries`, `test_webapp_tournament`.
+
+**Exact next step:** the owner looks at the branch and asks for a pull request. Deploy the main bot first: it adds the columns that the website and Stats HQ read. Then try one small tournament. Ideas not built: rating penalty for tired players, temporary replacement signings, physio uses.
+
 ## 2026-12-26 — Stats HQ pages with a team chosen (follow-up to #702)
 
 **Asked for:** fix the four findings of the last review of #702, which finished after the merge, in a new pull request. #702 and #703 are merged; #624 is closed (its commits came in with #703).

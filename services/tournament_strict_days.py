@@ -29,6 +29,16 @@ def window(now):
     return local.date().isoformat(), start, start + timedelta(days=1)
 
 
+def window_for(session, tour, now):
+    """This tournament's day: its match day when it has a calendar, else the IST date."""
+    from services import match_days
+    if match_days.enabled(tour):
+        found = match_days.strict_window(session, tour, now)
+        if found:
+            return found
+    return window(now)
+
+
 def human_result(fx):
     return (fx.status == "completed" and not fx.is_simulated
             and fx.match_id is not None and fx.completed_at is not None
@@ -60,13 +70,15 @@ def decision(session, row, now):
         elif fx.status == "completed":
             excused.append(fid)
     return evaluate_day(due_ids=ids, completed_ids=completed, verified_excused_ids=excused,
-                        closed=now >= row.deadline_at)
+                        closed=now >= row.deadline_at, target=getattr(row, "target", None) or 1)
 
 
 def tick(session, tour, now):
     if not enabled(tour) or not tour.is_active or tour.status != "active":
         return []
-    day, start, deadline = window(now)
+    from services import match_days
+    by_day = match_days.enabled(tour)
+    day, start, deadline = window_for(session, tour, now)
     posts = []
     # Close only days that were actually opened. No retroactive obligations.
     past = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, status="pending")
@@ -82,6 +94,10 @@ def tick(session, tour, now):
                 .filter_by(tournament_id=tour.id, day_key=day).first())
     if existing is not None or deadline - now < timedelta(hours=6):
         return posts
+    if by_day and match_days.strict_window(session, tour, now) is None:
+        return posts  # the first match day has not opened
+    # By match day a team owes every match that has no later day left, not just one.
+    owed = match_days.owed_today(session, tour, now) if by_day else None
     from services import league_schedule_service as schedule, tournament_intelligence as intel, tournament_studio
     boundary = schedule.open_round(session, tour.id)
     stage = tournament_studio.active_stage(session, tour.id)
@@ -91,6 +107,8 @@ def tick(session, tour, now):
         TournamentMatch.team1_id.isnot(None), TournamentMatch.team2_id.isnot(None)).all()
     for fx in fixtures:
         if fx.team1_id not in teams or fx.team2_id not in teams:
+            continue
+        if owed is not None and fx.id not in owed:
             continue
         if stage and fx.tournament_stage_id != stage.id:
             continue
@@ -105,6 +123,7 @@ def tick(session, tour, now):
             for team_id, ids in sorted(teams.items()):
                 session.add(TournamentStrictDay(tournament_id=tour.id, team_id=team_id,
                             day_key=day, due_json=json.dumps(sorted(set(ids))),
+                            target=len(set(ids)) if by_day else 1,
                             opened_at=start, deadline_at=deadline,
                             status="pending" if ids else "bye"))
             session.flush()

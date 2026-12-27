@@ -35,7 +35,7 @@
     if (!ov.fixtures.length && !ov.teams.some((x) => x.played)) return [HQ.seasonStrip(t.id), slot, empty("Nothing played yet", "Scores, tables and stats appear here after the first match.", link(T("guide"), { class: "btn" }, "How it works"))];
     return [HQ.seasonStrip(t.id), slot,
       h("p", { class: "note" }, [t.kind_label, `${t.overs} overs a side`, plural(t.teams, "team"), progress].filter(Boolean).join(" · ")),
-      mine.length > 0 && section(mine.length > 1 ? "Your teams" : "Your team", null, h("div", { class: "list" }, mine.map((r) => link(T("team/" + r.team_id), { class: "row" }, crest(HQ.teams[r.team_id]), h("span", { class: "who" }, h("b", null, r.name), h("small", null, r.qual_note || `${r.won} won, ${r.lost} lost`)), h("span", { class: "val" }, h("b", null, HQ.ordinal(r.pos)), h("small", null, `${r.points} pts`)))))),
+      mine.length > 0 && section(mine.length > 1 ? "Your teams" : "Your team", null, h("div", { class: "list" }, mine.map((r) => link(T("club/" + r.team_id), { class: "row" }, crest(HQ.teams[r.team_id]), h("span", { class: "who" }, h("b", null, r.name), h("small", null, r.qual_note ? r.qual_note.replace(r.name + ": ", "").replace(/^./, (c) => c.toUpperCase()) : `${r.won} won, ${r.lost} lost`)), h("span", { class: "val" }, h("b", null, HQ.ordinal(r.pos)), h("small", null, `${r.points} pts`)))))),
       stories.length > 0 && section(t.status === "completed" ? "The story of the season" : "The story so far", null, h("div", { class: "facts" }, stories.map((x, i) => fact(x, i === 0)))),
       h("div", { class: "cols even" },
         h("div", null,
@@ -69,8 +69,9 @@
   pages.table = async (route, ov) => {
     const t = ov.tournament, view = route.args[0] || "", mine = new Set((HQ.mine || []).map((m) => m.id));
     const knock = ov.fixtures.map(fixture).filter((f) => f.stage && f.stage !== "league" && f.stage !== "group");
-    const raced = ov.race && ov.race.rounds.length > 1;
-    const bar = segments([[T("table"), "Standings", ""], raced && [T("table/race"), "Race", "race"], [T("table/nrr"), "Net run rate", "nrr"], (knock.length || t.qualify) && [T("table/playoffs"), "Playoffs", "playoffs"]].filter(Boolean), view, "Table views");
+    const raced = ov.race && ov.race.rounds.length > 1, rooms = (ov.rooms || []).length > 0;
+    const bar = segments([[T("table"), "Standings", ""], raced && [T("table/race"), "Race", "race"], rooms && [T("table/spirit"), "Dressing rooms", "spirit"], [T("table/nrr"), "Net run rate", "nrr"], (knock.length || t.qualify) && [T("table/playoffs"), "Playoffs", "playoffs"]].filter(Boolean), view, "Table views");
+    if (view === "spirit" && rooms) return [bar, HQ.club.rooms(ov)];
     if (!ov.table.length) return [bar, empty("No table yet", "It fills in as league matches are played.")];
     if (view === "race" && raced) return [bar, raceView(ov)];
     if (view === "nrr") {
@@ -172,7 +173,7 @@
     if (view === "calculator") return [bar, calculator(ov)];
     if (view === "terms") return [bar, h("div", { class: "panel guide" }, h("dl", null, TERMS.map(([a, b]) => h("div", null, h("dt", null, a), h("dd", null, b)))))];
     if (view === "bot") return [bar, note("Send these to the main CricMaster Ultra bot, in the tournament's group."), h("div", { class: "list", style: { "margin-top": "12px" } }, g.commands.map((c) => h("div", { class: "row" }, h("code", null, c.cmd), h("span", null, c.text))))];
-    const pts = g.points, theme = HQ.store.get("theme") || "auto";
+    const pts = g.points, theme = HQ.store.get("theme") || "dark";
     const first = q("How the league works", h("p", null, g.layout, ` Matches are ${g.overs} overs a side.`), h("p", null, `A win is worth ${plural(pts.win, "point")}, a tie ${pts.tie}, no result ${pts.nr} and a loss ${pts.loss}.`)); first.open = true;
     return [bar, h("div", { class: "guide" }, first,
       q("How the table is ordered", h("p", null, g.tiebreak ? `${g.tiebreak}, in that order.` : "Points, then net run rate."), h("p", null, link(T("guide/calculator"), { class: "more" }, "Work out a net run rate", icon("right")))),
@@ -182,7 +183,7 @@
       q("Who counts on the leaderboards", h("p", null, `Strike rates need ${g.min_bat} balls faced. Economy rates need ${g.min_bowl} balls bowled. Other lists have no minimum.`)),
       q("How MVP points are earned", grid([["For", (r) => r[0]], ["Points", (r) => r[1]]], [["Each run", 1], ["Each four", "+" + m.four], ["Each six", "+" + m.six], ["Reaching 50", "+" + m.fifty], ["Reaching 100", "+" + m.hundred], ["Fast scoring", `up to +${m.sr[1]}`], ["Each wicket", m.wicket], ["Three wickets", "+" + m.three], ["Five wickets", "+" + m.five], [`Economy under ${m.economy.toFixed(1)}`, "+2 an over for each run saved"], [`Economy over ${m.economy.toFixed(1)}`, "taken off the same way"], ["Playing in a win", "+" + m.win], ["Player of the Match", "+" + m.potm]])),
       q("Where these figures come from", h("p", null, "Every figure is worked out from saved match scorecards, and updates a few seconds after a match ends. Over-by-over charts, phases and head-to-heads need the ball-by-ball record, which older or simulated matches may not have.")),
-      q("Display", h("p", { style: { "margin-bottom": "8px" } }, "Colours"), choice([["auto", HQ.tg ? "Match Telegram" : "Match my device"], ["dark", "Dark"], ["light", "Light"]], theme, HQ.setTheme, "Colours"), h("p", null)))];
+      q("Display", h("p", { style: { "margin-bottom": "8px" } }, "Colours"), choice([["dark", "Night"], ["light", "Ice"], ["auto", HQ.tg ? "Match Telegram" : "Match my device"]], theme, HQ.setTheme, "Colours"), h("p", null)))];
   };
   function calculator(ov) {
     const full = ov.tournament.overs, val = { f: 160, fo: String(full), a: 150, ao: String(full), fout: false, aout: false }, out = h("div", { "aria-live": "polite" });

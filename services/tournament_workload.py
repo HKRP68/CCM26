@@ -47,7 +47,10 @@ class Profile:
         rest = 1.20 if h < .5 else 1.15 if h < 1 else 1.05 if h < 2 else 1
         condition = (1.9 if self.fitness < 65 else 1.5 if self.fitness < 80
                      else 1.25 if self.fitness < 90 else 1.1 if self.fitness < 95 else 1)
-        return rest * condition
+        # A day's bowling still tells in the next match, however long the break:
+        # a full four-over spell (48) adds a quarter, two or more add a half.
+        day = 1 + min(.5, self.load_24h / 48 * .25)
+        return rest * condition * day
 
     @property
     def rating_penalty(self):
@@ -84,11 +87,15 @@ def weighted_load(line, profiles):
     return load(line) * profiles.get(number(line.get("roster_id")), Profile()).multiplier
 
 
-def adjusted_chance(base, lines, profiles):
+# What a completely fresh team rolls at, as a share of the configured chance.
+FRESH_SHARE, GENTLE_SHARE = .75, .35
+
+
+def adjusted_chance(base, lines, profiles, share=GENTLE_SHARE):
     """One team roll, weighted only by players doing work in this fixture.
 
     Workload mode uses the configured chance as a reference: a fresh XI
-    receives 35% of it, and sustained overload can increase that risk.
+    receives ``share`` of it, and sustained overload can increase that risk.
     Explicit 0 and 100 remain off/forced (useful for controlled tests).
     Ordinary settings never exceed the configured reference or 18%, whichever
     is greater, and low positive settings retain a nonzero chance.
@@ -99,7 +106,7 @@ def adjusted_chance(base, lines, profiles):
     total = sum(load(line) for line in lines)
     multiplier = (sum(weighted_load(line, profiles) for line in lines) / total
                   if total else 1)
-    return min(max(18, base), max(1, round(base * .35 * multiplier)))
+    return min(max(18, base), max(1, round(base * share * multiplier)))
 
 
 def previous_profiles(session, tour, team, current):

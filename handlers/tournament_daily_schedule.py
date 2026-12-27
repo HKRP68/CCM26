@@ -21,7 +21,7 @@ def _load(args):
         now = datetime.utcnow()
         entries = notices.snapshot(session, tour, now)
         title = f"📅 {tour.name} · DAILY MATCHDAY SCHEDULE"
-        lines = [daily.window(now)[0]+" · IST", *notices.current_deadline_lines(session,tour,now)]
+        lines = [daily.window_for(session, tour, now)[0]+" · IST", *notices.current_deadline_lines(session,tour,now)]
         if not entries:
             lines.append("No recorded matchday yet.")
         blocks = [R.heading(title,size=2), *[R.paragraph(line) for line in lines]]
@@ -53,7 +53,8 @@ def _load(args):
                     html.append(f"{escape(label)} · {escape(team)} vs {escape(rival)} · {escape(status)}")
                 table = R.table(rows,bordered=True,compact=True)
                 blocks.append(R.details(f"Eligible fixtures {offset+1}–{offset+len(group)}",[table],is_open=offset==0))
-        footer = f"Any one eligible match fulfils the daily target. /cttoday #{tour.id} for your team."
+        many = any(data.get("by_day") for _, _, data in entries)
+        footer = ("Each team must play every match its target counts." if many else "Any one eligible match fulfils the daily target.") + f" /cttoday #{tour.id} for your team."
         blocks.append(R.footer(footer))
         html.append(escape(footer))
         return blocks,"\n".join(html)

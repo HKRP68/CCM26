@@ -958,6 +958,13 @@ def record_import(session, plan):
             raise ValueError("The scorecard must belong to the active stage.")
         if fixture.status != "scheduled" and not scheduler._replay_allowed(session, fixture):
             raise ValueError("The fixture changed after the import preview. Review the current result.")
+    else:
+        # A simulation may have been recorded since: then it is replaced, not counted twice.
+        session.flush()
+        session.query(Tournament).filter_by(id=fixture.tournament_id).with_for_update().first()
+        session.refresh(fixture)
+        if fixture.status == "completed" and not fixture.is_simulated:
+            raise ValueError("The fixture changed after the import preview. Review the current result.")
     first, second = plan["innings"]
     if plan["swap_sides"]:
         fixture.team1_id, fixture.team2_id = first["team"].id, second["team"].id
@@ -984,6 +991,8 @@ def record_import(session, plan):
 
     session.flush()
     tournament_service.recompute_tournament(session, fixture.tournament_id)
+    from services import injury_service
+    injury_service.serve_fixture(session, tour, fixture)
 
     # A knockout fixture still has to move its winner into the next round — the
     # standings rebuild only looks at league stages.

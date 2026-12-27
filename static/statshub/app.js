@@ -6,7 +6,8 @@
   const TABS = [["", "Home", "home"], ["table", "Table", "table"], ["matches", "Matches", "matches"], ["stats", "Stats", "stats"], ["media", "Media", "media"]];
   /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
   const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
-  const OWNER = { m: "matches", p: "stats", team: "table", guide: "" };
+  const CLUB = ["club", "My club", "shield"];
+  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
   let home = null, depth = 0, turn = 0, timer = 0, touched = false, redraw = 0, early = 0, gone = false;
@@ -116,15 +117,19 @@
       h("button", { type: "button", class: "pick", onclick: picker, disabled: !home || !home.tournaments.length, "aria-label": t || league ? `${name}. Change league or tournament` : "Stats HQ" }, h("b", null, name), many ? icon("down") : null),
       h("button", { type: "button", class: "tool", "aria-label": "Search", onclick: search }, icon("search")),
       HQ.tid && link(T("guide"), { class: "tool", "aria-label": "Help" }, icon("help"))));
-    const now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name;
     if (league) {
       const at = r.args[0] === "player" ? "players" : r.args[0] === "captains" || r.args[0] === "versus" ? "teams" : ["explore", "records", "grounds", "ground", "download"].includes(r.args[0]) ? "stats" : r.args[0] === "matches" || r.args[0] === "trades" ? "seasons" : r.args[0] || "", list = LEAGUE_TABS.filter(([k]) => league.series || k !== "teams");
       tabs.replaceChildren(...list.map(([key, text, ic]) => link(`/l/${r.scope}/${r.season}${key ? "/" + key : ""}`, { class: "tab" + (key === at ? " on" : ""), "aria-current": key === at ? "page" : null }, icon(ic), text)));
       tabs.style.gridTemplateColumns = `repeat(${list.length},1fr)`; tabs.hidden = false;
       return;
     }
-    tabs.style.gridTemplateColumns = "";
-    tabs.replaceChildren(...(HQ.tid ? TABS.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
+    row();
+  }
+  function row() {
+    /* Someone who runs a team here has their club beside the start page. */
+    const r = HQ.route, now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name, own = (HQ.mine || []).some((m) => m.t === HQ.tid), list = own ? [TABS[0], CLUB, ...TABS.slice(1)] : TABS;
+    tabs.style.gridTemplateColumns = own ? `repeat(${list.length},1fr)` : "";
+    tabs.replaceChildren(...(HQ.tid ? list.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
     tabs.hidden = !HQ.tid;
   }
 
@@ -226,14 +231,27 @@
     const done = document.execCommand && document.execCommand("copy"); field.remove();
     toast(done ? said : text);
   };
+  HQ.toast = (text) => toast(text);
+  /* This app writes two things: whether the bot may send you news about your team, and that team. */
+  HQ.choose = async (value) => (await HQ.private("/api/me/news?to=" + value, {})).news;
+  /* Only for the person who asks, so never kept. With a body it is saved. */
+  HQ.private = async (path, body) => {
+    const headers = { Authorization: "tma " + HQ.initData }; if (body) headers["Content-Type"] = "application/json";
+    let answer;
+    try { answer = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers }); }
+    catch (e) { throw new Error("No connection. Check your internet and try again."); }
+    const data = await answer.json().catch(() => ({}));
+    if (!answer.ok) throw Object.assign(new Error(data.message || "That didn't work. Try again shortly."), { status: answer.status });
+    return data;
+  };
   function toast(text) { const box = h("div", { class: "tip", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, text); document.body.append(box); setTimeout(() => box.remove(), 2200); }
 
   /* ── Colours and Telegram ──────────────────────────────────────── */
   function paint() {
-    const kept = store.get("theme"), tg = HQ.tg, scheme = kept === "dark" || kept === "light" ? kept : tg ? tg.colorScheme : hashScheme() || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    const kept = store.get("theme"), tg = HQ.tg, scheme = kept !== "auto" ? kept || "dark" : tg ? tg.colorScheme : hashScheme() || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
     document.documentElement.dataset.theme = scheme === "light" ? "light" : "dark";
-    document.querySelector('meta[name="theme-color"]').content = "#12332a";
-    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.1")) { try { tg.setHeaderColor(tg.isVersionAtLeast("6.9") ? "#12332a" : "secondary_bg_color"); tg.setBackgroundColor(scheme === "light" ? "#edf1ec" : "#0b1511"); } catch (e) { /* older app */ } }
+    document.querySelector('meta[name="theme-color"]').content = "#020320";
+    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.1")) { try { tg.setHeaderColor(tg.isVersionAtLeast("6.9") ? "#0068de" : "secondary_bg_color"); tg.setBackgroundColor(scheme === "light" ? "#dcebfa" : "#020320"); } catch (e) { /* older app */ } }
   }
   /* Telegram puts its colours in the address, so the first paint is right. */
   function hashScheme() { try { const c = JSON.parse(launch.get("tgWebAppThemeParams") || "null"); return c && c.bg_color ? (HQ.inkOn(c.bg_color) === "#fff" ? "dark" : "light") : null; } catch (e) { return null; } }
@@ -262,6 +280,6 @@
   paint();
   history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
   render(first());
-  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; if (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40) render(HQ.route.path, 0, true); }).catch(() => {});
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; HQ.news = me.news; if (["club", "xi"].includes(HQ.route.name) || (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40)) render(HQ.route.path, 0, true); else if (HQ.route.name !== "league") row(); }).catch(() => { HQ.mine = HQ.mine || []; });
   if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
 })();

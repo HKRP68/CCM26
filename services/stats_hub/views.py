@@ -193,6 +193,9 @@ def overview(session, tour):
     head = base["tournament"]
     head["live"] = bool(tour.is_active and tour.status == "active")
     head["season"] = tour.league_name
+    from models import TournamentTeam
+    from services.stats_hub import club
+    base["rooms"] = club.rooms(session, tour, session.query(TournamentTeam).filter_by(tournament_id=tour.id).all())
     base.update(race=race(tour, book), trends=trends(book), honours=honours(session, tour),
                 stories=stories(book, head), leaders=leaders(book), updated=int(book.built))
     return base
@@ -569,7 +572,12 @@ def team(session, tour, team_id):
         roster = [dict(_player(p), ovr=p.get("ovr"), overseas=False, m=p["m"], r=p["r"], w=p["w"])
                   for p in sorted(mine, key=lambda p: -p["mvp"])]
     name = norm(side["name"])
+    from models import TournamentTeam
+    from services.stats_hub import club
+    entry = session.get(TournamentTeam, team_id)
+    stands = club.progress(session, tour, entry)
     return dict(
+        room=club.room(session, tour, entry), stands={k: stands[k] for k in ("place", "of", "group", "points", "need", "mark", "left")},
         team=dict(_side(side), manager=side["manager"], stadium=side["stadium"]),
         record=_record(games, side), batting_first=_record(first, side), chasing=_record(second, side),
         form=[dict(res=B.outcome(m, side), match=m.id) for m in games[-8:]],

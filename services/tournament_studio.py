@@ -593,21 +593,27 @@ def publish(session, tid, position, *, actor=None, manual_ids=None, expected_rev
     stage.config = dict(stage.config, points=inherited_points,
                         tiebreak=stage.config.get("tiebreak") or tour.tiebreak or "nrr_wins_h2h")
     stage.state = "active"
-    scheduler.clear_phased_release(tour)
-    tour.round_deadline_at = None
+    from services import match_days
+    by_day = match_days.enabled(tour)  # the calendar simply goes on into this stage
+    if not by_day:
+        scheduler.clear_phased_release(tour)
+        tour.round_deadline_at = None
     tour.schedule_generated = True
     tour.knockout_generated = fmt in BRACKET_FORMATS
     tour.fixture_open_through = 0
     tour.fixture_next_release_at = None
     tour.fixtures_all_at_once = False
-    tour.fixture_release_mode = "rolling"
+    tour.fixture_release_mode = scheduler.MATCHDAY if by_day else "rolling"
     tour.round_tracked = 0
     tour.recap_round = 0
     session.flush()
-    scheduler.configure_release(session, tour, stage.config.get("release_mode", "rolling"),
-                                stage.config.get("batch_size", 1), stage.config.get("batch_hours", 48))
-    from services import tournament_watch
-    tournament_watch.set_round_hours(session, tour, stage.config.get("deadline_hours"))
+    if by_day:
+        match_days.sync(session, tour)
+    else:
+        scheduler.configure_release(session, tour, stage.config.get("release_mode", "rolling"),
+                                    stage.config.get("batch_size", 1), stage.config.get("batch_hours", 48))
+        from services import tournament_watch
+        tournament_watch.set_round_hours(session, tour, stage.config.get("deadline_hours"))
     _event(session, stage, "published", qualified=ids, starting_points=bonuses, actor=actor,
            manual=manual_ids is not None, revision=stage.source_revision)
     for future in stages(session, tid):
@@ -922,9 +928,10 @@ def prepare_result_reset(session, fixture):
     tour.knockout_generated = stage.config["format"] in BRACKET_FORMATS
     tour.fixture_open_through = fixture.round_no
     tour.fixture_next_release_at = None
-    tour.fixtures_all_at_once = stage.config.get("release_mode") == "all"
-    tour.fixture_release_mode = stage.config.get("release_mode", "rolling")
-    tour.fixture_round_window = stage.config.get("batch_size", 1)
+    if tour.fixture_release_mode != "matchday":
+        tour.fixtures_all_at_once = stage.config.get("release_mode") == "all"
+        tour.fixture_release_mode = stage.config.get("release_mode", "rolling")
+        tour.fixture_round_window = stage.config.get("batch_size", 1)
     _event(session, stage, "result reset", fixture_id=fixture.id)
 
 

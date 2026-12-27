@@ -10752,6 +10752,22 @@ def _tg_send_batch_async(messages, label="broadcast"):
     return len(queued)
 
 
+def _tg_send_photo_now(payload, photo_bytes, filename="photo.png"):
+    """Send a picture and wait for Telegram's answer. True when it arrived."""
+    import os as _os
+    token = _os.getenv("BOT_TOKEN", "").strip()
+    if not token or not photo_bytes:
+        return False
+    try:
+        import requests as _rq
+        answer = _rq.post(f"https://api.telegram.org/bot{token}/sendPhoto", data=payload,
+                          files={"photo": (filename, photo_bytes, "image/png")}, timeout=20)
+        return bool(answer.json().get("ok"))
+    except Exception as exc:
+        logger.warning("tg sendPhoto failed (%s)", type(exc).__name__)     # the address has the token in it
+        return False
+
+
 def _tg_send_photo_async(payload, photo_bytes, filename="match_summary.png"):
     """Fire a Telegram sendPhoto in a daemon thread so result cards do not
     block Mini App requests."""
@@ -16519,6 +16535,10 @@ def _int_form(name, default=0):
 def _save_tournament_fixture_release(db, tour):
     from services import league_schedule_service as release
     mode = request.form.get("fixture_release_mode")
+    if mode == release.MATCHDAY:
+        if release.release_mode(tour) != mode:
+            raise ValueError("Turn match days on from the tournament's Match days page.")
+        return  # its settings live on that page
     if mode == "phased":
         release.configure_phased_release(
             db, tour, _int_form("fixture_initial_round_from"), _int_form("fixture_initial_round_to"),
@@ -18532,6 +18552,7 @@ def admin_tournament_detail(tournament_id):
                     t.injuries_enabled = _checked("injuries_enabled")
                     if request.form.get("workload_injuries_present"):
                         t.workload_injuries_enabled = _checked("workload_injuries_enabled")
+                        t.injury_gentle = _checked("injury_gentle")
                     if request.form.get("strict_daily_present"):
                         t.strict_daily_enabled = _checked("strict_daily_enabled")
                     t.injury_chance = max(0, min(100, _int_form(
@@ -18567,7 +18588,7 @@ def admin_tournament_detail(tournament_id):
                         _ta.finalize(db, t)
                     if request.form.get("tiebreak") in ("nrr", "h2h", "nrr_wins_h2h"):
                         t.tiebreak = request.form.get("tiebreak")
-                    if "round_hours" in request.form and t.fixture_release_mode != "phased":
+                    if "round_hours" in request.form and t.fixture_release_mode not in ("phased", "matchday"):
                         from services import tournament_watch as _tw
                         rh = _int_form("round_hours", 0) or 0
                         rh = max(0, min(_tw.MAX_ROUND_HOURS, rh))
@@ -18623,6 +18644,8 @@ def admin_tournament_detail(tournament_id):
                         db.add(row)
                     row.enabled = _checked("dynamics_master")
                     t.dynamics_enabled = _checked("dynamics_enabled")
+                    if request.form.get("dynamics_strength") in _tdc.STRENGTHS:
+                        t.dynamics_strength = request.form["dynamics_strength"]
                     log_admin(db, "tournament_dynamics", "tournament", t.id, t.name)
                     db.commit()
                     _tdc.invalidate_cache()
@@ -18679,6 +18702,35 @@ def admin_tournament_detail(tournament_id):
                     from services.tournament_channels import set_channels
                     set_channels(t, request.form.get("channels") or "")
                     flash("Channel destinations saved. Add the bot as an admin with permission to post.", "success")
+                elif action in ("switch_team_sheets", "save_team_sheet", "best_team_sheet", "clear_team_sheet"):
+                    from services import team_sheet
+                    here = {"_anchor": "team-sheets"}
+                    team = db.query(TournamentTeam).filter_by(tournament_id=t.id, id=request.form.get("team", type=int)).first()
+                    plan = request.form.get("plan") or team_sheet.MAIN
+                    if action == "switch_team_sheets":
+                        t.team_sheets_enabled = request.form.get("on") == "1"
+                        flash("Teams are now saved before the match." if t.team_sheets_enabled else "Captains pick their Playing XI after the toss again.", "success")
+                    elif team is None:
+                        flash("That team isn't in this tournament.", "error")
+                    else:
+                        try:
+                            if action == "clear_team_sheet":
+                                team_sheet.clear(team.id, plan)
+                            elif action == "best_team_sheet":
+                                team_sheet.save_best(db, t, team, plan)
+                            else:
+                                team_sheet.save(db, t, team, *team_sheet.from_form(request.form), plan=plan)
+                            flash(f"✅ {team.name}: " + ("removed." if action == "clear_team_sheet" else "team saved."), "success")
+                        except team_sheet.Refused as no:
+                            flash(f"{team.name}: not saved. {no}", "error")
+                            here.update(sheet=team.id, plan=plan)
+                    log_admin(db, action, "tournament", t.id, team.name if team else t.name)
+                    db.commit()
+                    return redirect(url_for("admin_tournament_detail", tournament_id=t.id, **here))
+                elif action == "set_owner_news":
+                    from services.stats_hub import owner_news
+                    owner_news.switch_tournament(t.id, request.form.get("on") == "1")
+                    flash("Stats HQ " + ("writes to team owners after each match." if request.form.get("on") == "1" else "no longer writes to team owners of this tournament."), "success")
                 elif action == "retry_channel_posts":
                     from models import TournamentChannelPost
                     db.query(TournamentChannelPost).filter_by(tournament_id=t.id, status='pending').update(
@@ -19420,6 +19472,8 @@ def admin_tournament_detail(tournament_id):
         from services import tournament_match_settings as _match_settings
         from services.knockout_service import qualifier_count
         from services import tournament_channels as _channels
+        from services.stats_hub import owner_news as _owner_news
+        from services import team_sheet as _team_sheet
         from models import TournamentChannelPost, TournamentPrizeCorrection, TournamentPrizeRedistribution
         from sqlalchemy.orm import defer
         prize_splits = {tt.id: _splits.split_settings(db, t, tt) for tt in teams}
@@ -19456,6 +19510,11 @@ def admin_tournament_detail(tournament_id):
         from models import TournamentDynamicsConfig as _TDCrow
         _dynrow = db.query(_TDCrow).order_by(_TDCrow.id).first()
         dynamics_master = bool(_dynrow.enabled) if _dynrow else False
+        dynamics_teams = []
+        if t.dynamics_enabled:
+            from services import dressing_room
+            dynamics_teams = sorted((dressing_room.standing(db, t, team, home=True) for team in
+                                     db.query(TournamentTeam).filter_by(tournament_id=t.id)), key=lambda row: -row["morale"])
         strict_panel = None
         strict_cases = []
         from services import tournament_strict_days as strict_days, tournament_strict_panel as strict_ui
@@ -19470,7 +19529,7 @@ def admin_tournament_detail(tournament_id):
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
                                s7_no_photo=stars_without_photo(db, t),
                                strict_panel=strict_panel, strict_cases=strict_cases,
-                               dynamics_master=dynamics_master,
+                               dynamics_master=dynamics_master, dynamics_teams=dynamics_teams,
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
                                stage_fixtures=stage_fixtures, stage_history=stage_history,
                                team_names={team.id: team.name for team in teams},
@@ -19495,7 +19554,9 @@ def admin_tournament_detail(tournament_id):
                                prize_corrections=prize_corrections,
                                prize_redistributions=prize_redistributions,
                                tour_channels=_channels.channels(t),
-                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
+                               owner_news=_owner_news.website(db, t),
+                               team_sheets=_team_sheet.website(db, t, request.args.get("sheet"), request.args.get("plan")),
+                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind != "hq_owner").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),
                                season_links_auto=not _sa.linked_refs(t),
@@ -20135,7 +20196,7 @@ def admin_tournament_schedule(tournament_id):
                                selected_team=selected_team, round_byes=round_byes,
                                open_round=open_round,
                                round_banner=round_banner,
-                               round_summaries=round_summaries,
+                               round_summaries=round_summaries, now=datetime.utcnow(),
                                tt_map=tt_map, groups=groups, g_map=g_map,
                                rounds=rounds, fixtures=fixtures, knockout=knockout,
                                pitch_types=league_schedule_service.FIXTURE_PITCHES,
@@ -20144,6 +20205,143 @@ def admin_tournament_schedule(tournament_id):
                                return_to="schedule")
     finally:
         db.close()
+
+
+def _match_day_action(db, t, action):
+    """One button of the Match days page. Returns what to tell the admin."""
+    from services import league_schedule_service, match_days
+    from utils.tournament_time import format_ist
+    if action == "save":
+        raw = (request.form.get("start") or "").strip()
+        try:
+            start = _ist_input_to_utc(raw) if raw else None
+        except ValueError:
+            raise ValueError("Enter a valid date and time.") from None
+        was = match_days.enabled(t)
+        match_days.configure(
+            db, t, start, rounds_per_day=request.form.get("rounds_per_day"),
+            rest_every=request.form.get("rest_every"), carry_days=request.form.get("carry_days"),
+            playoffs_per_day=request.form.get("playoffs_per_day"), cards=_checked("cards"))
+        if "injury_max_matches" in request.form:
+            t.injury_max_matches = max(1, min(5, _int_form("injury_max_matches", 4)))
+        return "Match days saved." if was else "Match days are on. The calendar is ready."
+    if action == "balance_homes":
+        changed = league_schedule_service.balance_homes(db, t.id)
+        return f"Home sides changed in {changed} matches." if changed else "Home matches are already as even as the unplayed matches allow."
+    if not match_days.enabled(t):
+        raise ValueError("Match days are off.")
+    if action == "off":
+        match_days.clear(db, t)
+        return "Match days are off. The tournament goes on round by round."
+    if action == "postpone":
+        hours = _int_form("hours")
+        match_days.postpone(db, t, hours)
+        return f"Today's end and every later day moved by {hours} hours."
+    if action == "open_next":
+        return f"Day {match_days.open_next(db, t).day_no} is open."
+    if action == "move":
+        fx = match_days.move(db, t, _int_form("fixture_id"), _int_form("day_no"))
+        return f"Match {fx.match_no} moved to Day {fx.match_day}, open from {format_ist(fx.opens_at)}."
+    if action == "post":
+        day = db.get(match_days.Day, (t.id, _int_form("day_no")))
+        kind = "close" if request.form.get("kind") == "close" else "open"
+        if day is None or not t.announce_chat_id:
+            raise ValueError("Set the tournament's group first." if day else "That day does not exist.")
+        now = datetime.utcnow()
+        post = (match_days.closing_post if kind == "close" else match_days.opening_post)(db, t, day, now)
+        payload = {"chat_id": t.announce_chat_id, "parse_mode": "HTML"}
+        # Marked as posted only when Telegram has it; otherwise the bot still posts it.
+        if not (_tg_send_photo_now({**payload, "caption": post.text}, post.photo, filename="match_day.png") if post.photo
+                else (_tg_call("sendMessage", json_body={**payload, "text": post.text}, timeout=12) or {}).get("ok")):
+            raise ValueError("Telegram did not take the message. Check that the bot is in the group, then try again.")
+        if kind == "close":
+            day.closed_posted_at = day.closed_posted_at or now
+        elif day.opens_at <= now:
+            day.opened_posted_at = day.opened_posted_at or now
+        return f"Day {day.day_no} sent to the tournament group."
+    raise ValueError("Unknown action.")
+
+
+@app.route("/tournaments/<int:tournament_id>/match-days", methods=["GET", "POST"])
+@login_required
+def admin_tournament_match_days(tournament_id):
+    """The tournament's calendar: which rounds are played on which day."""
+    from services import match_days
+    db = get_session()
+    try:
+        t = _get_tournament_or_404(db, tournament_id)
+        if not t:
+            return redirect(url_for("admin_tournaments_list"))
+        if request.method == "POST":
+            action = request.form.get("action") or ""
+            try:
+                told = _match_day_action(db, t, action)
+                log_admin(db, f"tournament_match_days_{action}"[:50], "tournament", t.id, t.name, told)
+                db.commit()
+                flash(told, "success")
+            except ValueError as exc:
+                db.rollback()
+                flash(str(exc), "error")
+            except Exception:
+                db.rollback()
+                logger.exception("match days action failed")
+                flash("That did not work, and nothing was changed.", "error")
+            return redirect(url_for("admin_tournament_match_days", tournament_id=tournament_id))
+        now = datetime.utcnow()
+        on = match_days.enabled(t)
+        rows = match_days.days(db, t) if on else []
+        today = match_days.current(rows, now)
+        fixtures = match_days.fixtures(db, t)
+        teams = {tt.id: tt for tt in db.query(TournamentTeam).filter_by(tournament_id=t.id)}
+        by_day, homes = {}, {tid: 0 for tid in teams}
+        for fx in fixtures:
+            by_day.setdefault(fx.match_day, []).append(fx)
+            if fx.home_team_id in homes and not match_days._is_playoff(fx):
+                homes[fx.home_team_id] += 1
+        calendar = []
+        for d in rows:
+            matches = by_day.get(d.day_no, [])
+            calendar.append(dict(day=d, matches=matches, rounds=match_days._rounds_text(matches),
+                                 played=sum(f.status == "completed" for f in matches),
+                                 state="today" if d is today and d.closes_at > now else
+                                 "over" if d.closes_at <= now else "coming"))
+        # While it runs the form asks for the next day's opening; before that, for the first.
+        upcoming = next((d for d in rows if d.opens_at > now), None)
+        if upcoming is not None:
+            start = upcoming.opens_at
+        else:
+            start = rows[-1].closes_at if rows else None
+            while start is not None and start <= now:
+                start += match_days.DAY
+        return render_template(
+            "admin_tournament_match_days.html", t=t, on=on, calendar=calendar, today=today,
+            running=today is not None, start=start, upcoming=upcoming, teams=teams, homes=homes,
+            can_balance=not any(f.tournament_stage_id for f in fixtures),
+            has_fixtures=any(f.status == "scheduled" for f in fixtures),
+            unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
+            open_days=[d for d in rows if d.closes_at > now],
+            banner=match_days.banner(db, t, now) if on else "")
+    finally:
+        db.close()
+
+
+@app.route("/tournaments/<int:tournament_id>/match-days/<int:day_no>/<kind>.png")
+@login_required
+def admin_tournament_match_day_card(tournament_id, day_no, kind):
+    """The day's picture, exactly as the group gets it."""
+    from services import match_day_card, match_days
+    if kind not in ("open", "close"):
+        abort(404)
+    with get_session() as db:
+        t = db.get(Tournament, tournament_id)
+        day = db.get(match_days.Day, (tournament_id, day_no)) if t else None
+        if day is None:
+            abort(404)
+        png = match_day_card.render(db, t, day, kind)
+    if not png:
+        return "The picture could not be drawn.", 503
+    kind = "image/png" if png.startswith(b"\x89PNG") else "image/jpeg"
+    return png, 200, {"Content-Type": kind, "Cache-Control": "private, no-store"}
 
 
 @app.route("/tournaments/<int:tournament_id>/points", methods=["POST"])

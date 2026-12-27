@@ -36,6 +36,7 @@ _current_button_owner: contextvars.ContextVar[Optional[int]] = contextvars.Conte
 # second participant, and match-control buttons where the match state itself
 # validates whose turn/action it is.
 SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
+    "cl_talk_",  # Team talk: one message for both captains; the handler refuses everybody else.
     "rw26:g:", "rw26:mine",  # Game checks chat, controller and revision. Mine posts a new personal view.
     "hf:",  # HitFest validates active batter/creator and revision in its own handler.
     "hxt:",  # HitSix validates chat, sequence, role and invite recipient.

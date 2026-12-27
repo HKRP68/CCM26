@@ -843,6 +843,10 @@ def build_bench_from_draft(session, draft, side):
             hurt = _injured_ids_for_draft(session, draft, team_id)
             if hurt:
                 bench = [r for r in bench if int(r.id) not in hurt]
+        # A named team brings on one of its listed options, nobody else.
+        if selection.get("impact_ids") is not None:
+            by_id = {int(r.id): r for r in bench}
+            bench = [by_id[i] for i in selection["impact_ids"] if i in by_id]
         return [cipl_match.cp_to_player_dict(cp) for cp in bench]
     except Exception:
         logger.exception("cipl: could not build the Impact Player bench for %s", side)
@@ -1832,10 +1836,10 @@ def toss_reveal_text(coin, call, winner_tg, winner_name, *, vs_bot=False, decisi
     return text + f".\n\n🏆 {winner} won the toss. Choose:"
 
 
-def toss_elected_text(winner_tg, winner_name, decision, *, standalone=False):
+def toss_elected_text(winner_tg, winner_name, decision, *, standalone=False, named=False):
     selection = "3 batters and 2 bowlers" if standalone else "Playing XIs"
     return (f"✅ {_mention(winner_tg, html.escape(winner_name or 'Winner'))} won the toss and elected to "
-            f"<b>{decision.upper()}</b> first.\n\nNow pick your {selection} below 👇")
+            f"<b>{decision.upper()}</b> first.\n\n" + ("The Playing XIs are below 👇" if named else f"Now pick your {selection} below 👇"))
 
 
 async def cipl_toss_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1863,7 +1867,8 @@ async def cipl_toss_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     # A duplicate tap must not re-open the XI selection — acknowledge quietly.
     if draft.get("toss_decision"):
-        await q.answer("Toss already decided — pick your Playing XI below 👇")
+        await q.answer("Toss already decided. The Playing XIs are below 👇" if draft.get("named_teams")
+                       else "Toss already decided — pick your Playing XI below 👇")
         return
     winner_tg = draft.get(f"{winner_side}_tg_id")
     if q.from_user.id != winner_tg:
@@ -1875,7 +1880,8 @@ async def cipl_toss_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     winner_name = (draft.get(winner_side) or {}).get("name", "Winner")
     try:
         await q.edit_message_text(
-            toss_elected_text(winner_tg, winner_name, decision, standalone=draft.get("standalone_super_over")),
+            toss_elected_text(winner_tg, winner_name, decision, standalone=draft.get("standalone_super_over"),
+                              named=draft.get("named_teams")),
             parse_mode="HTML")
     except Exception:
         logger.warning("/cipl toss result edit failed for draft %s — "
@@ -2278,7 +2284,8 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         if tournament_id is not None:
             try:
                 from models import Player
-                participants = [*bat_xi, *bowl_xi, *bat_bench, *bowl_bench]
+                spare = [p for s in (draft.get("xi_selections") or {}).values() for p in s.get("spare") or []]
+                participants = [*bat_xi, *bowl_xi, *bat_bench, *bowl_bench, *spare]
                 ids = {p["player_id"] for p in participants if p.get("player_id") is not None}
                 with session.begin_nested():
                     genders = dict(session.query(Player.id, Player.gender).filter(Player.id.in_(ids)).all()) if ids else {}
@@ -2585,6 +2592,17 @@ def _street_match(draft):
         return False
 
 
+def keep_impact_options(state, draft):
+    """Named teams: the Impact Player is one of the listed options. The rest of
+    the squad may only come on for a player who is concussed."""
+    for side in ("host", "target"):
+        named = (draft.get("xi_selections") or {}).get(side) or {}
+        if named.get("impact_ids") is not None:
+            uid = str(draft.get(f"{side}_user_id"))
+            state.setdefault("impact_options", {})[uid] = list(named["impact_ids"])
+            state.setdefault("squad_reserves", {})[uid] = list(named.get("spare") or [])
+
+
 async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                            bat_xi, bowl_xi, bat_team_name, bowl_team_name,
                            pitch_type, bat_team_code="", bowl_team_code="",
@@ -2652,6 +2670,7 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         state["mid_match_injury_chance"] = medical.chance_percent(draft.get("mid_match_injury_chance"))
         state["tournament_team_by_user"] = draft.get("tournament_team_by_user") or {}
         state["reserved_fixture_id"] = draft.get("reserved_fixture_id")
+        keep_impact_options(state, draft)
         # Pin each side's stable ChallengeTeam id onto the match state, keyed by
         # user id, so every scorecard, crest, colour and stat lookup through the
         # match (and on resume/restore) resolves the team by its immutable id
@@ -2705,8 +2724,10 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                 snap = await asyncio.to_thread(
                     tournament_dynamics.prepare_match_snapshot,
                     state["tournament_id"],
-                    [{"challenge_team_id": first_id, "xi": bat_xi},
-                     {"challenge_team_id": second_id, "xi": bowl_xi}],
+                    [{"challenge_team_id": first_id, "xi": bat_xi,
+                      "talk": (draft.get("team_talks") or {}).get(str(bat_user.telegram_id))},
+                     {"challenge_team_id": second_id, "xi": bowl_xi,
+                      "talk": (draft.get("team_talks") or {}).get(str(bowl_user.telegram_id))}],
                     ball_format=ball_format,
                     reserved_fixture_id=state.get("reserved_fixture_id"))
                 if snap:
@@ -7453,6 +7474,14 @@ async def _complete_match(context, mid, state, *, recovery=False):
                                                if injury_news else news)
                     except Exception:
                         logger.warning("Tournament result news failed %s", mid, exc_info=True)
+                    # What the match did to morale, unity and the fans.
+                    try:
+                        from services import dressing_room
+                        spirit = dressing_room.news(getattr(tm, "_spirit_report", None))
+                        if spirit:
+                            injury_news = f"{injury_news}\n\n{spirit}" if injury_news else spirit
+                    except Exception:
+                        logger.warning("Dressing room news failed %s", mid, exc_info=True)
                     # Captain Decision Review teaser (presentation only; built
                     # here inside the session). A no-op when the system is off or
                     # neither side had live human captaincy.

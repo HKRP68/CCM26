@@ -36,7 +36,7 @@
         won && h("span", { class: "league-won" }, h("small", null, `${label(won)} champions`), h("b", null, won.champion))),
         h("div", { class: "strip in" }, l.seasons.map((x) => link(`/l/${l.key}/${x.ref}`, { class: "chip" + (x.live ? " on-now" : "") }, label(x)))));
     };
-    return [h("h1", { class: "sr" }, "Leagues"),
+    return [h("h1", { class: "sr" }, "Leagues"), h("span", { class: "mark" }, h("img", { src: "/assets/mark.webp", alt: "CMU Season 7, the new era", width: 440, height: 189 })),
       live.length > 0 && section("Live now", null, h("div", { class: "list" }, live.map((m) => link(`/t/${m.tournament_id}/m/${m.fixture}`, { class: "row" }, who(`${m.batting_team} ${m.runs}/${m.wickets}`, `v ${m.bowling_team}, ${names[m.tournament_id]}`), h("em", { class: "live" }, "Live"))))),
       section("Leagues", null, h("div", { class: "league-cards" }, leagues.map(card))),
       rest.length > 0 && section("Other tournaments", null, h("div", { class: "list" }, rest.map((t) => link("/t/" + t.id, { class: "row" }, who(t.name, t.champion ? `Won by ${t.champion.name}` : [t.kind_label, t.total ? `${t.played} of ${t.total} played` : null].filter(Boolean).join(", ")), t.live && h("em", { class: "live" }, "On now"), icon("right"))))),

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ t.name }} — Match days{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
+
+{% block content %}
+{% set list_ep = 'admin_lp_tournaments_list' if t.kind == 'letsplay' else 'admin_tournaments_list' %}
+{% set page = url_for('admin_tournament_match_days', tournament_id=t.id) %}
+{% macro start_form(action, ask='') %}<form method="POST" action="{{ page }}"{% if ask %} data-ask="{{ ask }}" onsubmit="return confirm(this.dataset.ask);"{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="{{ action }}">{% endmacro %}
+{% macro name(tid, slot) %}{{ teams[tid].name if tid in teams else slot or 'To be decided' }}{% endmacro %}
+{% set studio_page = 'matchdays' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
+<div class="tour-page">
+  <div class="breadcrumbs">
+    <a href="{{ url_for(list_ep) }}">{{ 'Lets Play Tournaments' if t.kind == 'letsplay' else 'Tournaments' }}</a><span>›</span>
+    <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}">{{ t.name }}</a><span>›</span><span>Match days</span>
+  </div>
+
+  <div class="tournament-hero">
+    <div class="hero-content">
+      <div class="hero-left">
+        <div class="trophy-badge"><i class="fas fa-calendar-day"></i></div>
+        <div class="hero-text">
+          <h1 class="hero-title" style="font-size:1.4rem;">Match days</h1>
+          <div class="hero-meta"><span class="meta-detail">{{ banner if on else 'Off. Rounds open one after another.' }}</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if on and t.status != 'active' %}
+  <section class="section-card md-note"><strong>This tournament is {{ t.status }}.</strong> The calendar keeps its times, but nothing can be played and nothing is posted until the tournament is active.</section>
+  {% endif %}
+  {% if on and t.status == 'active' and not t.announce_chat_id %}
+  <section class="section-card md-note"><strong>No tournament group is set.</strong> The daily pictures have nowhere to go. Matches still open on time.</section>
+  {% endif %}
+
+  <section class="section-card">
+    <h2 class="section-title">{{ 'Settings' if on else 'Play day by day' }}</h2>
+    {% if not on %}<p>Rounds stay as they are. Days decide when they are played: with two rounds a day, every team plays two matches a day against two different teams.</p>{% endif %}
+    {% if not has_fixtures and not on %}
+    <p>Generate the schedule first, then come back here. <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Go to the schedule</a>.</p>
+    {% else %}
+    {{ start_form('save', 'Save and plan the days still to come again? Days that have opened stay as they are.' if running else '') }}
+      <div class="round-release-grid">
+        <div><label for="md-start">{{ 'Next day opens (IST)' if running else 'Day 1 opens (IST)' }}</label>
+          <input id="md-start" type="datetime-local" name="start" value="{{ start|ist_input }}" required></div>
+        <div><label for="md-rounds">Rounds a day</label>
+          <input id="md-rounds" type="number" name="rounds_per_day" min="1" max="10" value="{{ t.match_rounds_per_day }}" required></div>
+        <div><label for="md-carry">Extra days for a missed match</label>
+          <input id="md-carry" type="number" name="carry_days" min="0" max="7" value="{{ t.match_carry_days }}" required></div>
+        <div><label for="md-rest">Rest day after how many days (0 = none)</label>
+          <input id="md-rest" type="number" name="rest_every" min="0" max="30" value="{{ t.match_rest_every }}" required></div>
+        <div><label for="md-playoffs">Playoff matches a day</label>
+          <input id="md-playoffs" type="number" name="playoffs_per_day" min="1" max="8" value="{{ t.match_playoffs_per_day }}" required></div>
+        {% if t.injuries_enabled %}
+        <div><label for="md-injury">Longest injury (matches)</label>
+          <input id="md-injury" type="number" name="injury_max_matches" min="1" max="5" value="{{ (t.injury_max_matches or 3) if on else 4 }}" required></div>
+        {% endif %}
+        <div><label for="md-cards">Daily pictures in the group</label>
+          <select id="md-cards" name="cards"><option value="on" {{ 'selected' if t.match_day_cards }}>On</option><option value="off" {{ 'selected' if not t.match_day_cards }}>Off</option></select></div>
+        <button class="action-btn accent-btn" type="submit">{{ 'Save and plan again' if on else 'Turn on match days' }}</button>
+      </div>
+    </form>
+    <p class="md-small">Each day lasts until the next one opens. A match nobody played can be played for the extra days you allow. After that you decide it: the bot never simulates it by itself.</p>
+    {% endif %}
+  </section>
+
+  {% if on %}
+  <section class="section-card">
+    <h2 class="section-title">Change the calendar</h2>
+    <div class="md-tools">
+      {{ start_form('postpone', "Move today's end and every later day?") }}<label for="md-hours">Give more time (hours)</label><div class="md-pair"><input id="md-hours" type="number" name="hours" min="1" max="1440" value="24" required><button class="action-btn" type="submit">Move all days</button></div></form>
+      {% if upcoming %}{{ start_form('open_next', 'Open Day ' ~ upcoming.day_no ~ ' now?') }}<span class="md-label">Everyone ready early?</span><button class="action-btn" type="submit">Open Day {{ upcoming.day_no }} now</button></form>{% endif %}
+      {{ start_form('off', 'Turn match days off and remove the calendar? Results stay.') }}<span class="md-label">Back to round by round</span><button class="action-btn danger-btn" type="submit">Turn match days off</button></form>
+    </div>
+  </section>
+
+  <section class="section-card">
+    <h2 class="section-title">Calendar</h2>
+    {% if unplaced %}<p>{{ unplaced|length }} new match{{ 'es' if unplaced|length != 1 }} will get a day within two minutes.</p>{% endif %}
+    {% for c in calendar %}
+    <details class="md-day md-{{ c.state }}" {{ 'open' if c.state == 'today' or (not running and loop.first) }}>
+      <summary><strong>Day {{ c.day.day_no }}</strong>
+        <span>{{ 'Catch-up day' if c.day.kind == 'rest' else c.rounds or 'No matches' }}</span>
+        <span class="md-when">{{ c.day.opens_at|ist_short }} to {{ c.day.closes_at|ist_short }}</span>
+        {% if c.matches %}<span class="status-badge {{ 'completed' if c.played == c.matches|length else 'live' if c.state == 'today' else 'scheduled' }}">{{ c.played }}/{{ c.matches|length }} played</span>{% endif %}
+      </summary>
+      {% if c.matches %}
+      <div class="md-cards-row">
+        <a class="action-btn" href="{{ url_for('admin_tournament_match_day_card', tournament_id=t.id, day_no=c.day.day_no, kind='open') }}" target="_blank">See morning picture</a>
+        {% if c.state != 'coming' %}<a class="action-btn" href="{{ url_for('admin_tournament_match_day_card', tournament_id=t.id, day_no=c.day.day_no, kind='close') }}" target="_blank">See results picture</a>{% endif %}
+        {% if t.announce_chat_id %}
+        {{ start_form('post', 'Send this to the tournament group now?') }}<input type="hidden" name="day_no" value="{{ c.day.day_no }}">
+          <select name="kind" aria-label="Picture to send"><option value="open">Morning</option>{% if c.state != 'coming' %}<option value="close">Results</option>{% endif %}</select>
+          <button class="action-btn" type="submit">Send to group</button></form>
+        {% endif %}
+      </div>
+      <ul class="md-list">
+        {% for fx in c.matches %}
+        <li><span class="md-no">M{{ fx.match_no }}</span>
+          <span class="md-match"><strong>{{ name(fx.team1_id, fx.slot1_label) }} vs {{ name(fx.team2_id, fx.slot2_label) }}</strong>
+            <small>{% if fx.stage in ('league', 'group') %}Round {{ fx.round_no }}{% else %}{{ fx.stage|replace('_', ' ')|title }}{% endif %}{% if fx.pitch_type %} · {{ fx.pitch_type }}{% endif %}{% if fx.home_team_id in teams %} · home: {{ teams[fx.home_team_id].name }}{% endif %}{% if fx.status == 'completed' %} · {{ fx.result_text or 'completed' }}{% elif fx.status == 'live' %} · being played{% endif %}</small></span>
+          {% if fx.status == 'scheduled' and open_days|length > 0 %}
+          {{ start_form('move') }}<input type="hidden" name="fixture_id" value="{{ fx.id }}">
+            <select name="day_no" aria-label="New day for match {{ fx.match_no }}">{% for d in open_days %}<option value="{{ d.day_no }}" {{ 'selected' if d.day_no == c.day.day_no }}>Day {{ d.day_no }}</option>{% endfor %}</select>
+            <button class="action-btn" type="submit">Move</button></form>
+          {% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% elif c.day.kind == 'rest' %}<p>No new matches. Earlier matches can still be played.</p>{% endif %}
+    </details>
+    {% endfor %}
+    <p class="md-small">To enter or simulate a result, use <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Fixtures &amp; schedule</a>.</p>
+  </section>
+  {% endif %}
+
+  {% if can_balance and homes and has_fixtures %}
+  <section class="section-card">
+    <h2 class="section-title">Home matches</h2>
+    <p class="md-homes">{% for tid, count in homes.items() %}<span>{{ teams[tid].name }} <strong>{{ count }}</strong></span>{% endfor %}</p>
+    {{ start_form('balance_homes', 'Share the home side of every unplayed league match evenly? Pitches that belong to the home team change with it.') }}<button class="action-btn" type="submit">Balance home matches</button></form>
+  </section>
+  {% endif %}
+</div>
+</div></div>
+{% endblock %}

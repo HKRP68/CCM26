@@ -96,11 +96,12 @@ def fixture_conditions(session, tour, fixture, rng):
     return pitch, venue, conditions
 
 
-def load_xi(session, tour, team):
+def load_xi(session, tour, team, *, bowling_first=False):
     """Select an actual, fit, rule-valid franchise XI, not fabricated players."""
     from models import ChallengePlayer, User, UserTeamLastXI
     from services import tournament_service, xi_rules, injury_service
     from services.bot_xi_builder import build_challenge_bot_xi, legal_challenge_xi
+    from services import team_sheet
     from services.cipl_match import cp_to_player_dict
     if not team.challenge_team_id:
         raise ValueError("Full scorecard simulation currently requires Challenge League squads.")
@@ -116,8 +117,9 @@ def load_xi(session, tour, team):
     args = (*rule.limits, tournament_service.rating_rules(tour), rule.overseas_rule_mode)
     saved = session.query(UserTeamLastXI).filter_by(
         user_tg_id=team.owner_tg_id, team_id=team.challenge_team_id).first()
-    xi = []
-    if saved:
+    sheet = team_sheet.named(session, tour, team, bowling_first=bowling_first)
+    xi = sheet["xi"] if sheet and sheet["how"] == "saved" else []
+    if saved and not xi:
         try:
             ids = [int(x) for x in json.loads(saved.player_ids)]
             if len(set(ids)) == 11 and len(ids) == 11 and all(x in by_id for x in ids):

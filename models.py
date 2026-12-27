@@ -3164,6 +3164,14 @@ class Tournament(Base):
     fixture_initial_round_to = Column(Integer, nullable=True)
     fixture_initial_deadline_at = Column(DateTime, nullable=True)
 
+    # Match days (``fixture_release_mode`` "matchday"): rounds keep their place
+    # in the table, days decide when they are played. See services.match_days.
+    match_rounds_per_day = Column(Integer, default=2, server_default="2", nullable=False)
+    match_rest_every = Column(Integer, default=0, server_default="0", nullable=False)
+    match_carry_days = Column(Integer, default=1, server_default="1", nullable=False)
+    match_playoffs_per_day = Column(Integer, default=1, server_default="1", nullable=False)
+    match_day_cards = Column(Boolean, default=True, server_default=text("true"), nullable=False)
+
     # How the surface for a tournament match is decided:
     #   "host"    – the host picks it during setup (the original behaviour)
     #   "fixture" – each fixture carries its own ``pitch_type``, assigned when
@@ -3203,6 +3211,9 @@ class Tournament(Base):
     # Mid-match medical incidents are independent of post-match layoffs.
     # Percentage per team per match; 0 disables new incidents.
     mid_match_injury_chance = Column(Integer, default=5, server_default="5", nullable=False)
+    # Gentle workload mode: automatic injuries also heal after 1-4 hours and
+    # fresh teams roll at 35% of the chance. Off, layoffs count matches only.
+    injury_gentle = Column(Boolean, default=False, server_default=text("false"), nullable=False)
 
     # ── Round watch: announcements, deadlines, recaps, ceremony ───────────
     # The group the bot posts tournament news into (round recaps, deadline
@@ -3245,6 +3256,13 @@ class Tournament(Base):
     # CommunityConfig must also be on (see services.tournament_dynamics.is_enabled).
     dynamics_enabled = Column(Boolean, default=False, server_default="false",
                               nullable=False)
+    # How strongly morale, unity, the captain and the home crowd are felt in a
+    # match: light | normal | strong (``tournament_dynamics_config.STRENGTHS``).
+    # Tournaments from before the choice stay on light, which is how they were.
+    dynamics_strength = Column(String(10), default="normal", server_default="light", nullable=False)
+    # Teams are named ahead of the match (``services.team_sheet``): nobody picks
+    # an XI after the toss, and the Impact Player comes from five named options.
+    team_sheets_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
 
     activated_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
@@ -3788,6 +3806,10 @@ class TournamentMatch(Base):
     # Schedule ordering / display.
     round_no = Column(Integer, default=0, nullable=False)
     match_no = Column(Integer, default=0, nullable=False)
+    # Match days: which day this is on, and when it opens (UTC, copied from the
+    # day so every fixture query can check the lock on its own).
+    match_day = Column(Integer, nullable=True)
+    opens_at = Column(DateTime, nullable=True)
     # Persist the two league phases; NULL for legacy and other formats.
     league_phase = Column(Integer, nullable=True)
 
@@ -3984,6 +4006,37 @@ class StatsSeasonPlayer(Base):
     season = relationship("StatsSeason", back_populates="players")
 
 
+class TournamentMatchDay(Base):
+    """One day of a tournament's calendar. See ``services.match_days``."""
+    __tablename__ = "tournament_match_days"
+
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
+    day_no = Column(Integer, primary_key=True, autoincrement=False)
+    kind = Column(String(10), default="play", nullable=False)  # play | rest | playoff
+    opens_at = Column(DateTime, nullable=False)
+    closes_at = Column(DateTime, nullable=False)
+    # Each is set once the watch has posted it, so nothing goes out twice.
+    opened_posted_at = Column(DateTime, nullable=True)
+    reminded_at = Column(DateTime, nullable=True)
+    closed_posted_at = Column(DateTime, nullable=True)
+    overdue_posted_at = Column(DateTime, nullable=True)
+
+
+class TournamentTeamSheet(Base):
+    """The Playing XI and the Impact Player options a team has saved ahead of its
+    matches (``services.team_sheet``). ``plan`` is ``main``, or ``bowl`` for a
+    different eleven when the side bowls first. Stats HQ writes these."""
+    __tablename__ = "tournament_team_sheets"
+
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
+    plan = Column(String(8), primary_key=True)
+    #: ChallengePlayer ids; the XI in batting order.
+    xi_json = Column(Text, nullable=False)
+    impact_json = Column(Text, nullable=False, default="[]")
+    saved_by = Column(BigInteger, nullable=True)
+    saved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class TournamentStrictDay(Base):
     """Snapshot of the released daily obligations; no guilt inferred from silence."""
     __tablename__ = "tournament_strict_days"
@@ -3992,6 +4045,8 @@ class TournamentStrictDay(Base):
     team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
     day_key = Column(String(10), primary_key=True)
     due_json = Column(Text, nullable=False)
+    # Matches the team owes that day; above one only with match days.
+    target = Column(Integer, default=1, server_default="1", nullable=False)
     opened_at = Column(DateTime, nullable=False)
     deadline_at = Column(DateTime, nullable=False, index=True)
     status = Column(String(20), default="pending", nullable=False)
@@ -4050,6 +4105,10 @@ class TournamentInjury(Base):
                       nullable=True, index=True)
     tournament_match_id = Column(Integer, ForeignKey("tournament_matches.id", ondelete="SET NULL"),
                                  nullable=True, index=True)
+
+    # Fixture ids this layoff was served in, so removing one of those results
+    # gives the match back. "early" marks a player healed before serving it all.
+    served_json = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     recovered_at = Column(DateTime, nullable=True)

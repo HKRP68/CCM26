@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 BOT_COMMANDS = [
     ("hub", "Open Stats HQ"), ("table", "Points table"), ("live", "Matches being played now"),
     ("fixtures", "Matches still to play"), ("results", "Latest results"), ("leaders", "Top players, or one stat"),
+    ("myclub", "Your team: place, dressing room, next match"), ("spirit", "Morale, unity and captains of every team"),
+    ("teamsheet", "Your Playing XI and Impact options for the next match"),
+    ("teamnews", "Private messages about your team: on or off"),
     ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players, teams or managers side by side"),
     ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
     ("phases", "Best in the powerplay, middle and death"), ("scout", "Best players under a rating"),
@@ -790,6 +793,11 @@ async def start(update, context):
         from handlers.stats_commands import ask
         await ask(update, context, asked.lower(), words)
         return
+    if (context.args or [""])[0] in ("teamnews", "teamsheet"):  # buttons in a group: under a table, and at the toss
+        from handlers import stats_club
+        asked, context.args = context.args[0], []
+        await getattr(stats_club, asked)(update, context)
+        return
     path = path_for((context.args or [""])[0])
     if path:
         await _answer(update, context, lambda session: (opened(session, path), ()))
@@ -797,15 +805,23 @@ async def start(update, context):
     if context.args:
         await update.effective_message.reply_text("That link isn't one of ours. Try /hub or /help.")
         return
-    held = context.chat_data.get("tournament")
+    held, person = context.chat_data.get("tournament"), update.effective_user.id if update.effective_chat.type == "private" and update.effective_user else None
     card = Card("Stats HQ", "/", button="Open Stats HQ")
-    card.text("Points tables, scorecards, every kind of player and team stat, records and pictures from CricMaster Ultra tournaments.")
+    card.text("CricMaster Ultra tournaments in one place: your team's progress and dressing room, points tables, scorecards, stats, records and pictures.")
     card.text("Tap the button for the full thing, or ask here: /table, /live, /leaders, /player, /team. /help lists the rest.")
 
     def build(session):
         tour, _rest = choose(session, "", held)
         if tour:
             card.extra = [("League Seasons", league_path(session, tour))]
+        if person:
+            from services.stats_hub import club, owner_news
+            choice = owner_news.reached(person)
+            own = [(t, team) for t, team in club.mine(session, person) if t.status == "active"]
+            if own:
+                card.text(f"You run {', '.join(team.name for _t, team in own[:4])}. " + (
+                    "I write to you here after each match. /teamnews turns that off." if choice != owner_news.OFF else "Messages about it are off. /teamnews turns them on."))
+                card.extra = [("My club", f"/t/{own[0][0].id}/club/{own[0][1].id}"), *card.extra]
         return card, ()
     await _answer(update, context, build)
 
@@ -834,7 +850,7 @@ def opened(session, path):
     name, value = (parts + ["", ""])[2:4]
     if name == "p" and KEY.fullmatch(value):
         card = player_card(session, tour, value)
-    elif name in ("m", "team") and value.isdigit():
+    elif name in ("m", "team", "club") and value.isdigit():
         card = (match_card if name == "m" else team_card)(session, tour, value)
     elif name == "table":
         card = table_card(session, tour)
@@ -882,6 +898,7 @@ def register(application):
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))
-    from handlers import stats_commands, stats_reports
+    from handlers import stats_club, stats_commands, stats_reports
+    stats_club.register(application)
     stats_reports.register(application)
     stats_commands.register(application)

@@ -1,5 +1,6 @@
 """Two-player challenge mode using the Mini App match flow."""
 
+import asyncio
 import logging
 import random
 import os
@@ -1113,15 +1114,21 @@ async def _send_toss_prompt(context, draft, message_obj):
     caller_tg = caller.get("tg_id") or draft.get(f"{caller_side}_tg_id")
     selection_label = "3 batters and 2 bowlers" if draft.get("standalone_super_over") else "Playing XIs"
     text, _ = toss_prompt_card({**caller, "tg_id": caller_tg}, selection_label=selection_label)
+    keyboard = _toss_call_keyboard(draft_id)
+    # A tournament side is named ahead of the match, so nothing is left to pick.
+    from handlers import named_teams
+    named = await named_teams.before_toss(draft)
+    if named:
+        text = text.partition("\n\n")[0] + "\n\n" + named[0]
+        keyboard = InlineKeyboardMarkup([*keyboard.inline_keyboard, *named[1]])
     try:
         if message_obj is not None:
             sent = await message_obj.reply_text(
-                text, parse_mode="HTML",
-                reply_markup=_toss_call_keyboard(draft_id))
+                text, parse_mode="HTML", reply_markup=keyboard)
         else:
             sent = await context.bot.send_message(
                 draft.get("chat_id"), text, parse_mode="HTML",
-                reply_markup=_toss_call_keyboard(draft_id))
+                reply_markup=keyboard)
         _track_setup_msg(draft, sent)
     except Exception:
         logger.exception("Failed to send challenge toss prompt")
@@ -1129,16 +1136,20 @@ async def _send_toss_prompt(context, draft, message_obj):
 
 
 async def _after_toss_decided(context, draft, draft_id, message_obj, decision):
-    """The toss is settled: record it, then ask both sides for their Playing XI.
+    """The toss is settled: record it, then put both Playing XIs on the match.
 
-    The toss comes BEFORE the XI selection, so each captain knows whether they
-    bat or bowl first while picking. The match itself launches later from the
-    MATCH READY card's Start Match button with the stored decision.
+    In a tournament both sides are already named (``handlers.named_teams``), so
+    the elevens are posted at once. Elsewhere each captain picks now, knowing
+    whether they bat or bowl first. The match launches later from the MATCH
+    READY card's Start Match button with the stored decision.
     """
     draft["toss_decision"] = decision
     if draft.get("standalone_super_over"):
         from handlers.super_over_squad import send_squad_pickers
         await send_squad_pickers(context, draft, message_obj)
+        return
+    from handlers import named_teams
+    if await named_teams.after_toss(context, draft, draft_id, message_obj):
         return
     await _send_challenge_xi_prompt(context, draft, message_obj)
     # Both players now pick their Playing XI — arm the clock on both sides (only
@@ -1166,6 +1177,70 @@ def _toss_summary_html(draft):
             f"{_esc(batting)} bats first.")
 
 
+def _dressing_room(draft):
+    from models import Tournament
+    from services import dressing_room
+    session = get_session()
+    try:
+        tour = session.get(Tournament, int(draft["tournament_id"]))
+        return dressing_room.brief(session, tour, draft.get("host_team"), draft.get("target_team")) if tour else None
+    finally:
+        session.close()
+
+
+def _talk_text(draft):
+    done = [_esc(str((draft.get(side) or {}).get("name") or side.title()))
+            for side in ("host", "target") if str(draft.get(f"{side}_tg_id")) in (draft.get("team_talks") or {})]
+    return draft["dressing_room"] + (f"\n\n✅ {' and '.join(done)} gave a team talk." if done else "")
+
+
+async def _send_dressing_room(context, draft):
+    """Morale, unity, captain and crowd of both sides, with a team talk to pick.
+
+    Never holds up or breaks the toss: any trouble just leaves it out.
+    """
+    if (not draft.get("is_tournament") or not draft.get("tournament_id")
+            or draft.get("standalone_super_over") or draft.get("vs_bot")):
+        return
+    try:
+        made = await asyncio.to_thread(_dressing_room, draft)
+        if not made:
+            return
+        from services.dressing_room import TALKS
+        draft["dressing_room"], draft["team_talks"] = made[0], {}
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(label, callback_data=f"cl_talk_{draft.get('draft_id')}_{key}")
+            for key, (label, _what) in TALKS.items()]]) if made[1] else None
+        sent = await context.bot.send_message(
+            draft.get("chat_id"), _talk_text(draft), parse_mode="HTML", reply_markup=keyboard)
+        _track_setup_msg(draft, sent)
+    except Exception:
+        logger.exception("Dressing room message failed for draft %s", draft.get("draft_id"))
+
+
+async def challenge_talk_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """cl_talk_{draft_id}_{talk}: a captain's secret team talk, changeable until the start."""
+    from services.dressing_room import TALKS
+    query = update.callback_query
+    draft_id, _, key = query.data[len("cl_talk_"):].partition("_")
+    draft = context.bot_data.get(_challenge_team_draft_key(int(draft_id))) if draft_id.isdigit() else None
+    if not draft or key not in TALKS or not draft.get("dressing_room"):
+        await query.answer("The match has started, so it is too late for a team talk.", show_alert=True)
+        return
+    who = str(query.from_user.id)
+    if who not in (str(draft.get("host_tg_id")), str(draft.get("target_tg_id"))):
+        await query.answer("Only the two captains can give a team talk.", show_alert=True)
+        return
+    talks = draft.setdefault("team_talks", {})
+    first, talks[who] = who not in talks, key
+    await query.answer(f"{TALKS[key][0]} it is. You can still change it before the match starts.", show_alert=True)
+    if first:
+        try:
+            await query.edit_message_text(_talk_text(draft), parse_mode="HTML", reply_markup=query.message.reply_markup)
+        except Exception:
+            logger.debug("team talk message not updated", exc_info=True)
+
+
 async def _after_pitch_selected(context, draft, draft_id, message_obj):
     """Everything that follows the surface being settled: bot XI, then the toss.
 
@@ -1189,6 +1264,7 @@ async def _after_pitch_selected(context, draft, draft_id, message_obj):
 
     from services.s7 import matchday
     await matchday.before_toss(context, draft)
+    await _send_dressing_room(context, draft)
     await _send_toss_prompt(context, draft, message_obj)
 
 
@@ -4484,18 +4560,24 @@ async def _finalize_xi_confirm(context, query, draft, draft_id, side, team_name,
     except Exception:
         logger.exception("Failed to confirm challenge XI selection message")
 
-    if _challenge_xi_ready(draft) and not draft.get("match_ready_sent"):
-        draft["match_ready_sent"] = True
-        message_obj = getattr(query, "message", None)
-        if message_obj is not None:
-            try:
-                await R.reply_rich(
-                    message_obj, _challenge_match_ready_blocks(draft),
-                    _challenge_match_ready_text(draft),
-                    reply_markup=_challenge_start_match_keyboard(draft_id),
-                )
-            except Exception:
-                logger.exception("Failed to send challenge match-ready message")
+    if _challenge_xi_ready(draft):
+        await _send_match_ready(draft, draft_id, getattr(query, "message", None))
+
+
+async def _send_match_ready(draft, draft_id, message_obj):
+    """The MATCH READY card with its Start Match button, once."""
+    if draft.get("match_ready_sent"):
+        return
+    draft["match_ready_sent"] = True
+    if message_obj is not None:
+        try:
+            await R.reply_rich(
+                message_obj, _challenge_match_ready_blocks(draft),
+                _challenge_match_ready_text(draft),
+                reply_markup=_challenge_start_match_keyboard(draft_id),
+            )
+        except Exception:
+            logger.exception("Failed to send challenge match-ready message")
 
 
 async def challenge_xi_clear_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4714,6 +4796,10 @@ async def challenge_change_handler(update: Update, context: ContextTypes.DEFAULT
         return
     if draft.get("match_started") or draft.get("match_launched"):
         await message.reply_text("❌ The match has started — you can't change your XI now.")
+        return
+    if draft.get("named_teams"):
+        await message.reply_text("📋 In this tournament teams are saved before the match in Stats HQ (/teamsheet). "
+                                 "They can't be changed here.")
         return
 
     selection = _challenge_xi_selection(draft, side)

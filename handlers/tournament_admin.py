@@ -1317,6 +1317,9 @@ def _fixture_mode_summary(tour):
     release = release_mode(tour)
     if getattr(tour, "fixtures_all_at_once", False):
         mode = "📋 <b>All at once</b> — every fixture is shown and playable"
+    elif release == "matchday":
+        mode = (f"📅 <b>Match days</b> — {tour.match_rounds_per_day} round(s) a day. "
+                "Change them on the website, Match days page")
     elif release == "phased":
         from utils.tournament_time import format_ist
         mode = (f"🔵 <b>Initial rounds {tour.fixture_initial_round_from}–{tour.fixture_initial_round_to}</b> "
@@ -1352,7 +1355,7 @@ async def tfixturemode_handler(update: Update, context: ContextTypes.DEFAULT_TYP
             await _reply(update, _fixture_mode_summary(tour) + "\n\n"
                          + _FIXTURE_MODE_USAGE)
             return
-        from services import league_schedule_service as lss
+        from services import league_schedule_service as lss, match_days
         if args[0].lower() in ("batch", "manual", "scheduled", "next", "phased"):
             try:
                 mode = args[0].lower()
@@ -1390,6 +1393,8 @@ async def tfixturemode_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         if len(args) == 1 and args[0].isascii() and args[0].isdigit() and 0 < int(args[0]) <= 2147483647:
             if lss.release_mode(tour) == "phased":
                 lss.clear_phased_release(tour)
+            elif lss.release_mode(tour) == lss.MATCHDAY:
+                match_days.clear(session, tour)
             tour.fixture_round_window = int(args[0])
             tour.fixtures_all_at_once = False
             tour.fixture_release_mode = "rolling"
@@ -1403,6 +1408,8 @@ async def tfixturemode_handler(update: Update, context: ContextTypes.DEFAULT_TYP
             return
         if lss.release_mode(tour) == "phased":
             lss.clear_phased_release(tour)
+        elif lss.release_mode(tour) == lss.MATCHDAY:
+            match_days.clear(session, tour)
         tour.fixtures_all_at_once = _FIXTURE_MODE_WORDS[word]
         tour.fixture_round_window = 1
         tour.fixture_release_mode = "rolling"
@@ -1421,6 +1428,9 @@ def _deadline_summary(session, tour):
     mode = lss.release_mode(tour)
     batch = mode in lss.BATCH_RELEASE_MODES
     rnd = lss.deadline_round(session, tour)
+    if mode == lss.MATCHDAY:
+        from services import match_days
+        return f"📅 <b>{html.escape(tour.name)}</b> — {match_days.banner(session, tour)}"
     if mode == "phased":
         line = (f"⏳ <b>{html.escape(tour.name)}</b> — initial rounds "
                 f"{tour.fixture_initial_round_from}–{tour.fixture_initial_round_to} due "

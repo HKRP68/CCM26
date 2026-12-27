@@ -57,11 +57,12 @@
 <input type="hidden" name="fixture_release_present" value="1">
 <div class="fixture-release-mode"><label for="fixture-release-mode">Fixture release</label>
   <select name="fixture_release_mode" id="fixture-release-mode">
-    {% for value, label in [('batch', 'Automatic batches — finish all, then next batch'), ('phased', 'Initial range, then follow-up batches'), ('manual', 'Manual batches — admin opens more'), ('scheduled', 'Scheduled batches — open at an interval'), ('rolling', 'Rolling window — advance after each round'), ('all', 'All rounds at once')] %}
+    {% for value, label in [('batch', 'Automatic batches — finish all, then next batch'), ('phased', 'Initial range, then follow-up batches'), ('manual', 'Manual batches — admin opens more'), ('scheduled', 'Scheduled batches — open at an interval'), ('rolling', 'Rolling window — advance after each round'), ('all', 'All rounds at once')] + ([('matchday', 'Match days — set on the Match days page')] if mode == 'matchday' else []) %}
     {% if allow_phased or value != "phased" %}<option value="{{ value }}" {{ 'selected' if mode == value else '' }}>{{ label }}</option>{% endif %}
     {% endfor %}
   </select>
 </div>
+{% if mode == 'matchday' %}<small style="grid-column:1 / -1;">This tournament plays by match days. Choosing another mode here removes its calendar.</small>{% endif %}
 <div class="standard-release"><label>Rounds per batch / window</label>
   <input type="number" name="fixture_round_window" min="1" max="1000" value="{{ t.fixture_round_window if t else 3 }}">
 </div>

@@ -80,6 +80,18 @@ def _plain_font(size):
         return ImageFont.load_default(size=int(size * .78))
 
 
+@lru_cache(maxsize=4096)
+def _plain_has(char):
+    face = _plain_font(40)
+    return bytes(face.getmask(char)) != bytes(face.getmask("\uffff"))
+
+
+def name(text, fallback=""):
+    """A person's name in its own script, where a font here has it. Emoji are left out."""
+    whole = " ".join("".join(ch for ch in str(text or "") if ch.isprintable() and (latin(ch) or ch.isspace() or ch.isalpha() or ch.isdigit() or unicodedata.category(ch)[0] == "M")).split())
+    return whole if whole and all(_has(c) or _plain_has(c) for c in whole) else latin(text, fallback)
+
+
 def fit(text, kind, size, width=None, floor=.6):
     """Shrink a little, then trim. Returns ``(text, font)``."""
     text, least, size = str(text), int(size * floor), int(size)

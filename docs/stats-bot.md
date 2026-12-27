@@ -56,6 +56,16 @@ To set it up, **add the Stats HQ bot to that group** and let it send photos. The
 - A sleeping free service can't post. After it wakes it posts for matches of the last six hours.
 - The main bot stops posting the bracket, the season milestones and the champions once Stats HQ has posted for that tournament. If Stats HQ stops (it is noticed within five minutes), is switched off, or its last post failed, the main bot posts them again. Neither bot repeats what the other already posted in the same chat.
 
+## Private messages to team owners
+
+After each match the bot writes to the owner and co-owners of both teams, in private: the result, their place and what they still need, how morale, unity, captain form and fans moved and why, who is hurt, and the next match. When it is settled, it also tells them that they are through or out.
+
+- **Each owner must press Start in Stats HQ once.** Telegram does not let a bot write first. The link `t.me/<your stats bot>?start=teamnews` does it, and the table posted in the group has the same button.
+- An owner turns the messages off with `/teamnews off`, with the button under each message, or in the Mini App under **My club**.
+- On the website, a tournament's page has "Private messages to team owners": a switch for that tournament, and which owners get the messages, turned them off, or still have to press Start.
+- `STATS_OWNER_NEWS=off` turns them off everywhere. They are on by default.
+- Several results at once make one message. Between midnight and 7:00 IST they arrive without a sound. Nothing is sent twice, and a message that failed is tried again for six hours.
+
 ## Franchise draft graphics
 
 During a franchise draft, Stats HQ posts pictures in the **main channel**:
@@ -85,6 +95,10 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/leaders` | Top three in four lists. `/leaders sixes`, `/leaders economy`, `/leaders strike rate` and others give one list |
 | `/player Kohli` | A player's figures, or a choice when several match |
 | `/team Mumbai` | A team's season |
+| `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
+| `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
+| `/spirit` | Morale, unity, captain and fans of every team |
+| `/teamnews on` · `/teamnews off` | The private messages after your matches |
 | `/compare Kohli v Rohit` | Two players side by side |
 | `/form` | Best players over their last five matches |
 | `/poster` | The season on one picture |
@@ -100,6 +114,20 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/help` | The list above, with examples |
 
 Add a season to look back: `/table S5`, or a tournament number: `/statstour #12`.
+
+### Your Playing XI before the match
+
+Owners and co-owners set their team under **My club** or with `/teamsheet`, at any time before the toss.
+
+- Eleven players in batting order, and five Impact Player options. Tap two players and they change places. The rules (keeper, bowling, overseas, ratings) are ticked off as you choose.
+- A second eleven for matches where you bowl first, if you want one.
+- It stays saved for every match until you change it. Nobody else sees it before the toss, also not in a group.
+- After the toss nobody picks. The main bot posts both teams as one picture and the match goes on.
+- The Impact Player can only be one of the five options.
+- If someone is injured by then, an Impact option takes the place and a squad player becomes the new option. A team that saved nothing plays its last Playing XI, or its best one.
+- One-day tournaments have no Impact options.
+
+The website has the switch, each team's state and a form for every team: the tournament's page, **Teams**, "Playing XIs before the match". It is on by default. Switched off, captains pick in the chat after the toss as before. Friendlies, drafts, bot matches and super overs always use the picker in the chat.
 
 ### From the `/cricinfo` website
 
@@ -155,8 +183,11 @@ Answers with figures come with a picture, except `/statstour`, `/seasons` and `/
 
 ## The Mini App
 
+The look follows the CMU Season 7 graphics package: navy ground, faceted ice, cyan strips, leaning plates, and each team's own colour. The question mark, then Display, has a light version. The 15 Season 7 teams show the package's colour and logo when none is set on the website.
+
+- **My club** (only for people who own a team in the tournament): place and what is needed, the next match against that opponent, injuries, morale, unity and captain form, how each match moved them and why, fans and reputation, and the switch for private messages.
 - **Home**: live scoreboard or latest result, the story so far, table, leaders, fixtures, injuries and news.
-- **Table**: standings with form and what each team needs, position after every round, net run rate, playoffs.
+- **Table**: standings with form and what each team needs, every dressing room side by side (each team's own page has its details too), position after every round, net run rate, playoffs.
 - **Matches**: scorecards, over-by-over charts, partnerships, fall of wickets, scorecard pictures, live scores.
 - **Stats**: leaders, every player in a sortable table, compare, filters for all players at once (result, part of innings, pace or spin, pitch, ground, opponent, stage, recent form, all seasons), teams and head to head, tournament and all-time records, grounds and pitches, and a chart of any stat against any other.
 - **Leagues** (the opening screen, once a competition is set up on the website under Tournament Panel → League Seasons): open a league, such as IPL, for its stats over every season: totals, champions, all-time leaders, every player's career, teams, captains. The strip at the top switches to one season and keeps the page you are on. "Table, matches and scorecards" goes on to that season's own pages. Hand-recorded seasons show results and awards only. Without a competition the app opens on the running tournament, as before.
