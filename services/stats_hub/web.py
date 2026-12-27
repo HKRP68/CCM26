@@ -353,7 +353,7 @@ def create_app(token=None, health=None, bot=None):
             if "types" in asked:
                 home_ground.set_types(session, tour, team, asked["types"], only=user)
             elif "job" in asked:
-                home_ground.work(session, tour, team, asked.get("slot"), asked["job"], by=user, only=user)
+                home_ground.work(session, tour, team, asked.get("slot"), asked["job"], by=user, only=user, after=asked.get("after"))
             else:
                 home_ground.choose(session, tour, team, asked.get("match"), asked.get("slot"), only=user)
 

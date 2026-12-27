@@ -359,3 +359,96 @@ def test_a_job_stays_with_the_match_it_followed(ground):
     assert not ground.db.query(TournamentGroundJob).count() and not any(p.wear or p.damp for p in ground.now())
     ground.play(third)
     assert G.board(ground.db, ground.tour, ground.team)["job"]["ready"] and not any(p.damp for p in ground.now())
+
+
+def test_what_is_said_about_an_announced_match_is_what_was_announced(ground):
+    ground.set()
+    first, second, _third = ground.home()
+    for game in (first, second):
+        G.choose(ground.db, ground.tour, ground.team, game.id, 0)
+    ground.db.expire_all()
+    G.take(ground.db, ground.tour, first)
+    ground.db.commit()
+    ground.play(second)
+    G.set_types(ground.db, ground.tour, ground.team, ["Dead", "Green", "Flat"], force=True)
+    ground.db.expire_all()
+    assert G.condition(ground.db, ground.tour, first) == ""             # told: fresh
+    row = G.board(ground.db, ground.tour, ground.team)["matches"][0]
+    assert (row["id"], row["locked"], row["type"]) == (first.id, True, "Dry")
+
+
+def test_a_match_that_ended_meanwhile_keeps_its_record(ground):
+    """Setup read the fixture as open; a simulation finished it before setup settled the pitch."""
+    ground.set()
+    game = ground.home()[0]
+    TS.simulate_fixture(ground.db, game.id, rng=random.Random(3))
+    ground.db.commit()
+    record = (game.ground_wear, game.ground_damp, game.pitch_shown_at)
+    assert game.ground_wear == 0 and ground.now()[0].wear > 0
+    ground.db.execute(F.__table__.select())
+    from sqlalchemy.orm.attributes import set_committed_value
+    set_committed_value(game, "status", "scheduled")
+    assert G.take(ground.db, ground.tour, game)["wear"] == 0
+    ground.db.commit()
+    assert (game.status, game.ground_wear, game.ground_damp, game.pitch_shown_at) == ("completed", *record)
+
+
+def test_a_match_that_is_on_keeps_its_ground(ground):
+    ground.set()
+    game = ground.home()[0]
+    G.take(ground.db, ground.tour, game)
+    game.status = "live"
+    ground.db.commit()
+    other = game.team2_id if game.home_team_id == game.team1_id else game.team1_id
+    for side in (other, None):
+        with pytest.raises(ValueError, match="being played"):
+            L.set_fixture_home(ground.db, game.id, side)
+    assert game.ground_slot == 0 and game.pitch_type == "Dry"
+
+
+def test_a_job_is_for_the_match_the_owner_was_looking_at(ground):
+    ground.set()
+    first, second, _third = ground.home()
+    ground.play(first, datetime(2026, 1, 1))
+    seen = G.board(ground.db, ground.tour, ground.team)["job"]["after"]
+    ground.play(second, datetime(2026, 1, 2))
+    with pytest.raises(G.Refused, match="have changed"):
+        G.work(ground.db, ground.tour, ground.team, 0, "roll", after=seen)
+    assert not ground.db.query(TournamentGroundJob).count()
+    G.work(ground.db, ground.tour, ground.team, 0, "roll", after=second.id)
+
+
+def test_every_result_of_a_message_can_wear_a_pitch(ground):
+    ground.set()
+    first, second, third = ground.home()
+    for game in (first, second):
+        G.choose(ground.db, ground.tour, ground.team, game.id, 0)
+        ground.db.expire_all()
+        ground.play(game)
+    G.choose(ground.db, ground.tour, ground.team, third.id, 1)
+    ground.db.expire_all()
+    ground.play(third)
+    worn = lambda *games: [(p.slot, G.level(p.wear)) for p in G.turned(ground.db, ground.tour, ground.team, games or None)]
+    assert worn() == [] and worn(second, third) == [(0, "Worn")] and worn(third) == []
+    from services.stats_hub import owner_news
+    assert not ground.home() and "is now worn" in "".join(owner_news._ground(ground.db, ground.tour, ground.team, [second, third]))
+
+
+def test_a_score_only_simulation_feels_the_pitch(ground, monkeypatch):
+    ground.set()
+    game = ground.home()[0]
+    seen = []
+    real = TS.simulated_scoreline
+    monkeypatch.setattr(TS, "simulated_scoreline", lambda *a, run_factor=1.0, **k: seen.append(run_factor) or real(*a, run_factor=run_factor, **k))
+    monkeypatch.setattr(G, "pitches", lambda *_a: [G.Pitch(i, k, 90, False, False, 3) for i, k in enumerate(THREE)])
+    TS.simulate_fixture(ground.db, game.id, rng=random.Random(3))
+    assert seen == [G.weight(dict(wear=90))] and seen[0] < 1
+
+
+def test_the_captains_match_is_the_one_they_were_told_about(ground):
+    ground.set()
+    first = ground.home()[0]
+    names = [ground.db.get(type(ground.team), i).name for i in (first.team1_id, first.team2_id)]
+    draft = {}
+    L.locked_pitch_for_pair(ground.db, ground.tour, *names, draft)
+    assert draft["told_fixture_id"] == L.fixture_for_pair(ground.db, ground.tour.id, *names).id and draft["home_ground"]

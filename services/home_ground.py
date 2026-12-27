@@ -12,11 +12,15 @@ toss, and from then on the choice can't change. Playoffs are on a neutral, fresh
 pitch. ``effects`` is all a worn pitch does to a ball, the same for both sides.
 
 Stats HQ can't write through a session, so owners' changes go through the engine.
+Whoever writes locks the match first and the team second: then what the captains
+are told and what an owner does at that moment can't cross, or wait for each other.
 """
 from collections import namedtuple
 from datetime import datetime, timedelta
 import json
 import random
+
+from sqlalchemy import select
 
 from services.team_sheet import Refused, _still_theirs
 
@@ -36,6 +40,9 @@ JOBS = {
 SHOWN = timedelta(hours=3)      # how long a pitch both captains were told stays chosen
 AHEAD = 4               # home matches an owner can choose for
 LEAGUE = ("league", "group")
+
+#: Rows are held against changes, not against other rows that only refer to them.
+HOLD = dict(key_share=True)
 
 #: One pitch now. ``wear`` 0 to 100, ``shut``: resting, not for the next home match.
 Pitch = namedtuple("Pitch", "slot type wear damp shut uses")
@@ -147,6 +154,14 @@ def told(fixture, now=None):
     return fixture.status != "scheduled" or bool(fixture.pitch_shown_at and fixture.pitch_shown_at > (now or datetime.utcnow()) - SHOWN)
 
 
+def _lock(db, team_id, only=None):
+    """Hold the team until this transaction ends. ``only``: and it must still be theirs."""
+    from models import TournamentTeam
+    t = TournamentTeam.__table__
+    db.execute(t.select().where(t.c.id == int(team_id)).with_for_update(**HOLD)).first()
+    _still_theirs(db, team_id, only)
+
+
 def _as_dict(team, pitch):
     return dict(team=team.name, slot=pitch.slot, type=pitch.type, wear=pitch.wear, damp=pitch.damp, level=level(pitch.wear))
 
@@ -164,13 +179,15 @@ def take(session, tour, fixture, now=None):
     now = now or datetime.utcnow()
     session.flush()
     for _try in range(3):
+        session.refresh(fixture, with_for_update=HOLD)
         if not hosted(tour, fixture):
             if not fixture.pitch_type:
                 from services.league_schedule_service import FIXTURE_PITCHES
                 fixture.pitch_type = random.choice(FIXTURE_PITCHES)
                 session.flush()
             return None
-        team = session.get(TournamentTeam, fixture.home_team_id)
+        _lock(session, fixture.home_team_id)
+        team = session.get(TournamentTeam, fixture.home_team_id, populate_existing=True)
         if fixture.status == "completed" and fixture.ground_slot is not None:       # played again after a simulation
             return _as_dict(team, Pitch(fixture.ground_slot, fixture.pitch_type, fixture.ground_wear or 0, bool(fixture.ground_damp), False, 0))
         if fixture.ground_wear is not None and fixture.ground_slot is not None and told(fixture, now):      # what the captains were told is what they play on
@@ -181,7 +198,7 @@ def take(session, tour, fixture, now=None):
         pitch = state[was] if was is not None and (not state[was].shut or told(fixture, now)) else freshest(state)
         new = {F.ground_slot: pitch.slot, F.pitch_type: pitch.type, F.ground_wear: pitch.wear, F.ground_damp: pitch.damp, F.pitch_shown_at: now}
         # The owner may be choosing at this very moment: only what was read is settled.
-        done = session.query(F).filter(F.id == fixture.id, F.ground_slot == was if was is not None else F.ground_slot.is_(None)).update(new, synchronize_session=False)
+        done = session.query(F).filter(F.id == fixture.id, F.status != "completed", F.ground_slot == was if was is not None else F.ground_slot.is_(None)).update(new, synchronize_session=False)
         session.refresh(fixture)
         if done:
             return _as_dict(team, pitch)
@@ -261,8 +278,12 @@ def condition(session, tour, fixture):
     from models import TournamentTeam
     if not on(tour) or fixture.ground_slot is None or fixture.status == "completed" or not hosted(tour, fixture):
         return ""
-    pitch = pitches(session, tour, session.get(TournamentTeam, fixture.home_team_id))[fixture.ground_slot]
-    return ", ".join(filter(None, (level(pitch.wear).lower() if pitch.wear >= LEVELS[1][0] else "", "watered" if pitch.damp else "")))
+    if told(fixture) and fixture.ground_wear is not None:
+        wear, damp = fixture.ground_wear, fixture.ground_damp
+    else:
+        pitch = pitches(session, tour, session.get(TournamentTeam, fixture.home_team_id))[fixture.ground_slot]
+        wear, damp = pitch.wear, pitch.damp
+    return ", ".join(filter(None, (level(wear).lower() if wear >= LEVELS[1][0] else "", "watered" if damp else "")))
 
 
 def words(ground):
@@ -301,11 +322,17 @@ def _slot(value):
     return int(value)
 
 
-def _began(session, team):
+def _games(db, team, hold=False):
+    """``(id, status, ground_slot, pitch_shown_at)`` of this team's home matches. ``hold``: lock them."""
+    from models import TournamentMatch
+    f = TournamentMatch.__table__
+    ask = select(f.c.id, f.c.status, f.c.ground_slot, f.c.pitch_shown_at).where(f.c.tournament_id == team.tournament_id, f.c.home_team_id == team.id).order_by(f.c.id)
+    return db.execute(ask.with_for_update(**HOLD) if hold else ask).all()
+
+
+def _began(db, team, hold=False):
     """The types can't change once a home match was played, is on, or is announced."""
-    from models import TournamentMatch as F
-    games = session.query(F.status, F.pitch_shown_at).filter(F.tournament_id == team.tournament_id, F.home_team_id == team.id, F.ground_slot.isnot(None)).all()
-    return any(told(g) for g in games)
+    return any([told(g) for g in _games(db, team, hold) if g.ground_slot is not None])
 
 
 def set_types(session, tour, team, kinds, *, only=None, force=False):
@@ -319,11 +346,13 @@ def set_types(session, tour, team, kinds, *, only=None, force=False):
         raise Refused("Choose a type for each of the three pitches.")
     if len(set(kinds)) != PITCHES:
         raise Refused("Choose three different types.")
-    if not force and _began(session, team):
-        raise Refused("Your pitches can't change any more: a home match has been played on them.")
     t, f = TournamentTeam.__table__, TournamentMatch.__table__
     with database.engine.begin() as db:
-        _still_theirs(db, team.id, only)
+        if _began(db, team, hold=True) and not force:
+            raise Refused("Your pitches can't change any more: a home match has been played on them.")
+        _lock(db, team.id, only)
+        if not force and _began(db, team):
+            raise Refused("Your pitches can't change any more: both captains have been told about one of them.")
         db.execute(t.update().where(t.c.id == team.id).values(ground_pitches_json=json.dumps(kinds)))
         for slot, kind in enumerate(kinds):
             db.execute(f.update().where(f.c.home_team_id == team.id, f.c.tournament_id == tour.id, f.c.status == "scheduled", f.c.ground_slot == slot,
@@ -348,15 +377,17 @@ def choose(session, tour, team, fixture_id, slot, *, only=None):
             raise Refused(f"Pitch {slot + 1} is resting. Choose another one for this match.")
     f, now = TournamentMatch.__table__, datetime.utcnow()
     with database.engine.begin() as db:
-        _still_theirs(db, team.id, only)
+        db.execute(select(f.c.id).where(f.c.id == game.id).with_for_update(**HOLD)).first()
+        _lock(db, team.id, only)
         done = db.execute(f.update().where(f.c.id == game.id, f.c.status == "scheduled", f.c.home_team_id == team.id, f.c.pitch_shown_at.is_(None) | (f.c.pitch_shown_at <= now - SHOWN))
                           .values(ground_slot=slot, pitch_type=state[slot].type if slot is not None else None, ground_wear=None, ground_damp=None, pitch_shown_at=None)).rowcount
     if not done:
         raise Refused("Both captains have been told the pitch of this match, so it can't change now.")
 
 
-def work(session, tour, team, slot, job, *, by=None, only=None):
-    """One groundstaff job. There is one after each match of the team."""
+def work(session, tour, team, slot, job, *, by=None, only=None, after=None):
+    """One groundstaff job. There is one after each match of the team. ``after``: the match
+    the owner was looking at, so a job meant for one match is never counted for the next."""
     from sqlalchemy.exc import IntegrityError
     import database
     from models import TournamentGroundJob
@@ -368,6 +399,8 @@ def work(session, tour, team, slot, job, *, by=None, only=None):
     done = _jobs(session, team, played)
     if not played:
         raise Refused("The pitches are new. Your groundstaff start after your first match.")
+    if after is not None and str(after) != str(played[-1].id):
+        raise Refused("Your matches have changed since you opened this. Look at your pitches again.")
     if len(played) in done:
         raise Refused("Your groundstaff have done their job. They can do the next one after your next match.")
     if not games:
@@ -378,16 +411,16 @@ def work(session, tour, team, slot, job, *, by=None, only=None):
             raise Refused("That pitch can't rest now: one must stay open for your next home match.")
         if games[0].ground_slot == slot:
             raise Refused(f"Your next home match is on pitch {slot + 1}. Choose another pitch for it first.")
-    from models import TournamentMatch as F
-    if session.query(F.id).filter(F.tournament_id == tour.id, F.home_team_id == team.id, F.status == "live").first():
-        raise Refused("A match is being played at your ground. Your groundstaff can work after it.")
-    if any(g.ground_slot == slot and told(g) for g in games):
-        raise Refused("Both captains have been told about this pitch. Wait until that match is over.")
     if job != "rest" and not state[slot].wear and job == "roll":
         raise Refused(f"Pitch {slot + 1} has no wear to roll out.")
     try:
         with database.engine.begin() as db:
-            _still_theirs(db, team.id, only)
+            _lock(db, team.id, only)
+            on_now = [g for g in _games(db, team) if g.status != "completed"]
+            if any(g.status == "live" for g in on_now):
+                raise Refused("A match is being played at your ground. Your groundstaff can work after it.")
+            if any(g.ground_slot == slot and told(g) for g in on_now):
+                raise Refused("Both captains have been told about this pitch. Wait until that match is over.")
             db.execute(TournamentGroundJob.__table__.insert().values(tournament_team_id=team.id, after_match_id=played[-1].id, slot=slot, job=job, done_by=by, done_at=datetime.utcnow()))
     except IntegrityError:      # the co-owner was first
         raise Refused("Your groundstaff have done their job. They can do the next one after your next match.") from None
@@ -418,8 +451,8 @@ def board(session, tour, team):
     return dict(
         seen, team=team.id, chosen=len(_listed(team.ground_pitches_json)) == PITCHES, open=not _began(session, team),
         types=[dict(name=k, about=profile(k).blurb, helps=helps(k, 0)) for k in ALL], jobs=[dict(key=k, name=v[0], about=v[2]) for k, v in JOBS.items()],
-        job=dict(ready=bool(played and games and last is None), done=dict(slot=last[0], job=last[1]) if last else None, first=not played),
-        matches=[dict(id=g.id, no=g.match_no, round=g.round_no, vs=opponent(session, g, team.id), slot=g.ground_slot, auto=auto if n == 0 else None, locked=told(g),
+        job=dict(ready=bool(played and games and last is None), done=dict(slot=last[0], job=last[1]) if last else None, first=not played, after=played[-1].id if played else None),
+        matches=[dict(id=g.id, no=g.match_no, round=g.round_no, vs=opponent(session, g, team.id), slot=g.ground_slot, type=g.pitch_type, auto=auto if n == 0 else None, locked=told(g),
                       fixed=None if hosted(tour, g) else g.pitch_type) for n, g in enumerate(games[:AHEAD])], left=len(games))
 
 
@@ -442,17 +475,19 @@ def standing(session, tour, team):
     return "ok", "Your next pitch is chosen."
 
 
-def turned(session, tour, team):
-    """Pitches that became worn or started to crumble in the team's last match: ``[Pitch]``."""
+def turned(session, tour, team, fixtures=None):
+    """Pitches that became worn or started to crumble in these matches, or in the team's last one: ``[Pitch]``."""
     if not on(tour):
         return []
     played = _played(session, team)
     slots, jobs = _slots(team, played), _jobs(session, team, played)
-    if not slots or slots[-1] is None:
-        return []
-    now = fold(types(team), slots, {k: v for k, v in jobs.items() if k < len(slots)}, tour.overs)
-    was = fold(types(team), slots[:-1], jobs, tour.overs)
-    return [p for p, q in zip(now, was) if p.wear >= 50 and level(p.wear) != level(q.wear) and p.wear > q.wear]
+    these, found = {f.id for f in fixtures} if fixtures is not None else {r.id for r in played[-1:]}, {}
+    for n, (row, slot) in enumerate(zip(played, slots), 1):
+        if row.id in these and slot is not None:
+            was, now = (fold(types(team), slots[:m], {k: v for k, v in jobs.items() if k < n}, tour.overs)[slot] for m in (n - 1, n))
+            if now.wear >= 50 and level(now.wear) != level(was.wear):
+                found[slot] = now
+    return [found[slot] for slot in sorted(found)]
 
 
 def website(session, tour):

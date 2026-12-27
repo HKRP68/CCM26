@@ -1984,12 +1984,12 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
         factor = 0.80 + 0.065 * pitch_registry.effectiveness(pitch)[2]
         factor *= home_ground.weight(conditions.get("home_ground"))
     else:
-        home_ground.take(session, tour, tm)
+        factor = home_ground.weight(home_ground.take(session, tour, tm))
     first_slot = "1"
     if kind == "auto" and not full_scorecard:
         # Legacy automatic score-only: a missing/zero quota still defaults to 20.
         overs = quota or 20
-        totals1, totals2 = simulated_scoreline(overs, chaser_wins=(choice == "2"), rng=rng)
+        totals1, totals2 = simulated_scoreline(overs, chaser_wins=(choice == "2"), rng=rng, run_factor=factor)
         kind = "wickets" if choice == "2" else "runs"
         number = 10 - totals2[1] if kind == "wickets" else totals1[0] - totals2[0]
     else:

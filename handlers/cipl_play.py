@@ -2227,6 +2227,14 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             from services import league_schedule_service as _lss
             draft["mid_match_injury_chance"] = medical.chance_for(_tour)
             if _tour and _lss.requires_fixture(session, _tour):
+                if draft.get("told_fixture_id"):
+                    # The captains were told the pitch of one fixture. The same pair
+                    # may have another open one, at the other side's ground.
+                    _open = _lss.fixture_for_pair(session, tid, host_team, target_team)
+                    if _open is None or _open.id != draft["told_fixture_id"]:
+                        await _fail("The fixture you set up has been played or changed. "
+                                    "Restart the challenge to see the right pitch.")
+                        return
                 _fx = _lss.reserve_fixture_by_names(session, tid, host_team, target_team)
                 if not _fx:
                     await _fail(

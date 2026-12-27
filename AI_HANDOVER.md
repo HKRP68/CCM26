@@ -29,6 +29,17 @@
 - `services/odi_approach.delivery_model`, and the street branch in `services/cipl_match.py`: wear reaches 50-over and ISPL balls too. Measured on 800 first innings each, wear 95% against fresh: 50 overs 280.6 to 257.3 (standard error 2.0), ISPL 106.1 to 100.4 (0.6).
 - Tests: `test_home_ground.py` 25 passed, `test_home_ground_hq.py` 18, `test_odi_approach.py` 65, `test_dynamics_admin_web.py` 9. `test_ispl_street_engine.py::LiveMatchTests::test_ai_captain_weighs_the_street_engine` fails now and then; with these fixes stashed it also failed once in three runs, so it is not from them. The wide run was repeated after the fixes; see the pull request for its result.
 
+**Second review (CodeRabbit, 12 inline notes and 5 broader ones):** all inline notes were real and are fixed.
+- `services/home_ground.py`: whoever writes locks the match first and the team second (`_lock`, `HOLD`; a lock that lets other rows refer to it, also in `team_sheet._still_theirs`), and checks again inside the transaction. `work(after=)` ties a job to the match the owner was looking at. `turned(fixtures)` looks at every result of a message. `condition` and the board say what was announced.
+- `handlers/cipl_play.py`: a match only starts when the open fixture is the one whose pitch the captains were told (`draft["told_fixture_id"]`).
+- `league_schedule_service.set_fixture_home` refuses a match that is being played on a home pitch. Score-only simulations feel the wear. `owner_news` says a worn pitch also after the last match. `/ground` finds the tournament that has a ground.
+- `services/stats_hub/dbcache.py`: tells the memory again when the connection is given back, because SQLAlchemy announces a commit before the database has kept it.
+- Not changed, on purpose: a match whose pitch was already announced keeps it when an older result is taken back. Old and new versions side by side: switch the setting on only when all three programs are deployed (`docs/stats-bot.md`).
+- **Checked on PostgreSQL 16** (ten writers at once for 35 seconds: choose, types, jobs, setup, simulation): no deadlock, no pitch different from the one told, slowest 0.4 s. The first version did deadlock there; SQLite can't show that.
+- Tests: `test_home_ground.py` 32 passed, `test_home_ground_hq.py` 19, `test_stats_speed.py` 31, `test_stats_memory.py` 18, `test_team_sheet.py` 43, `test_team_sheet_hq.py` 13, `test_odi_approach.py` 65.
+
+**Decided for later (after the merge):** a club system with coaches. The user wants a purse for each team, a Head Coach first and then others, stadium income (40,000 seats, 25,000 fans, ticket 100 = 2,500,000; coach 2,100,000 a match) and "pure IPL owner vibes". The proposal (coach auction, TV money, sponsors, targets, season report, in three steps) was not answered yet.
+
 **Next step:** the pull request is open; answer its reviewers. Merge only when the user says so. Deploy the main bot first (it makes the columns), then Stats HQ.
 
 ## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)

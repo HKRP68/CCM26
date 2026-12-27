@@ -559,6 +559,8 @@ def set_fixture_home(session, fixture_id, team_id):
         raise ValueError("That match has already been played.")
     from services import home_ground
     if str(team_id or "") != str(fx.home_team_id or ""):
+        if fx.status != "scheduled" and fx.ground_slot is not None:
+            raise ValueError("That match is being played on its home team's pitch.")
         home_ground.release(fx)
     if not team_id:
         fx.home_team_id = None
@@ -686,6 +688,7 @@ def locked_pitch_for_pair(session, tour, name1, name2, draft=None):
         session.commit()
     if draft is not None:
         draft["home_ground"] = ground
+        draft["told_fixture_id"] = fx.id if ground else None
     pitch = (fx.pitch_type or "").strip() or None
     home = None
     if fx.home_team_id:

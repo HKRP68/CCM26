@@ -606,8 +606,15 @@ def _tell(engine, memory):
             connection.info.setdefault("stats_wrote", set()).add(found[1].lower())
 
     @event.listens_for(engine, "commit")
-    def kept(connection):
+    def kept(connection):       # this comes just before the database keeps it
         names = connection.info.pop("stats_wrote", None)
+        if names:
+            connection.info.setdefault("stats_kept", set()).update(names)
+            memory.wrote(names)
+
+    @event.listens_for(engine, "checkin")
+    def over(_connection, record):      # and this after it: whoever read in between saw the old rows
+        names = record.info.pop("stats_kept", None)
         if names:
             memory.wrote(names)
 

@@ -38,8 +38,8 @@
       busy = false; armed = null; draw();
     }
     /* A job can't be taken back, so it asks once more. */
-    const jobs = (p) => board.job.ready && !p.resting ? h("div", { class: "jobs" }, board.jobs.map((j) => { const key = `${j.key}-${p.slot}`, sure = armed === key;
-      return h("button", { type: "button", class: "btn" + (sure ? "" : " soft"), disabled: busy || (j.key === "roll" && !p.wear), "data-at": key, title: j.about, onclick: () => { if (sure) return send({ job: j.key, slot: p.slot }, `${j.name}: done`); armed = key; draw(); } }, sure ? `${j.name} pitch ${p.slot + 1}: sure?` : j.name); })) : null;
+    const jobs = (p) => board.job.ready ? h("div", { class: "jobs" }, board.jobs.map((j) => { const key = `${j.key}-${p.slot}`, sure = armed === key;
+      return h("button", { type: "button", class: "btn" + (sure ? "" : " soft"), disabled: busy || (j.key === "roll" && !p.wear) || (j.key === "rest" && p.resting), "data-at": key, title: j.about, onclick: () => { if (sure) return send({ job: j.key, slot: p.slot, after: board.job.after }, `${j.name}: done`); armed = key; draw(); } }, sure ? `${j.name} pitch ${p.slot + 1}: sure?` : j.name); })) : null;
     const picker = (p) => h("label", { class: "kind" }, h("span", null, `Pitch ${p.slot + 1}`), h("select", { disabled: busy, "data-at": "kind-" + p.slot, onchange: (e) => { kinds[p.slot] = e.target.value; said = null; draw(); } },
       board.types.map((t) => h("option", { value: t.name, selected: t.name === kinds[p.slot] }, `${t.name}: good for ${t.helps}`))));
     function game(m) {
@@ -47,7 +47,7 @@
         onclick: () => slot !== m.slot && send({ match: m.id, slot }, slot == null ? "The freshest pitch" : `On pitch ${slot + 1}`) }, h("b", null, text), h("small", null, small));
       return h("div", { class: "panel game" }, h("p", null, h("b", null, `v ${m.vs}`), m.no ? ` · Match ${m.no}` : ""),
         m.fixed ? h("p", { class: "muted" }, `The admin has set a ${m.fixed} pitch.`)
-          : m.locked ? h("p", { class: "muted" }, icon("lock"), ` Both captains have been told: pitch ${mine + 1}, ${board.pitches[mine].type}.`)
+          : m.locked ? h("p", { class: "muted" }, icon("lock"), ` Both captains have been told: pitch ${mine + 1}, ${m.type || board.pitches[mine].type}.`)
             : h("div", { class: "slots", role: "group", "aria-label": `Pitch against ${m.vs}` }, pick(null, "Auto", m.auto == null ? "freshest" : `pitch ${m.auto + 1} now`), board.pitches.map((p) => pick(p.slot, `${p.slot + 1} ${p.type}`, p.resting && m.auto != null ? "resting" : p.level.toLowerCase()))));
     }
     function draw() {

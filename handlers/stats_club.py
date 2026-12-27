@@ -192,7 +192,7 @@ def ground_card(session, tour, team, more=False):
         card.text("⚠️ You haven't chosen your pitches. Open the ground and pick three types before your first home match.")
     job = board["job"]
     if more and job["ready"]:
-        rows = [tuple(press(f"{j['name']} {p['slot'] + 1}", f"j{MARK[j['key']]}{p['slot']}") for p in board["pitches"]) for j in board["jobs"]] + [(press("‹ Back", "x"),)]
+        rows = [tuple(press(f"{j['name']} {p['slot'] + 1}", f"j{MARK[j['key']]}{p['slot']}-{job['after']}") for p in board["pitches"]) for j in board["jobs"]] + [(press("‹ Back", "x"),)]
         card.note = " ".join(f"{j['name']}: {j['about']}" for j in board["jobs"])
         return card, tuple(rows)
     if game:
@@ -228,8 +228,8 @@ async def ground(update, context):
         here = [row for row in own if row[0].id == tour.id] or ([row for row in own if row[0].status == "active"] if not text else [])
         if not here:
             return S.Card("Your team", f"/t/{tour.id}", button="Open Stats HQ").text(NO_TEAM.format(tour.name)), ()
-        if not text:        # one that has pitches to look after comes first
-            here.sort(key=lambda row: not home_ground.on(row[0]))
+        if not text and not any(home_ground.on(row[0]) for row in here):        # another of theirs may have pitches to look after
+            here = [row for row in own if row[0].status == "active" and home_ground.on(row[0])] or here
         card, rows = ground_card(session, *here[0])
         card.extra = [(team.name[:40], f"/t/{t.id}/ground/{team.id}") for t, team in here[1:5] if home_ground.on(t)]
         return card, rows
@@ -237,7 +237,7 @@ async def ground(update, context):
 
 
 MARK = {"roll": "r", "water": "w", "rest": "e"}
-GROUND = r"^gr:(jobs|x|m\d{1,9}-[012]|j[rwe][012]):\d{1,9}:\d{1,9}$"
+GROUND = r"^gr:(jobs|x|m\d{1,9}-[012]|j[rwe][012]-\d{1,9}):\d{1,9}:\d{1,9}$"
 
 
 async def ground_pressed(update, context):
@@ -261,7 +261,7 @@ async def ground_pressed(update, context):
                 said = f"That match is on pitch {int(slot) + 1}."
             elif act[0] == "j" and act != "jobs":
                 job = next(k for k, mark in MARK.items() if mark == act[1])
-                G.work(session, tour, team, act[2], job, by=me, only=me)
+                G.work(session, tour, team, act[2], job, by=me, only=me, after=act.split("-")[1])
                 said = f"{G.JOBS[job][0]}: pitch {int(act[2]) + 1} is done."
         except G.Refused as no:
             return str(no), None

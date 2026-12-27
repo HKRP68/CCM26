@@ -89,6 +89,22 @@ class MemoryTests(MemoryCase):
         self.names()
         self.assertEqual(asked + 1, len(self.asked))
 
+    def test_who_reads_while_it_is_being_kept_does_not_leave_the_old_answer(self):
+        """The commit is announced just before the database keeps it: someone can still read the old rows then."""
+        from sqlalchemy import event
+        teams = models.TournamentTeam.__table__
+        dbcache._tell(self.engine, self.memory)
+        counts = []
+        event.listen(self.engine, "commit", lambda _connection: counts.append(dict(self.memory.mine)))
+        with self.engine.begin() as db:
+            db.execute(teams.update().values(name="Mine"))
+        self.assertEqual(1, len(counts))
+        self.assertNotEqual(counts[0], dict(self.memory.mine))       # told once more when it was over
+        after = dict(self.memory.mine)
+        with self.engine.connect() as db:
+            db.execute(teams.select()).all()
+        self.assertEqual(after, dict(self.memory.mine))
+
     def test_other_values_are_another_question(self):
         with self.factory() as db:
             teams = [db.get(models.TournamentTeam, i) for i in [t.id for t in self.session.query(models.TournamentTeam)]]

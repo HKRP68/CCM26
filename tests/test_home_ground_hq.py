@@ -101,6 +101,16 @@ def test_the_command_and_its_buttons(ground):  # noqa: F811
     assert html is None and said
 
 
+def test_the_team_that_has_a_ground_is_found_first(ground, monkeypatch):  # noqa: F811
+    """The chat's tournament has no home grounds, another one of theirs has."""
+    other = SimpleNamespace(id=ground.tour.id + 1, name="Other Cup", status="active", pitch_mode="host")
+    ground.set()
+    monkeypatch.setattr(S, "choose", lambda *_a: (other, None))
+    monkeypatch.setattr(club, "mine", lambda *_a: [(other, SimpleNamespace(id=99, name="Zulu")), (ground.tour, ground.team)])
+    html, _ = Asked(ground.owner, text="/ground").run(H.ground)
+    assert "Alpha" in html and "1. Dry" in html
+
+
 def test_strangers_and_groups(ground):  # noqa: F811
     ground.set()
     _, keys = Asked(ground.owner, text="/ground").run(H.ground)
