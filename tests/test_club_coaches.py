@@ -510,3 +510,188 @@ def test_a_match_abandoned_after_some_play_costs_nothing(clubs):
     TS.record_manual_result(clubs.db, game.id, inn1_runs=60, inn1_wickets=2, inn1_overs="8", inn2_runs=0, inn2_wickets=0, inn2_overs="0", winner_slot="no_result")
     clubs.db.commit()
     assert clubs.db.get(F, game.id).inn1_balls and clubs.club().purse == before and clubs.club().gate is None
+
+
+# ── The next season ──────────────────────────────────────────────────
+
+def test_a_coach_who_stayed_costs_nothing_and_his_debt_stays_too():
+    kept = (0, "keep", coach(1), 4 * CR, 21 * LAKH)
+    club = C.fold(CR, [kept, (0, "owe", 1, 21 * LAKH)])
+    assert club.purse == CR and club.book == [] and club.staff[0].kept and club.staff[0].owed == 21 * LAKH
+    assert C.power(club)["trouble"] == C.ANGRY                                          # angry until he is paid
+    assert C.fold(CR, [kept, (0, "owe", 1, 21 * LAKH), game(1)]).staff[0].owed == 0      # the first home match pays both
+    assert C.fold(0, [(0, "keep", coach(1), 4 * CR, 9 * CR), (0, "owe", 1, 9 * CR), game(1)]).staff == []
+
+
+def test_a_sponsor_who_stayed_can_be_changed_until_the_first_match():
+    stayed, other = (0, "sponsor", "win", 3), (0, "sponsor", "safe", None)
+    assert C.fold(0, [stayed], 7).sponsor["name"] == Biz.SPONSORS["win"][3]               # whatever this season's offers are called
+    assert C.fold(0, [stayed, other], 7).sponsor["key"] == "safe"
+    assert C.fold(0, [stayed, game(1), other], 7).sponsor["key"] == "win"
+    assert C.fold(0, [stayed, other, (0, "sponsor", "stage", None)], 7).sponsor["key"] == "safe"     # the new one is for the season
+
+
+@pytest.fixture
+def next_season(clubs):
+    """``go(names)``: the league's next season with these teams, before clubs and coaches are on."""
+    from models import LeagueSeason, LeagueSeries, Tournament
+    db = clubs.db
+    series = LeagueSeries(name="The League")
+    db.add(series)
+    db.flush()
+    db.add(LeagueSeason(series_id=series.id, season_no=1, tournament_id=clubs.tour.id))
+    db.commit()
+
+    def go(*names):
+        tour = Tournament(name="Season two", kind="challenge", status="active", dynamics_enabled=True, dynamics_strength="normal")
+        db.add(tour)
+        db.flush()
+        db.add(LeagueSeason(series_id=series.id, season_no=2, tournament_id=tour.id))
+        teams = [TournamentTeam(tournament_id=tour.id, name=n, owner_tg_id=500 + i, sort_order=i) for i, n in enumerate(names)]
+        db.add_all(teams)
+        db.commit()
+        clubs.next = tour
+        clubs.then = lambda: (db.expire_all(), C.world(db, tour.id))[1]
+        return tour, teams
+    clubs.go = go
+    return clubs
+
+
+def test_coaches_and_sponsors_stay_with_their_club(next_season):
+    s = next_season
+    s.draft("Stephen Fleming", "Michael Hussey")
+    C.sign_sponsor(s.tour, s.team.id, "stage")
+    C.pick(s.tour, s.everyone[3].id, s.coach("Ashish Nehra").id)
+    C.save_coach(s.tour, s.coach("Lasith Malinga").id, name="Lasith Malinga", kind="pace", stars=2, price=7 * LAKH, fee=LAKH)
+    C.settings(s.tour, grant=12 * CR, seconds=45, purses={})
+    s.play()
+    before = s.club()
+    tour, (new, alpha) = s.go("Brand New", " ALPHA ")
+    assert C.website(s.db, tour)["before"] == s.tour.name
+    assert C.open_for(s.db, tour) == (2, 1)
+    s.db.commit()
+    w = s.then()
+    club = w.clubs[alpha.id]
+    assert [(c.name, c.kept, c.price, c.fee) for c in club.staff] == [(c.name, True, c.price, c.fee) for c in before.staff] and len(club.staff) == 2
+    assert club.sponsor["name"] == before.sponsor["name"] and club.sponsor["key"] == "stage"
+    assert club.purse == club.opening == 12 * CR and club.book == [] and not club.marks and w.draft.seconds == 45     # money starts again
+    assert not w.clubs[new.id].staff and w.clubs[new.id].sponsor is None
+    free = {c.name: c for c in C.free(w)}
+    assert "Ashish Nehra" in free and "Stephen Fleming" not in free and free["Lasith Malinga"].price == 7 * LAKH and len(w.coaches) == 81
+    C.start(tour, random.Random(1))
+    kinds = {c.kind for c in C.options(s.then(), alpha.id)}
+    assert kinds == {"pace", "spin", "field", "mental"}                                 # only the free places
+    with pytest.raises(C.Refused, match="is with"):
+        C._sign(N(w=s.then()), new.id, next(c for c in w.coaches.values() if c.name == "Stephen Fleming"))
+
+
+def test_what_is_owed_comes_along(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    fee = s.coach("Stephen Fleming").fee
+    s.db.query(Deal).filter_by(what="sign").update({"fee": 90 * CR})
+    s.db.commit()
+    s.play()
+    assert s.club().staff[0].owed == 90 * CR != fee
+    tour, (alpha, _b) = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    s.db.commit()
+    assert s.then().clubs[alpha.id].staff[0].owed == 90 * CR
+    assert C.standing(s.db, tour, alpha)[0] == "unpaid"
+    C.settings(tour, grant=100 * CR, seconds=90, purses={})
+    C.pay(tour, alpha.id, s.then().clubs[alpha.id].staff[0].id)                          # already before the draft
+    assert s.then().clubs[alpha.id].purse == 10 * CR
+
+
+def test_an_owner_makes_room_before_the_draft(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    C.sign_sponsor(s.tour, s.team.id, "win")
+    tour, (alpha, bravo) = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    s.db.commit()
+    assert C.standing(s.db, tour, alpha) == ("setup", "The coach draft is coming. Your purse: 10 Cr. 1 of your coaches stayed from last season. Make a list for the free places.")
+    fleming = s.then().clubs[alpha.id].staff[0].id
+    assert C.let_go(tour, alpha.id, fleming, only=500) == "Stephen Fleming"
+    assert C.desk(s.db, tour, alpha)["mine"]["offers"]
+    C.sign_sponsor(tour, alpha.id, "safe")
+    assert s.then().clubs[alpha.id].sponsor["key"] == "safe" and C.desk(s.db, tour, alpha)["mine"]["offers"] == []
+    with pytest.raises(C.Refused, match="for this season"):
+        C.sign_sponsor(tour, alpha.id, "win")
+    C.start(tour, random.Random(1))
+    first = C.on_turn(s.then())
+    C.pick(tour, first, fleming)                                                        # free for everyone now
+    C.finish(tour)
+    C.undo(tour)                                                                        # what was done before the draft doesn't stop this
+    assert fleming not in s.then().hired and s.then().clubs[alpha.id].sponsor["key"] == "safe"
+
+
+def test_clubs_are_matched_the_surest_way(next_season):
+    from models import AuctionFranchise, AuctionSeason, LeagueSeason
+    s = next_season
+    s.draft("Stephen Fleming")
+    C.pick(s.tour, s.everyone[1].id, s.coach("Ashish Nehra").id)
+    tour, (kings, alpha, twin) = s.go("Kings", "Alpha", "Bravo XI")
+    auction = AuctionSeason(name="Two")
+    s.db.add(auction)
+    s.db.flush()
+    s.db.query(LeagueSeason).filter_by(tournament_id=tour.id).one().auction_season_id = auction.id
+    s.db.add(AuctionFranchise(season_id=auction.id, name="Kings", previous_team_id=s.everyone[1].challenge_team_id))     # Bravo has a new name
+    s.db.commit()
+    C.open_for(s.db, tour)
+    s.db.commit()
+    assert {i: [c.name for c in club.staff] for i, club in s.then().clubs.items()} == {kings.id: ["Ashish Nehra"], alpha.id: ["Stephen Fleming"], twin.id: []}
+
+
+def test_an_admin_can_start_without_last_season(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    tour, (alpha, _b) = s.go("Alpha", "Bravo")
+    assert C.from_website(s.db, tour, {"do": "on"}).startswith("Clubs have a purse now. Clubs kept 1 coach from last season.")
+    s.db.commit()
+    kept = s.then().clubs[alpha.id].staff[0].id
+    assert C.website(s.db, tour)["kept"] == 1
+    assert next(r for r in C.website(s.db, tour)["coaches"] if r["c"].id == kept)["fixed"]
+    with pytest.raises(C.Refused):
+        C.remove_coach(tour, kept)
+    C.close(s.db, tour)
+    s.db.commit()
+    C.settings(s.tour, grant=12 * CR, seconds=45, purses={})
+    C.from_website(s.db, tour, {"do": "on", "fresh": "1"})
+    s.db.commit()
+    w = s.then()
+    assert not w.hired and not w.deals and len(w.coaches) == 81 and (w.draft.grant, w.draft.seconds) == (C.GRANT, C.SECONDS) == (10 * CR, 90)     # as the website says
+
+
+def test_a_sponsor_can_not_be_changed_while_the_first_match_is_on(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    C.sign_sponsor(s.tour, s.team.id, "safe")
+    tour, (alpha, bravo) = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    s.db.add(F(tournament_id=tour.id, team1_id=bravo.id, team2_id=alpha.id, status="live"))
+    s.db.commit()
+    assert C.desk(s.db, tour, alpha)["mine"]["offers"] == [] and not s.then().clubs[alpha.id].form
+    with pytest.raises(C.Refused, match="for this season"):
+        C.sign_sponsor(tour, alpha.id, "win")
+    assert C.sign_sponsor(tour, bravo.id, "win")                                         # had none: from now on, as before
+
+
+def test_last_season_is_read_behind_its_lock(next_season, monkeypatch):
+    s, order, real = next_season, [], C.world
+    s.draft("Stephen Fleming")
+    tour, _teams = s.go("Alpha", "Bravo")
+    from sqlalchemy.orm import Query
+    lock = Query.with_for_update
+    monkeypatch.setattr(Query, "with_for_update", lambda q, *a, **k: (order.append("lock"), lock(q, *a, **k))[1])
+    monkeypatch.setattr(C, "world", lambda *a: (order.append("read"), real(*a))[1])
+    C.open_for(s.db, tour)
+    assert order[:2] == ["lock", "read"]
+
+
+def test_a_league_without_coaches_stays_without(next_season):
+    s = next_season
+    C.close(s.db, s.tour)
+    tour, _teams = s.go("Alpha", "Bravo")
+    assert C.last_season(s.db, tour) is None and C.website(s.db, tour)["before"] is None
+    assert C.open_for(s.db, tour) == (0, 0)

@@ -1,4 +1,45 @@
-## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; pull request #708 open)
+## 2026-12-27 — Coaches and sponsors carry over to the next season
+
+**Asked for:** "Carry over", the owner's answer to whether coaches and sponsors stay for the next season or every season starts fresh.
+
+**How it works:** when a season's tournament is made (`league_season_service.create_season_tournament`) or an admin turns clubs on in it (`club_coaches.open_for`), `last_season` finds the tournament of the season before. If its clubs had coaches, `_carry` copies its list of coaches and stores for each club that is back what it ended with, as deals: `keep` (a coach, at the same fee, no price paid), `owe` (what it still owes him, so he stays angry) and `sponsor` with `fee` = the number of the sponsor's name (names depend on the team id, which is new). `fold` reads them like the others. New again: purse (auction leftover + the same grant), ticket price, targets, crowds, wins.
+Deals made before the draft get a turn below zero, so `undo` still works after the draft. `_same_clubs` matches teams by league side, then the franchise link of the player auction (`previous_team_id`), then the name.
+
+**Modified files:**
+- `services/club_coaches.py`: the above; `pay` and `let_go` also work before the draft; `website` gets `before` and `kept`; "on" with `fresh` starts without last season.
+- `services/club_business.py`: `sponsor(..., name)`, `may_sign` (a sponsor that stayed can be changed until the club's first match).
+- `services/league_season_service.py`: turns it on in the new tournament and says so in the message.
+- `services/stats_hub/coach_desk.py`, `handlers/stats_coaches.py`, `static/statshub/coaches.js`, `templates/admin_tournament_detail.html`: show it. `models.py`: comments only, **no new column or table**.
+- `docs/stats-bot.md`, `docs/league-seasons.md`; tests in `test_club_coaches.py` (+8), `test_club_coaches_hq.py` (+1), `test_league_seasons.py` (+2), `statshub_coaches_ui_test.cjs`.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file alone, all 46 files that touch clubs, dynamics, seasons, Stats HQ or the tournament page: 906 passed, 5 failed (`test_bot_menu_commands` 1, `test_league_seasons_command` 4), all in the known list below, which fails on `main` too. Before the change the four closest files passed (89). On PostgreSQL 16: a season with a draft and sponsors, the next one, letting go, its draft, switching off. Stats HQ looked at in Chromium at 390 px and the website section at 1000 px, with a made-up season.
+**Not tried:** real Telegram, the production database.
+
+**Review of #709:** Codex found nothing. CodeRabbit: "Start fresh" on the website now says everything it resets; `open_for` locks last season's tournament before it reads it (one moment for deals and results); a sponsor that stayed can't be changed while the club's first match is live (`club.on_now`). Two more tests, both fail on the code before; the ten closest files pass (233) and the PostgreSQL run was repeated.
+
+**Known, by design:** if last season's tournament was deleted, nothing carries over. A club that keeps all six coaches has nothing to draft and keeps its 10 crore; lower "Extra for every club" on the website if that is too much. If every club is full, the draft ends at once without a post. The guide video doesn't show this.
+
+**Pending:** nothing here. The owner said to fix what CodeRabbit finds on pull request #709 and then merge it. Not approved, not built: match time booking, tired players, Team of the Day picture, replacement signing.
+
+**Exact next step:** merge #709 if it is still open, then deploy the main bot and website first, then Stats HQ.
+
+## 2026-12-27 — Guide video for team owners (no code changed)
+
+**Asked for:** a guide video from a team owner's point of view about every new or upgraded tournament feature.
+
+**Completed:** a 3:27 vertical video (1080 x 1920) made outside the repo and sent to the owner in the chat. It shows the real Stats HQ screens of a made-up season and the Season 7 pictures: Start in Stats HQ, match days, My club, coach draft, club money, home ground, Playing XI with five Impact options, team talk, messages after a match, playoffs, season report, commands.
+
+**Modified files:** only this one. The video is not in the repo because of its size.
+
+**Pending:** the owner has not said yet whether coaches and sponsors carry over to the next season or start fresh. Nothing is built for that.
+
+**Known bugs:** none new; the earlier list below still stands.
+
+**Tests:** none needed, no code changed.
+
+**Exact next step:** wait for the owner's answer on carry-over. If a feature shown in the video changes, the video is out of date.
+
+## 2026-12-27 — Clubs with money and a coach draft (with sponsors, targets and season reports; pull request #708 merged)
 
 **Asked for:** "merge it then build the coach draft". Pull request #707 (home grounds) is merged (`93a7b41`); this is new work on the restarted branch.
 
@@ -36,7 +77,7 @@ Money: 25 single and 12 double round robins with 15 clubs and playoffs (a script
 **Deadlock found and fixed:** on PostgreSQL an owner's action and a result saved at the same moment could wait for each other (one held the team and wanted the tournament, the other the reverse), and one was thrown out, sometimes the result. `_Change` now locks the tournament first, then the draft, then teams: keep that order. Checked on PostgreSQL 16 with 8 threads for 35 seconds (three saving and deleting results, three clubs, two admins): 34 deadlocks in 25 seconds before, none after in about 1,250 actions, stored morale right for every team, slowest 0.34 s. The earlier race (owners, clocks, admin) again: nothing wrong. SQLite can't show this. `services/home_ground.py` never locks the tournament, so it isn't affected.
 Each file alone: `test_club_coaches.py` 35 passed, `test_club_coaches_hq.py` 20, and ten related files, all passed.
 
-**Next step:** merge #708 when the reviews are done (the owner asked for that). Then decide what goes on to the next season: coaches and sponsors don't yet (`league_season_service.TEAM_CARRY_FIELDS`). Deploy the main bot, the website and Stats HQ before an admin turns it on.
+**Next step:** #708 is merged (`aa3c22a`), Codex found nothing in its last look. Deploy the main bot first, then the website and Stats HQ, and only then switch "Clubs and coaches" on for a tournament. Nothing else is started. Open question for the owner: should coaches and sponsors go on to the next season? They don't yet (`league_season_service.TEAM_CARRY_FIELDS`).
 
 ## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)
 

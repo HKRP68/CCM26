@@ -73,7 +73,8 @@ def news(w, last):
         return None
     lines, shown, skipped = [], None, []
     if last is None:
-        lines.append(f"🧢 <b>The coach draft is on!</b>\n{len(w.order)} clubs, {C.ROUNDS} rounds. The smallest purse picks first, and every round turns round.")
+        lines.append(f"🧢 <b>The coach draft is on!</b>\n{len(w.order)} clubs, {C.ROUNDS} rounds. The smallest purse picks first, and every round turns round."
+                     + (" Coaches from last season stay with their club, so it picks only for its free places." if any(deal.what == "keep" for deal in w.deals) else ""))
     elif d.turn < last[2] or any(e["n"] < last[2] for e in fresh):
         lines.append("↩️ The last pick was taken back.")
     elif last[1] == "paused" and d.status == "live" and not fresh:
@@ -140,7 +141,7 @@ def staff_picture(session, tour, w):
     dear = max(signed, key=lambda s: (s.price, s.stars))
     order = sorted(w.clubs, key=lambda i: (-sum(s.stars for s in w.clubs[i].staff), w.clubs[i].team.name))
     view = dict(_frame(tour, f"{len(signed)} COACHES"), kinds=SHORT,
-                facts=[("SIGNED", len(signed), ""), ("SPENT", _short(sum(s.price for s in signed)), ""), ("TOP PRICE", brand.latin(dear.name).upper(), _short(dear.price))],
+                facts=[("SIGNED", len(signed), ""), ("SPENT", _short(sum(s.price for s in signed if not s.kept)), ""), ("TOP PRICE", brand.latin(dear.name).upper(), _short(dear.price))],
                 rows=[dict(who=_side(session, w, i), left=_short(w.clubs[i].purse), staff={s.kind: (brand.latin(s.name), s.stars) for s in w.clubs[i].staff}) for i in order])
     return brand.jpeg(cards.staff_card(view))
 

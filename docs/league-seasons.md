@@ -58,6 +58,11 @@ ground and pitches — and builds the fixtures the way the Tournaments page woul
 A test classifies every `Tournament` column as rule or run state, so a column
 added later fails instead of silently starting next season on its default.
 
+Where last season's clubs had money and coaches (Stats HQ), they are on in the new
+tournament too: every club keeps its coaches and its shirt sponsor, with a new
+purse. Check the purses on the Manage page, then start the coach draft. See
+"Clubs and coaches" in [stats-bot.md](stats-bot.md).
+
 Three things are not copied as they were, and the message after creating it
 says so when they apply:
 

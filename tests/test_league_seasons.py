@@ -480,6 +480,26 @@ class NextTournamentTests(LeagueCase):
         self.assertEqual((False, 1), (tour.special_graphics_enabled, tour.special_graphics_type))
         self.assertIn("choose this season's design", message)
 
+    def test_clubs_keep_their_coaches(self):
+        from models import TournamentClubDeal, TournamentCoach, TournamentTeam
+        from services import club_coaches
+        club_coaches.open_for(self.session, self.tour)
+        self.session.flush()
+        mumbai = self.session.query(TournamentTeam).filter_by(tournament_id=self.tour.id, name="Mumbai").one()
+        coach = self.session.query(TournamentCoach).filter_by(tournament_id=self.tour.id, name="Stephen Fleming").one()
+        self.session.add(TournamentClubDeal(tournament_id=self.tour.id, tournament_team_id=mumbai.id, what="sign", coach_id=coach.id, price=coach.price, fee=coach.fee))
+        tour, message = self._next()
+        self.assertIn("Clubs kept 1 coach from last season.", message)
+        self.assertIn("start the coach draft", message)
+        clubs = {c.team.name: [s.name for s in c.staff] for c in club_coaches.world(self.session, tour.id).clubs.values()}
+        self.assertEqual({"Mumbai": ["Stephen Fleming"], "Chennai": []}, clubs)
+
+    def test_a_league_without_club_money_gets_none(self):
+        from services import club_coaches
+        tour, message = self._next()
+        self.assertFalse(club_coaches.on(self.session, tour))
+        self.assertNotIn("coach", message)
+
     def test_sync_picks_up_a_publish_made_elsewhere(self):
         A, LS = self.A, self.LS
         season, auction, _ = LS.start_mini_auction(

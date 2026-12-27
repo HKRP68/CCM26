@@ -34,8 +34,15 @@ def offers(team_id):
     return [dict(offer._asdict(), name=SPONSORS[offer.key][(team_id + n) % 5]) for n, offer in enumerate(OFFERS)]
 
 
-def sponsor(team_id, key):
-    return next((o for o in offers(team_id) if o["key"] == key), None)
+def sponsor(team_id, key, name=None):
+    """What this club was offered. ``name``: the number of the name on a shirt that came along from last season."""
+    deal = next((o for o in offers(team_id) if o["key"] == key), None)
+    return dict(deal, name=SPONSORS[key][name], kept=True) if deal and name is not None else deal
+
+
+def may_sign(club):
+    """One sponsor for a season. One that stayed from last season can be changed until the first match begins."""
+    return club.sponsor is None or bool(club.sponsor.get("kept")) and not club.form and not club.on_now
 
 
 def pays(deal, res, first_playoff):

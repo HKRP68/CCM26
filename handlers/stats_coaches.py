@@ -75,7 +75,7 @@ def coaches_card(session, tour, team=None):
         card.text(("⚠️ " if said[0] in ("unpaid", "pick") else "") + said[1])
     if tour.status == "completed":
         rows = []
-    elif d.status == "done":        # also when it was ended early, with a club still on the clock
+    elif d.status in ("setup", "done"):        # also when it was ended early, with a club still on the clock
         rows = pay_rows(w, team.id)
     elif up == team.id:
         rows = turn_rows(w)
