@@ -1,4 +1,4 @@
-## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (pull request #710 open, first reviews answered)
+## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (pull request #710, merged into `main` as `8ca3f87`)
 
 **Asked for:** a pitch draft (7 types x 7 = 49 pitches, three for each of 15 teams; "Dead" is out), changing pitches during the season for club money, more seats for club money, and `/counter 21` on a coach another club picks. A club can also name its own price when it picks. The owner saw and answered this proposal: counters for Head Coaches and 3-star coaches, 20 seconds, 25 lakh a step, two picks of others in a draft; pitch picks are free, a first change costs 50 lakh, the second 1 crore, two at most; 5,000 seats for 40 lakh, up to 60,000.
 
@@ -26,9 +26,9 @@
 
 **Known limits:** turning Clubs and coaches off deletes its deals, so a paid pitch is worn from the season's start again. The guide video doesn't show these features.
 
-**Pending:** the reviewers' second look at #710, then the owner's word to merge. Deploy the main bot and the website first, then Stats HQ.
+**Pending:** nothing to build. Deploy the main bot and the website first, then Stats HQ.
 
-**Exact next step:** answer what the reviews of #710 still find. Merge only when the owner says so.
+**Exact next step:** the owner deploys and tries a pitch draft and a coach draft with counters. Then build what they ask for next, on this branch, which starts from `main` again.
 
 ## 2026-12-27 — Coaches and sponsors carry over to the next season (pull request #709 merged)
 
