@@ -1,4 +1,4 @@
-## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (IN PROGRESS on the branch)
+## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (pull request open)
 
 **Asked for:** "Team Stadium where they can manage pitches … as tournament goes ahead pitch gets worn". Agreed: home stadiums and pitch wear now. The coach system is only a suggestion and NOT approved yet.
 
@@ -21,9 +21,9 @@
 
 **Measured** (700 full matches each, same seeds, `tools/pitch_calibration` with the hook): wear 95% lowers a first innings by 9 to 10 runs (5-6%) and the chase win rate by 0 to 3.5 points (one standard error is 1.9). A watered Green pitch: no change in totals.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed; `tests/test_home_ground_hq.py`: 18 passed; `tests/test_dynamics_admin_web.py`: 9 passed. The 80 test files that touch schedules, pitches or simulation, each file alone: no new failures. These fail the same on `main` (checked in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_chase_model` 1, `test_event_studio` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2; known before: `test_concussion_substitute` 2, `test_webapp_tournament` 1.
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed; `tests/test_home_ground_hq.py`: 18 passed; `tests/test_dynamics_admin_web.py`: 9 passed. The 173 test files that touch tournaments, schedules, pitches, simulation, leagues, challenges and Stats HQ, each file alone: 21 failures in 12 files, and the same 21 on `main` (each of the 12 run in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_challenge_league_commands` 1, `test_chase_model` 1, `test_concussion_substitute` 2, `test_event_studio` 1, `test_league_seasons_command` 4, `test_stats_fairness` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2, `test_tournament_summary_card` 2, `test_webapp_tournament` 1. `test_odi_engine_v2` is skipped on both.
 
-**Next step:** finish the wide test run, each file alone, against `main`; then ask the user about a pull request. Deploy the main bot first (it makes the columns), then Stats HQ.
+**Next step:** the pull request is open; answer its reviewers. Merge only when the user says so. Deploy the main bot first (it makes the columns), then Stats HQ.
 
 ## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)
 
