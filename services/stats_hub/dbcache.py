@@ -23,6 +23,8 @@ import re
 import sys
 import threading
 import time
+import weakref
+import zlib
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,10 @@ HOT_SECONDS, HOT_ENTRIES = 600, 300
 # match then costs one scorecard, not every scorecard of the tournament again.
 BIG = {"tournament_matches.scorecard_json": "id", "league_record_configs.archive_json": "season_id",
        "stats_seasons.player_match_stats_json": "id"}
-MAX_TEXT = 64 << 20
+# They are held compressed, at about a fifteenth of their size: enough for some
+# thousand matches, which would otherwise be fetched again and again.
+MAX_TEXT = 28 << 20
+TEXTS_AT_ONCE = 25
 
 _VOLATILE = re.compile(r"\b((?:insert|update|delete)\b|now\(|current_timestamp|random\(|nextval|current_date|for share|set_config|version\(|pg_\w+|advisory\w*)", re.I)
 _SEEN = ContextVar("stats_tables_read", default=None)
@@ -94,6 +99,14 @@ def _words(statement):
     return frozenset(re.findall(r"[a-z_][a-z0-9_]*", statement.lower()))
 
 
+def _pack(text):
+    return b"" if text is None else zlib.compress(text.encode("utf-8", "surrogatepass"), 1)
+
+
+def _unpack(small):
+    return zlib.decompress(small).decode("utf-8", "surrogatepass") if small else None
+
+
 def _weigh(rows):
     total = pictures = 0
     for row in rows:
@@ -115,6 +128,15 @@ def keep(session, *rows):
     session.info.setdefault("stats_kept", []).extend(rows)
 
 
+EVERY = weakref.WeakSet()  # every Kept there is
+
+
+def forget_results():
+    for kept in list(EVERY):
+        with kept.lock:
+            kept.items.clear()  # not the gates: someone may be building behind one
+
+
 class Kept:
     """Worked-out results, used again while the tables behind them are unchanged.
 
@@ -125,6 +147,7 @@ class Kept:
     def __init__(self, most, seconds=300, alone=0):
         self.most, self.seconds, self.alone = most, seconds, alone
         self.lock, self.items, self.making = threading.Lock(), OrderedDict(), {}
+        EVERY.add(self)
 
     def _held(self, key, memory, seconds, alone):
         with self.lock:
@@ -219,31 +242,35 @@ class Memory:
         """The rows with the long texts where their markers are."""
         if not held.big:
             return held.rows
-        found, wanted = {}, {}
+        found, packed, wanted = {}, {}, {}
         with self.lock:
             for at, column in held.big.items():
                 for row in held.rows:
-                    if row[at] is None or (column, row[at]) in found:
+                    if row[at] is None or (column, row[at]) in packed:
                         continue
                     ident, _colon, version = row[at].partition(":")
                     text = self.texts.get((column, ident))
                     if text is not None and text[0] == version:
                         self.texts.move_to_end((column, ident))
-                        found[column, row[at]] = text[1]
+                        packed[column, row[at]] = text[1]
                     else:
                         wanted.setdefault(column, {})[ident] = row[at]
+        for at in list(packed):
+            found[at] = _unpack(packed.pop(at))
         for column, idents in wanted.items():
-            table, key = column.split(".")[0], BIG[column]
-            rows, _what = self.fetch(f"SELECT {key}::text, xmin::text, {column} FROM {table} WHERE {key} = ANY(%s)", (([int(i) for i in idents],),))
-            with self.lock:
+            table, key, every = column.split(".")[0], BIG[column], list(idents)
+            for start in range(0, len(every), TEXTS_AT_ONCE):
+                rows, _what = self.fetch(f"SELECT {key}::text, xmin::text, {column} FROM {table} WHERE {key} = ANY(%s)", (([int(i) for i in every[start:start + TEXTS_AT_ONCE]],),))
                 for ident, version, text in rows:
                     if idents[ident] == f"{ident}:{version}":
                         found[column, idents[ident]] = text
-                    old = self.texts.pop((column, ident), None)
-                    self.texts[column, ident] = (version, text)
-                    self.text_size += len(text or "") - (len(old[1] or "") if old else 0)
-                while self.text_size > MAX_TEXT and len(self.texts) > 1:
-                    self.text_size -= len(self.texts.popitem(last=False)[1][1] or "")
+                    small = _pack(text)
+                    with self.lock:
+                        old = self.texts.pop((column, ident), None)
+                        self.texts[column, ident] = (version, small)
+                        self.text_size += len(small) - (len(old[1]) if old else 0)
+                        while self.text_size > MAX_TEXT and len(self.texts) > 1:
+                            self.text_size -= len(self.texts.popitem(last=False)[1][1])
             if any((column, marker) not in found for marker in idents.values()):
                 # A row was written or deleted in between. Its other fields are the
                 # old ones, so ask for all of it at once, and afresh the next time.
@@ -346,6 +373,17 @@ class Memory:
                 while self.size > MAX_BYTES and len(self.answers) > 1:
                     self.size -= self.answers.popitem(last=False)[1].size
         return made
+
+    def forget_texts(self):
+        with self.lock:
+            self.texts.clear()
+            self.text_size = 0
+
+    def forget(self):
+        self.forget_texts()
+        with self.lock:
+            self.answers.clear()
+            self.size = 0
 
     # ── Keeping it ready ─────────────────────────────────────────────
     def refresh(self):

@@ -12,10 +12,12 @@ import hashlib
 import re
 import threading
 
-from services.stats_hub import book as B, chances
+from services.stats_hub import book as B, chances, room
 from services.stats_hub.book import norm, num
 
 _LOCK = threading.Lock()
+MOST = 2        # tournaments with every ball as a row, 25 MB each for the biggest
+_latest = []    # their books, the last one asked for at the end
 KNOCKOUT = lambda stage: stage not in B.LEAGUE_STAGES
 
 
@@ -68,12 +70,27 @@ def read(session, tour):
     B.signature(session, tour)  # a kept answer must know which tables it came from
     book = B.read(session, tour)
     held = getattr(book, "facts", None)
-    if held is None:
+    last = _latest[-1:]
+    if held is None or not last or last[0] is not book:
         with _LOCK:
             held = getattr(book, "facts", None)
             if held is None:
-                held = book.facts = build(session, book)
+                with room.heavy:
+                    held = book.facts = build(session, book)
+            _latest[:] = [b for b in _latest if b.id != book.id] + [book]  # a new result makes a new book
+            _drop(MOST)
     return held
+
+
+def _drop(most):
+    while len(_latest) > most:
+        _latest.pop(0).facts = None
+
+
+def forget(most):
+    """Keep the rows of only the ``most`` tournaments asked about last."""
+    with _LOCK:
+        _drop(most)
 
 
 def build(session, book):

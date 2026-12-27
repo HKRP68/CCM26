@@ -1,3 +1,23 @@
+## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (IN PROGRESS)
+
+**Asked for:** the Stats HQ Mini App says "Something went wrong. The figures couldn't be loaded. Try again shortly." each time a tab is opened.
+
+**Cause:** the live site answered with an empty 503 from Render (not from the app) right after a few big screens. Render's free plan has 512 MB. On a PostgreSQL copy as big as the live league (12 tournaments, 871 matches, 164 MB of scorecards) the old code used 463 MB after its start, 634 MB after one person opened every screen, and 1,248 MB with six people at once. The Render log itself could not be seen from here; "Ran out of memory" in the service's Events would confirm it.
+
+**Done, step 1 (server):**
+- `services/scorecard_lines.py`: `texts()` reads deferred scorecards 25 at a time; `shared()` keeps repeated words once; `MOST` 800 -> 2000 (a league with more matches than that missed every time).
+- `services/tournament_service.match_scorecards`, `league_records.evidence` (new `each=`), `player_stat_splits.live_matches`, `cricket_portal_statistics._games` (new `each=`): use it. The main bot shares these; its answers are unchanged.
+- `services/stats_hub/book.py`, `archive.py`: deliveries go as soon as a match is added up. `facts.py`: at most two tournaments with every ball as a row.
+- `services/stats_hub/dbcache.py`: texts kept compressed (28 MB holds thousands; before, 64 MB held about 300 and the rest were downloaded again).
+- `services/stats_hub/web.py`: ready answers kept once, compressed. `graphics.py`, `media.py`: fewer artwork parts and pictures kept.
+- `services/stats_hub/room.py` (new): one heavy read at a time, and a guard that lets go of kept figures from 66% of the limit; started in `stats_bot.main`. `STATS_MEMORY_MB` overrides the limit.
+
+**Measured:** 279 MB after the start, 331 MB peak for one person opening everything, 461 MB for six at once.
+
+**Tests:** 582 answers (all Mini App pages, reports, league pages, bot cards) compared between `1e80eb6` and this tree on that copy: identical except the "updated" clock. `pytest --asyncio-mode=auto`, each file alone: `test_stats_memory.py` (new) 17 passed; the 14 Stats HQ files 269 passed.
+
+**Exact next step:** `static/statshub/core.js` `request()`: ask again by itself after 429/502/503/504, and say "starting" instead of a dead end. Then the shared-helper tests against the baseline.
+
 ## 2026-12-27 — Review of pull request #705 worked through (branch `claude/confident-galileo-cdwhfd`)
 
 **Asked for:** fix what CodeRabbit finds, then merge.

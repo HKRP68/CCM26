@@ -5,6 +5,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from itertools import product
 
+from sqlalchemy.orm import defer
+
 from engine.pitch_registry import PITCHES
 
 
@@ -300,17 +302,17 @@ def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=No
     for cap in session.query(CaptainMatchPerformance).filter_by(tournament_id=tournament_id):
         if cap.evidence_available:
             captain_map[cap.source_match_id][cap.tournament_team_id] = (cap.captain_roster_id, cap.captain_player_id)
-    fixtures = (session.query(TournamentMatch, Match.pitch_type, Match.batting_first_id)
+    fixtures = (session.query(TournamentMatch, Match.pitch_type, Match.batting_first_id).options(defer(TournamentMatch.scorecard_json))
                 .outerjoin(Match, Match.id == TournamentMatch.match_id)
                 .filter(TournamentMatch.tournament_id == tournament_id,
                         TournamentMatch.status == "completed",
                         TournamentMatch.scorecard_json.isnot(None))
-                .order_by(TournamentMatch.id))
+                .order_by(TournamentMatch.id).all())
     matches = []
-    for match, played_pitch, batting_first_id in fixtures:
+    for (match, played_pitch, batting_first_id), raw in zip(fixtures, scorecard_lines.texts(session, [row[0] for row in fixtures])):
         batted_first = None
         try:
-            card = scorecard_lines.card(match.scorecard_json)
+            card = scorecard_lines.card(raw or "[]")
         except ValueError:
             card = None
         if not card or not card["lines"]:
@@ -320,7 +322,7 @@ def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=No
         if totals_only or fielding_only:
             lines, batted_first = card["lines"], card["batted_first"]
         else:
-            lines = [line for line in _json(match.scorecard_json, list) or []
+            lines = [line for line in _json(raw, list) or []
                      if isinstance(line, dict)]
         ids = (match.team1_id, match.team2_id)
         sides = {key(names[tid]): tid for tid in ids if tid in names and names[tid]}
@@ -365,7 +367,7 @@ def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=No
                 venue_side=("home" if side == match.home_team_id else "away") if match.home_team_id in ids else None,
                 innings_role=("defend" if side == first else "chase") if first is not None else None,
                 stage=match.stage) for side in ids if side in names}
-            field_rows = [row for row in scorecard_lines.fielding(match.scorecard_json, context)
+            field_rows = [row for row in scorecard_lines.fielding(raw, context)
                           if (not name or key(row["name"]) == name) and (not fielding_search or fielding_search in key(row["name"]))]
         if players or field_rows or fielding:
             pitch = lines[0].get("played_pitch") or played_pitch or match.pitch_type

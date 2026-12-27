@@ -133,7 +133,7 @@ def _slanted(image, x, y, words, size, width):
 
 # ── Shapes ───────────────────────────────────────────────────────────
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=32)
 def _mask(width, height, radius, cut):
     """A smooth-edged panel: rounded, or with two corners sliced off."""
     n = 3
@@ -175,7 +175,7 @@ def _cover(art, width, height):
     return art.crop((left, 0, left + width, height))
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=2)
 def _type2_field(height):
     small = Image.new("RGB", (64, 64))
     stops = ((0, (0, 37, 83)), (.48, (7, 22, 43)), (1, (0, 85, 149)))
@@ -187,7 +187,7 @@ def _type2_field(height):
     return small.resize((W, height), Image.Resampling.BICUBIC)
 
 
-@lru_cache(maxsize=12)
+@lru_cache(maxsize=2)  # about 16 MB each
 def _background(key, theme, height):
     image = Image.new("RGBA", (W, height), (7, 14, 28, 255))
     try:
@@ -309,7 +309,7 @@ def _look_for(session, tour):
     return {SPACIAL: "spacial", SPACIAL_TYPE2: "type2"}.get(theme, "theme"), theme
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=96)
 def _round_art(data, size, square=False):
     art = Image.open(io.BytesIO(data)).convert("RGBA")
     art.thumbnail((size, size), Image.Resampling.LANCZOS)
@@ -579,6 +579,13 @@ def clear():
     with _lock:
         _casts.clear()
         _done.clear()
+
+
+def forget_artwork():
+    """The parts pictures are put together from. They are drawn again when needed."""
+    for part in (_mask, _type2_field, _background, _round_art):
+        part.cache_clear()
+    clear()
 
 
 def _cast(session, tournament_id):

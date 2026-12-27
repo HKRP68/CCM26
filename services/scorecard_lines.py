@@ -11,12 +11,30 @@ A match is known by its text: a corrected scorecard is simply another text.
 from collections import OrderedDict
 import json
 import marshal
+import sys
 import threading
 
-MOST = 800            # matches, about 10 KB each
+MOST = 2000           # matches, about 10 KB each; fewer than a league has, and every round over them misses
 MOST_ARCHIVES = 16    # whole deleted seasons
+AT_ONCE = 25          # whole texts held together while going through a season
 _lock = threading.Lock()
 _cards, _archives, _fielding = OrderedDict(), OrderedDict(), OrderedDict()
+
+
+def shared(value):
+    """The same value, its words held once for all matches.
+
+    Every match read from JSON brings its own copy of "bat_runs", of the team
+    names and so on. Across a league that is most of what its matches take up.
+    """
+    kind = type(value)
+    if kind is str:
+        return sys.intern(value) if len(value) < 60 else value
+    if kind is dict:
+        return {shared(k): shared(v) for k, v in value.items()}
+    if kind is list:
+        return [shared(v) for v in value]
+    return value
 
 
 def _kept(store, most, raw, build, about=None):
@@ -26,7 +44,7 @@ def _kept(store, most, raw, build, about=None):
         if packed is not None:
             store.move_to_end(key)
     if packed is None:
-        packed = marshal.dumps(build(raw))
+        packed = marshal.dumps(shared(build(raw)))
         with _lock:
             store[key] = packed
             while len(store) > most:
@@ -39,6 +57,24 @@ def clear():
         _cards.clear()
         _archives.clear()
         _fielding.clear()
+
+
+def texts(session, matches):
+    """Each match's saved text, in order, only a few of them in memory at a time.
+
+    For ``TournamentMatch`` rows read with ``scorecard_json`` deferred: a season's
+    texts are 45 MB and more. A text the session already holds is used as it is,
+    with any change to it that isn't saved yet.
+    """
+    from sqlalchemy import inspect
+    from models import TournamentMatch as M
+    matches = list(matches)
+    for start in range(0, len(matches), AT_ONCE):
+        group = matches[start:start + AT_ONCE]
+        absent = [m.id for m in group if "scorecard_json" in inspect(m).unloaded]
+        found = dict(session.query(M.id, M.scorecard_json).filter(M.id.in_(absent)).all()) if absent else {}
+        for m in group:
+            yield found.pop(m.id, None) if "scorecard_json" in inspect(m).unloaded else m.scorecard_json
 
 
 def _detail(lines):

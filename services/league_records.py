@@ -10,6 +10,7 @@ import logging
 from fractions import Fraction
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,9 @@ def short_evidence(session, season):
     return evidence(session, season, short=True)
 
 
-def evidence(session, season, *, short=False):
+def evidence(session, season, *, short=False, each=None):
+    """A season's matches. ``each`` may change a match as soon as it is read, so
+    its ball-by-ball rows needn't stay until the whole season has been."""
     from models import TournamentMatch, TournamentTeam
     from services import league_season_service as LS, scorecard_lines
     tour = LS.season_tournament(session, season)
@@ -99,21 +102,25 @@ def evidence(session, season, *, short=False):
             if short:
                 return scorecard_lines.archive(raw)
             data = json.loads(raw)
-            return data if isinstance(data, list) else []
+            data = data if isinstance(data, list) else []
         except (ValueError, TypeError):
             return []
+        for game in data if each else ():
+            each(game)
+        return data
     teams = {t.id: t.name for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
     result = []
-    for m in session.query(TournamentMatch).filter_by(tournament_id=tour.id, status="completed").order_by(TournamentMatch.completed_at, TournamentMatch.id):
-        if m.is_simulated:
-            continue
+    fixtures = [m for m in session.query(TournamentMatch).options(defer(TournamentMatch.scorecard_json))
+                .filter_by(tournament_id=tour.id, status="completed").order_by(TournamentMatch.completed_at, TournamentMatch.id)
+                if not m.is_simulated]
+    for m, raw in zip(fixtures, scorecard_lines.texts(session, fixtures)):
         card = None
         try:
-            card = scorecard_lines.card(m.scorecard_json or "[]") if short else None
+            card = scorecard_lines.card(raw or "[]") if short else None
             if card and card["analytics"] is not None:
                 lines = card["lines"]
             else:
-                card, lines = None, json.loads(m.scorecard_json or "[]")
+                card, lines = None, json.loads(raw or "[]")
         except (ValueError, TypeError):
             lines = []
         lines = [x for x in lines if isinstance(x, dict)] if isinstance(lines, list) else []
@@ -126,6 +133,8 @@ def evidence(session, season, *, short=False):
                            team1=teams.get(m.team1_id), team2=teams.get(m.team2_id),
                            winner=teams.get(m.winner_team_id), result=m.result_text,
                            runs1=m.inn1_runs, runs2=m.inn2_runs, lines=lines))
+        if each:
+            each(result[-1])
     return result
 
 

@@ -33,6 +33,10 @@ Stats HQ keeps what it has read in memory. Every four seconds, while someone is 
 
 A finished match is opened once. What is kept is its scorecard without the ball-by-ball rows, so `/seasons`, `/statstour` and the records only add figures up.
 
+### Memory
+
+Render's free plan gives a service 512 MB. One that asks for more is stopped and started again, and until it is back every screen of the Mini App says that the figures couldn't be loaded. So Stats HQ reads long scorecards a few at a time, one big page after another, and from about two thirds of the limit it lets go of kept figures and pictures, which are simply read again when someone wants them. The log then says `Memory was … MB of 512`. If your plan has more, the limit is found by itself where the server tells it; otherwise set `STATS_MEMORY_MB`, for example `2048`.
+
 If a picture takes longer than about half a second to draw, the bot sends the text at once and adds the picture to the same message.
 
 6. Optional: set `STATS_MAIN_BOT_USERNAME` (without the @). When someone asks this bot to play a match or run a draft, its answer then has a button to the main bot.

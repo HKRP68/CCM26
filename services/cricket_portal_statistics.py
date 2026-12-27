@@ -30,7 +30,7 @@ def _match_key(game):
     return (game.get('season_id'), game.get('fixture_id') or game.get('match_id'))
 
 
-def _games(session, series, season=None):
+def _games(session, series, season=None, each=None):
     """Read linked seasons, enriching pitch/format only from recorded sources."""
     held = getattr(series, 'held_games', None)
     if held is not None:  # Stats HQ keeps them between questions
@@ -39,7 +39,7 @@ def _games(session, series, season=None):
     from services import league_records as R, league_season_service as LS
     selected = [season] if season is not None else LS.seasons(session, series)
     tournaments = {item.id: item.tournament_id for item in selected}
-    games = [dict(game) for item in selected for game in R.evidence(session, item)]
+    games = [dict(game) for item in selected for game in (R.evidence(session, item, each=each) if each else R.evidence(session, item))]
     fixture_ids = [g['fixture_id'] for g in games if g.get('fixture_id')]
     match_ids = [g['match_id'] for g in games if g.get('match_id')]
     fixtures = {m.id: m for m in session.query(TournamentMatch).filter(TournamentMatch.id.in_(fixture_ids))} if fixture_ids else {}

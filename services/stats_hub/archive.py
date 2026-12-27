@@ -10,7 +10,8 @@ opening every one of them again for each question is slow.
 import re
 from types import SimpleNamespace
 
-from services.stats_hub import book as B, dbcache, records, seasons
+from services import scorecard_lines
+from services.stats_hub import book as B, dbcache, records, room, seasons
 from services.stats_hub.book import norm, num, rate
 
 _GAMES = dbcache.Kept(24, seconds=600)
@@ -41,9 +42,12 @@ class Shown:
 
     def _read(self, session, season):
         from services import cricket_portal_export as E, cricket_portal_statistics as S
-        games = S._games(session, self._series, season)
-        E._prepare_games(games)
-        for game in games:
+
+        def slim(game):
+            """What the deliveries add up to is worked out now, and they go before the next match is read."""
+            detail = next((line["record_detail"] for line in game.get("lines") or () if isinstance(line.get("record_detail"), dict)), {})
+            game["ball_format"] = game.get("ball_format") or detail.get("ball_format")
+            E._prepare_games([game])
             game["_prepared"] = True
             game["analytics"] = {k: v for k, v in (game.get("analytics") or {}).items() if k != "deliveries"}
             duels = next((line["player_duels"] for line in game["lines"] if isinstance(line.get("player_duels"), list) and line["player_duels"]), None)
@@ -52,7 +56,15 @@ class Shown:
                 line.pop("player_duels", None)
             if duels and game["lines"]:
                 game["lines"][0]["player_duels"] = duels
-        return games
+            for key in ("lines", "analytics"):
+                game[key] = scorecard_lines.shared(game[key])
+        with room.heavy:
+            return S._games(session, self._series, season, each=slim)
+
+
+def forget_matches():
+    with _GAMES.lock:
+        _GAMES.items.clear()
 
 
 def clear():
