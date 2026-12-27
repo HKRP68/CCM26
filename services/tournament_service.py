@@ -1526,6 +1526,7 @@ def delete_tournament_match(session, tournament_match_id):
         return None
     tid = tm.tournament_id
     # The tournament first, then injuries and tables: the order every result takes.
+    session.flush()     # what the caller changed must survive the fresh read
     session.query(Tournament).filter_by(id=tid).with_for_update().first()
     tm = session.query(TournamentMatch).filter_by(id=tm.id).populate_existing().one_or_none()
     if tm is None:      # removed by someone else a moment ago

@@ -411,6 +411,7 @@ class StrictTests(Base):
         self.turn_on(**kw)
         self.go_to(1)
         daily.tick(self.session, self.tour, self.now)
+        self.session.commit()
         return {r.team_id: r for r in self.rows()}
 
     def test_a_match_moved_to_a_later_day_is_no_longer_owed_today(self):

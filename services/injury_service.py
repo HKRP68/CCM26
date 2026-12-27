@@ -344,7 +344,7 @@ def serve_match(session, tournament_id, team_ids, *, tour=None, now=None,
         for row in (session.query(TournamentInjury)
                     .filter(TournamentInjury.tournament_id == int(tournament_id), TournamentInjury.tournament_team_id.in_(ids),
                             TournamentInjury.matches_remaining == 0, TournamentInjury.served_json.like(f'%"{OWED}"%'))
-                    .order_by(TournamentInjury.id).with_for_update().all()):
+                    .order_by(TournamentInjury.id).populate_existing().with_for_update().all()):
             served = _served(row)
             served[served.index(OWED)] = int(fixture_id)
             row.served_json = json.dumps(served)
@@ -361,8 +361,7 @@ def serve_match(session, tournament_id, team_ids, *, tour=None, now=None,
         if row.matches_remaining == 0:
             row.recovered_at = now
             recovered.append(row)
-    if rows:
-        session.flush()
+    session.flush()
     return recovered
 
 

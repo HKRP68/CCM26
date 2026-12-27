@@ -960,6 +960,7 @@ def record_import(session, plan):
             raise ValueError("The fixture changed after the import preview. Review the current result.")
     else:
         # A simulation may have been recorded since: then it is replaced, not counted twice.
+        session.flush()
         session.query(Tournament).filter_by(id=fixture.tournament_id).with_for_update().first()
         session.refresh(fixture)
         if fixture.status == "completed" and not fixture.is_simulated:
