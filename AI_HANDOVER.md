@@ -14,7 +14,7 @@
 
 **Traps:** rows recorded as version 1 must keep folding the old way. The captain bonus is fixed on purpose: +1 batsman, +1 bowler, +0.5 all-rounder. Let's Play tournaments get the strength and the news, but not the message before the toss.
 
-**Tests:** `test_dressing_room.py` (15) and the nine dynamics and captain review files pass, each file alone (setup in `CLAUDE.md`). `test_match_dynamics.py` has 2 failures, the same on a clean worktree. The wider run is still going.
+**Tests:** `test_dressing_room.py` (15) and the nine dynamics and captain review files pass, each file alone (setup in `CLAUDE.md`). `test_match_dynamics.py` has 2 failures, the same on a clean worktree. 182 related files on the first commit: 42 failures, every one also on a clean worktree of the commit before. After it only the team talk numbers changed (1.0 batting for 0.7 bowling; Attack against Stay calm wins 50.4% +/- 1.4 over 5,000 matches), and `test_dressing_room.py` was run again. The top against the bottom of the scale on Strong wins 81%, so Normal is the one to start with. Mini App and website panel looked at in Chromium at 390 px. **Not tried:** real Telegram, the production database, the new column on PostgreSQL.
 
 **Exact next step:** the owner tries one tournament on Normal, with a captain set for every team. Ideas not built: captains choosing their own on-field captain in chat, agreed match times, tired players playing weaker.
 
