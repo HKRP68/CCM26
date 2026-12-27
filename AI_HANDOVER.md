@@ -1,11 +1,30 @@
-## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`, in progress)
+## 2026-12-27 — Stats HQ as the tournament management bot (branch `claude/confident-galileo-cdwhfd`)
 
-**Asked for:** nothing of the dressing room in the main bot's Mini App; put it in Stats HQ; Stats HQ Mini App in the CMU Season 7 look; team owners get told about their progress in the tournament and about morale, unity, fans and captains.
+**Asked for:** nothing of the dressing room in the main bot's Mini App; put it in Stats HQ; Stats HQ Mini App in the CMU Season 7 look; team owners get told about their progress in the tournament and about morale, unity, fans and captains. Not merged, no pull request yet.
 
 **Completed**
-1. The block is out of `templates/webapp.html` and `services/tournament_webapp.py`; `test_dressing_room.py`, `test_dynamics_ui.py`, `test_dynamics_admin_web.py` and `test_webapp_tournament.py` pass.
+1. The block is out of the main bot's Mini App (`templates/webapp.html`, `services/tournament_webapp.py` are as before the feature).
+2. Stats HQ commands `/myclub`, `/spirit`, `/teamnews`.
+3. Private messages to owners after each match, on by default. Switches: `STATS_OWNER_NEWS`, one per tournament on the website, one per person.
+4. Mini App: My club tab, Dressing room on each team page, Dressing rooms under Table, message switch.
+5. The whole Mini App in the Season 7 look; night by default, light in the guide under Display.
 
-**Pending, in this order:** (2) the figures in Stats HQ, a "My team" screen and `/myteam`; (3) the Season 7 theme in `static/statshub/`; (4) private messages after each match from Stats HQ.
+**Modified files**
+- `services/tournament_dynamics.py`: `fold_team` returns every step, so the reasons and the chart come from the same sum as the stored figures.
+- New `services/stats_hub/club.py` (figures), `owner_news.py` (messages, who wants them, `website()` for the admin page), `handlers/stats_club.py` (commands).
+- `services/stats_hub/after_match.py`, `views.py` (`rooms`, `room`, `stands`), `web.py` (`POST /api/me/news`, the only address that writes, signed by Telegram), `book.py` and `media.py` (Season 7 colour and logo when none is set), `handlers/stats_bot.py`, `stats_bot.py`.
+- `admin.py` (`set_owner_news`), `templates/admin_tournament_detail.html` (section `owner-news`).
+- `static/statshub/`: new `club.js`, `facets.svg` (drawn by script), `mark.webp` (small copy of `assets/cmu_s7/logo.webp`); `style.css` has the theme at the top; Big Shoulders removed, `static/fonts/sairaextracondensed-extrabold.woff2` added (from `assets/fonts`, Latin only). Two older faults fixed: the big story card without a picture collapsed, and the team page failed when no match had ball-by-ball data.
+- Tests: new `test_stats_club.py` (15) with `statshub_club_ui_test.cjs`; one more in `test_dynamics_admin_web.py`; `test_stats_bot.py`.
+- Docs: `docs/stats-bot.md`, `docs/tournament-dynamics.md`, `BOT_COMMANDS.md`, `render.stats-bot.yaml`.
+
+**Traps:** no new table or column; choices are rows in `stats_hub_notes` (`dm:<telegram id>`, `owners:<tournament id>`), sent messages are rows in `tournament_channel_posts` with kind `hq_owner`. A bot can write only to people who pressed Start in it. The addresses `/t/ID/club/TEAM` and `/t/ID/table/spirit` are linked from messages: keep them. `style.css` may use `{{v}}`, which `web.py` fills in.
+
+**Tests:** each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>.py` (setup in `CLAUDE.md`). Pass: `test_stats_club` 15, `test_stats_bot` 16, `test_stats_hub` 18, `test_stats_after_match` 20, `test_stats_commands` 39, `test_stats_speed` 29, `test_stats_platform` 61, `test_stats_archive` 12, `test_stats_two_bots` 18, `test_stats_reports_bot` 10, `test_stats_hub_evidence` 6, `test_stats_hub_investment` 4, `test_stats_hub_fixture_id` 2, `test_stats_website_command` 2, `test_statstour_fielding` 3, `test_dressing_room` 15, `test_dynamics_admin_web` 7, and the other dynamics files. Screens looked at in Chromium at 360, 390 and 1200 px with a made-up tournament: no script error, nothing wider than the screen. **Not tried:** real Telegram, the production database.
+
+**Known bugs (pre-existing):** `test_stats_fairness` 1 (same on a clean `main`), `test_match_dynamics` 2 (same on a clean worktree), `test_webapp_tournament` 1, `test_live_payload_renders_in_miniapp` (same on the commit before the feature).
+
+**Exact next step:** the owner says whether to open a pull request to `main`. Deploy the main bot first (it adds columns), then Stats HQ, then send the owners the `?start=teamnews` link.
 
 ## 2026-12-27 — Morale, unity, captain, reputation and fans that are felt (branch `claude/confident-galileo-cdwhfd`)
 

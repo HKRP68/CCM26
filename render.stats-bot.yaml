@@ -24,6 +24,9 @@ services:
       # admin of this channel. "off" stops it.
       - key: STATS_DRAFT_CHAT
         value: "@cricmasterultra"
+      # Private messages to team owners after their matches: on or off.
+      - key: STATS_OWNER_NEWS
+        value: "on"
       # Optional, see docs/stats-bot.md: the main bot's username without the @,
       # and "all" if this bot is in groups that don't have the main bot.
       - key: STATS_MAIN_BOT_USERNAME

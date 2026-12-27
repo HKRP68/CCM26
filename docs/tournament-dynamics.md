@@ -92,6 +92,9 @@ The captain bonus is the same on every level.
 - **Season 7 match-day picture:** a *Team spirit* row.
 - **The website's** Team Management panel (which also names teams without a
   captain: they get no captain bonus). The main bot's Mini App does not show it.
+- **Stats HQ:** `/myclub`, `/spirit`, *My club* and the *Dressing room* views in
+  its Mini App, and a private message to the owners after each match
+  (see `docs/stats-bot.md`).
 
 The sections below give the Light values.
 
