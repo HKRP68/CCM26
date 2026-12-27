@@ -263,6 +263,55 @@ def test_a_post_someone_else_is_sending_is_looked_at_again(clubs, desk):  # noqa
     assert clubs.owner in {p[0] for p in desk.now()[1]}
 
 
+def test_a_replaced_pick_is_told_even_at_the_same_turn(clubs, desk):  # noqa: F811
+    clubs.start()
+    first = clubs.now().order[0]
+    C.pick(clubs.tour, first, clubs.coach("Stephen Fleming").id)
+    desk.now()
+    C.undo(clubs.tour)
+    C.resume(clubs.tour)
+    C.pick(clubs.tour, first, clubs.coach("Tom Moody").id)
+    (post,), _ = desk.now()
+    assert "taken back" in post[1] and "Tom Moody" in post[1] and "Fleming" not in post[1]
+    assert desk.now() == ([], [])
+
+
+def test_a_new_draft_after_switching_off_is_told_from_the_start(clubs, desk):  # noqa: F811
+    clubs.start()
+    for _ in range(3):
+        C.skip(clubs.tour, C.on_turn(clubs.now()))
+    desk.now()
+    C.from_website(clubs.db, clubs.tour, dict(do="off"))
+    clubs.db.query(Draft).delete()
+    clubs.db.commit()
+    C.open_for(clubs.db, clubs.tour)
+    later = datetime.utcnow() + timedelta(minutes=1)
+    clubs.db.query(Draft).update(dict(created_at=later, rev=C.first_rev(later)))
+    clubs.db.commit()
+    clubs.start()
+    (post,), _ = desk.now()
+    assert "coach draft is on" in post[1] and "taken back" not in post[1]
+
+
+def test_both_angry_coaches_can_be_paid_in_a_row(clubs):  # noqa: F811
+    clubs.start()
+    C.pick(clubs.tour, clubs.now().order[0], clubs.coach("Tom Moody").id)
+    until_mine(clubs)
+    C.finish(clubs.tour)                                    # ended while Alpha was on the clock
+    assert C.on_turn(clubs.now()) == clubs.team.id
+    for name in ("Stephen Fleming", "Michael Hussey"):
+        C.pick(clubs.tour, clubs.team.id, clubs.coach(name).id)
+    clubs.db.query(Deal).filter_by(tournament_team_id=clubs.team.id).update(dict(fee=29 * C.LAKH, price=7 * C.CRORE))
+    clubs.db.commit()
+    clubs.play()                                            # 28 lakh: neither fee can be paid
+    clubs.play(home=False)
+    clubs.play(home=False)                                  # three wins in a row: now both can
+    _, keys = Asked(clubs.owner, text="/coaches").run(H.coaches)
+    said, left = press(clubs, keys.inline_keyboard, "Pay Stephen Fleming")
+    assert "Paid" in said and ["Michael Hussey" in b.text for row in left for b in row] == [True]
+    assert press(clubs, left, "Pay Michael Hussey")[1] in ([], ()) and not any(s.owed for s in clubs.club().staff)
+
+
 def test_a_removed_club_does_not_stop_the_posts(clubs, desk):  # noqa: F811
     from models import TournamentMatch, TournamentTeam
     clubs.start()

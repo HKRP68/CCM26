@@ -46,6 +46,8 @@ DEFAULTS = {
         # Hard ceiling on the NET effective-skill delta for any single player on
         # any single skill, summed across every new modifier (captain role bonus
         # + small-team factors + the rating-equivalent of the captaincy hook).
+        # Batting and bowling only: a Fielding Coach's points of fielding are on
+        # another scale (18 of them win about 1 match in 100 more).
         "combined_cap": 2.0,
         # Fixed Captain Role Bonus (Section 4). Not from CPI; never persisted.
         "captain_bonus": {

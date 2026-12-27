@@ -1223,6 +1223,21 @@ def recompute_team_dynamics(session, tournament_team_id):
         tt.captain_player_id = None
 
 
+def refresh_morale(session, tournament_id, always=False):
+    """Fold every team's morale again after something else than a recorded match changed what
+    its coaches did. ``always``: also where coaches have just been switched off."""
+    from models import Tournament, TournamentTeam, TournamentTeamDynamicsEvent as Event
+    from services import club_coaches
+    if not always and club_coaches.draft_of(session, tournament_id) is None:
+        return
+    session.query(Tournament.id).filter_by(id=int(tournament_id)).with_for_update().first()     # as every result does
+    cfg = get_config(session)
+    for tt in session.query(TournamentTeam).filter_by(tournament_id=int(tournament_id)).order_by(TournamentTeam.id):
+        events = session.query(Event).filter_by(tournament_team_id=tt.id).order_by(Event.seq, Event.id).all()
+        if events:
+            tt.morale = int(round(fold_team(events, cfg, coach_moods(session, tt))[-1][1]))
+
+
 def _morale_step(morale, rt, margin_bucket, is_knockout, facts, streak, m):
     morale += (m["neutral"] - morale) * m["recovery_fraction"]
     sign = 1 if rt in ("win", "forfeit_win") else (-1 if rt in ("loss", "forfeit_loss") else 0)

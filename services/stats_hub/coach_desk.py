@@ -41,9 +41,10 @@ def _mark(w):
     return f"hq:coach:{w.draft.rev}:{w.draft.status}:{w.draft.turn}"
 
 
-def _last(posted):
+def _last(posted, w):
+    """What the group heard last of this draft; an earlier one, switched off since, had a lower ``rev``."""
     marks = [key.split(":") for key in posted if key.startswith("hq:coach:")]
-    return max(((int(m[2]), m[3], int(m[4])) for m in marks), default=None)
+    return max(((int(m[2]), m[3], int(m[4])) for m in marks if int(m[2]) >= C.first_rev(w.draft.created_at)), default=None)
 
 
 def clock(w, names=None):
@@ -61,14 +62,14 @@ def clock(w, names=None):
 def news(w, last):
     """What to tell a group that heard ``last``: ``(lines, the coach to draw, first post, over)``, or None."""
     d = w.draft
-    if d.status == "setup" or last is None and d.status == "done" or last and last[1:] == (d.status, d.turn):
-        return None
     since = last[0] if last else -1
     fresh = [e for e in w.log if e["r"] > since]
+    if d.status == "setup" or last is None and d.status == "done" or last and last[1:] == (d.status, d.turn) and not fresh:
+        return None
     lines, shown, skipped = [], None, []
     if last is None:
         lines.append(f"🧢 <b>The coach draft is on!</b>\n{len(w.order)} clubs, {C.ROUNDS} rounds. The smallest purse picks first, and every round turns round.")
-    elif d.turn < last[2]:
+    elif d.turn < last[2] or any(e["n"] < last[2] for e in fresh):
         lines.append("↩️ The last pick was taken back.")
     elif last[1] == "paused" and d.status == "live" and not fresh:
         lines.append("▶️ The coach draft goes on.")
@@ -278,7 +279,7 @@ class CoachDesk:
         return w.draft.rev if fine else None
 
     def _due(self, tid, w, out):
-        said = news(w, _last(out))
+        said = news(w, _last(out, w))
         if said:
             yield _mark(w), lambda: self._make(tid, w, *said)
         if w.draft.status == "done":

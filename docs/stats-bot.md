@@ -148,7 +148,7 @@ Only in tournaments where an admin turned on **Clubs and coaches** (the tourname
 - **Targets**, each paid once: three wins in a row 30 lakh, four home wins 30 lakh, 30,000 fans at home 20 lakh, the playoffs 50 lakh, the title 2 crore.
 - **Season report**: one picture of a club's season, in the Mini App at any time and sent to its owners after the final. The group then gets the table of the richest clubs. A club's value is its purse, what its coaches cost, 400 rupees for each fan of an average home crowd, 40 lakh for each win and 5 crore for the title.
 - **Not paid**: a coach the purse can't cover gets angry. He helps no more, the team is slightly weaker and morale falls. The owner can pay what is owed at any time. If the next fee can't be paid either, he leaves, morale falls again, and the next match is harder.
-- **In a match**: with three stars, a Head Coach or a Batting Coach is worth about 3 wins in 100, a Pace Coach about 2, the others 1 to 2. All six with three stars beat a team without any in about 66 of 100 matches, but cost 14 crore. They count toward the same limit as morale and the captain, so no team can stack more than that.
+- **In a match**: with three stars, a Head Coach or a Batting Coach is worth about 3 wins in 100, a Pace Coach about 2, the others 1 to 2. All six with three stars beat a team without any in about 66 of 100 matches, but cost 14 crore. What they add to batting and bowling counts toward the same limit as morale and the captain, so no team can stack more than that. Fielding points have no such limit, because they do little.
 - Taking a result back takes its money back too.
 
 ### Your Playing XI before the match

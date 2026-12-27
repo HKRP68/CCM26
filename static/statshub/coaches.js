@@ -19,8 +19,8 @@
   function screen(board, team, ov) {
     const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
     let busy = false, said = null, armed = null, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false;
-    const mine = () => board.mine, sum = () => JSON.stringify([board.rev, board.status, board.turn, board.mine && [board.mine.purse, board.mine.staff, board.mine.ticket, board.mine.book.length]]);
-    const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) wants = fresh.mine.wishes.slice(); if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
+    const mine = () => board.mine, sum = () => JSON.stringify([board.rev, board.status, board.turn, board.clubs, board.mine && [board.mine.purse, board.mine.staff, board.mine.ticket, board.mine.book.length]]);
+    const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
     let saved = JSON.stringify(wants);
     const dirty = () => JSON.stringify(wants) !== saved;
     const address = team ? `/api/me/coaches/${tid}/${team.id}` : `/api/t/${tid}/coaches`;
@@ -76,7 +76,7 @@
       return [section("Your club", null, h("div", { class: "tiles four" }, tile("Purse", money(m.purse)), tile("Coaches, a home match", money(m.fees)), tile("Last home crowd", g ? g.crowd.toLocaleString("en") : DASH), tile("Ticket money", g ? money(g.income) : DASH)), m.played > 0 && h("div", { class: "actions" }, report(m.team, "Season report"))),
         m.staff.length > 0 && section("Your coaches", null, h("div", { class: "list" }, m.staff.map((s) => h("div", { class: "row coach" + (s.owed ? " angry" : "") }, face(s.kind), h("span", { class: "who" }, h("b", null, s.name, " ", stars(s.stars)), h("small", null, s.owed ? `😡 You owe ${money(s.owed)}` : `${money(s.fee)} a home match`)),
           over && s.owed > 0 && sure("p" + s.id, "Pay", `${money(s.owed)}: sure?`, () => send({ do: "pay", coach: s.id }, "Paid"), s.owed > m.purse ? { disabled: true, title: "Your purse is too small" } : null),
-          over && sure("r" + s.id, "Let go", `Costs ${money(s.owed || s.fee)}: sure?`, () => send({ do: "release", coach: s.id }, `${s.name} has left`))))),
+          over && sure("r" + s.id, "Let go", `Costs ${money(s.owed || s.fee)}: sure?`, () => send({ do: "release", coach: s.id }, `${s.name} has left`), (s.owed || s.fee) > m.purse ? { disabled: true, title: "Your purse is too small" } : null)))),
           !m.over && note("A coach you can't pay gets angry: no help, a slightly weaker team, lower morale. If the next fee can't be paid either, the coach leaves.")),
         (m.sponsor || !m.over) && section("Shirt sponsor", null, m.sponsor ? h("div", { class: "panel" }, h("p", null, h("b", null, m.sponsor.name), " is on your shirt this season."), h("p", { class: "muted" }, terms(m.sponsor)))
           : [h("div", { class: "offers" }, m.offers.map((o) => h("div", { class: "panel offer" }, h("small", null, o.title), h("b", null, o.name), h("p", null, terms(o)), h("p", { class: "muted" }, o.about), sure("o" + o.key, "Take this offer", "For the season: sure?", () => send({ do: "sponsor", sponsor: o.key }, `${o.name} is your sponsor`))))), note("One sponsor for the whole season. It pays for every match after you sign.")]),
@@ -89,8 +89,7 @@
     const clubs = () => section("Every club", null, grid([["Club", (r) => link(T("team/" + r.team), { class: "cell" }, crest(HQ.teams[r.team], "s"), h("span", null, h("span", { class: "name" }, name(r.team)), h("abbr", { class: "abbr", title: name(r.team), style: { "text-decoration": "none" } }, (HQ.teams[r.team] || {}).short || name(r.team))))],
       ["Purse", (r) => h("b", null, money(r.purse))], ["Head Coach", (r) => { const c = r.staff.find((s) => s.kind === "head"); return c ? `${c.name}${c.unhappy ? " 😡" : ""}` : DASH; }, "l"], ["Coaches", (r) => r.staff.length], ["Stars", (r) => r.staff.reduce((n, s) => n + s.stars, 0)], ["Value", (r) => h("b", null, money(r.value)), null, "Purse, coaches, fans, wins and a title"]],
       board.clubs.slice().sort((a, b) => b.value - a.value).map((r) => Object.assign({ $: mine() && r.team === mine().team ? "mine" : null }, r)), { class: "grid standings" }),
-      note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), played() && h("div", { class: "actions" }, report(0, "The richest clubs")));
-    const played = () => (ov.fixtures || []).some((f) => f.status === "completed");
+      note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), board.played && h("div", { class: "actions" }, report(0, "The richest clubs")));
     const story = () => { const steps = board.log.filter((e) => e.what !== "skip").slice(-8).reverse(); return steps.length > 0 && section("Last picks", null, h("div", { class: "list" }, steps.map((e) => { const c = board.coaches.find((x) => x.id === e.coach);
       return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(c.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
 

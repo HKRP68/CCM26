@@ -438,3 +438,56 @@ def test_the_club_on_the_clock_is_removed(clubs):
         C.pick(clubs.tour, second, clubs.coach("Tom Moody").id)
     assert C.tick(clubs.tour.id)                                                        # at once, not when its time is up
     assert C.on_turn(clubs.now()) == second and not C.tick(clubs.tour.id)
+
+
+def test_nobody_is_let_go_on_credit(clubs):
+    clubs.draft("Stephen Fleming")
+    clubs.db.query(Deal).filter_by(what="sign").update(dict(fee=9 * CR, price=14 * CR))
+    clubs.db.commit()
+    clubs.play()
+    him = clubs.club().staff[0]
+    assert him.owed == 9 * CR > clubs.club().purse
+    with pytest.raises(C.Refused, match="costs 9 Cr"):
+        C.let_go(clubs.tour, clubs.team.id, him.id, only=clubs.owner)
+    assert clubs.club().staff[0].owed == 9 * CR
+
+
+def test_a_coach_who_is_removed_leaves_the_lists(clubs):
+    moody, pant = clubs.coach("Tom Moody").id, clubs.coach("Stephen Fleming").id
+    C.wish(clubs.tour, clubs.team.id, [moody, pant])
+    C.remove_coach(clubs.tour, moody)
+    assert C.wishes(clubs.club().team) == [pant]
+    C.wish(clubs.tour, clubs.team.id, [pant])
+
+
+def test_morale_follows_what_an_admin_changes(clubs):
+    clubs.draft("Stephen Fleming")
+    clubs.db.query(Deal).filter_by(what="sign").update(dict(fee=9 * CR, price=14 * CR))
+    clubs.db.commit()
+    first, second = clubs.play(), clubs.play()
+    morale = lambda: (clubs.db.expire_all(), clubs.db.get(TournamentTeam, clubs.team.id).morale)[1]
+    folded = lambda: round(TD.fold_team(events(clubs), DEFAULTS, TD.coach_moods(clubs.db, clubs.team))[-1][1])
+    assert morale() == folded() and clubs.club().games[second.id]["left"]
+    TS.delete_tournament_match(clubs.db, first.id)                                      # the second is now the first he isn't paid for
+    clubs.db.commit()
+    assert clubs.club().games[second.id]["unpaid"] and morale() == folded()
+    angry = morale()
+    C.from_website(clubs.db, clubs.tour, dict(do="settings", grant="100", seconds="90"))
+    clubs.db.commit()
+    assert not clubs.club().games[second.id]["unpaid"] and morale() == folded() > angry
+    C.from_website(clubs.db, clubs.tour, dict(do="settings", grant="10", seconds="90"))
+    clubs.db.commit()
+    assert morale() == angry
+    C.from_website(clubs.db, clubs.tour, dict(do="off"))
+    clubs.db.commit()
+    assert clubs.now() is None and morale() == round(TD.fold_team(events(clubs), DEFAULTS)[-1][1]) > angry
+
+
+def test_a_match_abandoned_after_some_play_costs_nothing(clubs):
+    clubs.draft("Stephen Fleming")
+    before = clubs.club().purse
+    game = clubs.play()
+    TS.delete_tournament_match(clubs.db, game.id)
+    TS.record_manual_result(clubs.db, game.id, inn1_runs=60, inn1_wickets=2, inn1_overs="8", inn2_runs=0, inn2_wickets=0, inn2_overs="0", winner_slot="no_result")
+    clubs.db.commit()
+    assert clubs.db.get(F, game.id).inn1_balls and clubs.club().purse == before and clubs.club().gate is None

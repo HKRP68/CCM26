@@ -44,6 +44,12 @@ def _staff(club):
     return [[f"{s.name} {C.stars(s.stars)}", C.KINDS[s.kind][0], f"😡 owed {C.money(s.owed)}" if s.owed else C.money(s.fee)] for s in C._sorted(club.staff)]
 
 
+def pay_rows(w, team_id):
+    """A button for each angry coach the club can pay now."""
+    club = w.clubs[team_id]
+    return [[Button(f"Pay {s.name} {C.money(s.owed)}", callback_data=f"co:f{s.id}:{w.draft.tournament_id}:{team_id}")] for s in club.staff if s.owed and s.owed <= club.purse]
+
+
 def coaches_card(session, tour, team=None):
     """The draft and the clubs; with ``team``, that club's money as its owner sees it."""
     w = C.world(session, tour.id)
@@ -69,10 +75,10 @@ def coaches_card(session, tour, team=None):
         card.text(("⚠️ " if said[0] in ("unpaid", "pick") else "") + said[1])
     if tour.status == "completed":
         rows = []
+    elif d.status == "done":        # also when it was ended early, with a club still on the clock
+        rows = pay_rows(w, team.id)
     elif up == team.id:
         rows = turn_rows(w)
-    elif d.status == "done":
-        rows = [[Button(f"Pay {s.name} {C.money(s.owed)}", callback_data=f"co:f{s.id}:{tour.id}:{team.id}")] for s in club.staff if s.owed and s.owed <= club.purse]
     card.note = "In Stats HQ you make your list of coaches for the draft, set the ticket price and see every rupee."
     return card, rows
 
@@ -120,9 +126,8 @@ async def pressed(update, context):
                 if int(given) not in own:
                     return "Only the owner and co-owners of a team can do that.", True, None
                 C.pay(tour, int(given), act[1:], by=me, only=me)
-                return "Paid. Your coach is happy again.", True, []
-            with _engine().connect() as db:
-                w = C.world(db, tour.id)
+                return "Paid. Your coach is happy again.", True, pay_rows(_now(tour), int(given))
+            w = _now(tour)
             if w is None or w.draft.status != "live" or w.draft.turn != int(given):
                 return "That pick is over." if w is None or w.draft.status != "paused" else "The draft is paused.", True, []
             team_id = C.on_turn(w)
@@ -156,9 +161,10 @@ async def pressed(update, context):
         logger.info("The draft's buttons were not redrawn (%s).", type(exc).__name__)
 
 
-def _engine():
+def _now(tour):
     import database
-    return database.engine
+    with database.engine.connect() as db:
+        return C.world(db, tour.id)
 
 
 def register(application):

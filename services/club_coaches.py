@@ -207,7 +207,7 @@ def world(db, tour_id):
     coaches = {c.id: c for c in db.execute(select(t.coach).where(of(t.coach)).order_by(t.coach.c.stars.desc(), t.coach.c.id))}
     deals = db.execute(select(t.deal).where(of(t.deal)).order_by(t.deal.c.at, t.deal.c.id)).all()
     m = t.match
-    games = db.execute(select(m.c.id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.completed_at)
+    games = db.execute(select(m.c.id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at)
                        .where(of(m), m.c.status == "completed").order_by(m.c.completed_at, m.c.id)).all()
     events, taken = {team.id: [] for team in teams}, {}
     for d in deals:
@@ -229,7 +229,7 @@ def world(db, tour_id):
             at = g.completed_at or draft.created_at
             events[team].append((at, 1, "match", SimpleNamespace(
                 id=g.id, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
-                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", counts=bool(g.inn1_balls and at >= draft.created_at))))
+                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
     clubs = {}
     for team in teams:
         rows = sorted(events[team.id], key=lambda e: e[:2])     # stable: deals of one moment stay in order
@@ -351,12 +351,18 @@ def options_ids(w, team_id):
 
 # ── The draft ────────────────────────────────────────────────────────
 
+def first_rev(created_at):
+    """Where ``rev`` starts: above every earlier draft of the tournament, whose posts are still noted."""
+    return max(0, int((created_at - datetime(2026, 1, 1)).total_seconds()))
+
+
 def open_for(session, tour, *, grant=GRANT, seconds=SECONDS):
     """Switch it on: the catalogue, and what each club had left. The caller commits."""
     from models import TournamentCoach, TournamentCoachDraft, TournamentTeam
     if draft_of(session, tour.id) is not None:
         raise Refused("Coaches are on already.")
-    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, turn=0, rev=0, created_at=datetime.utcnow()))
+    now = datetime.utcnow()
+    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, turn=0, rev=first_rev(now), created_at=now))
     for kind, by_stars in NAMES.items():
         for stars, names in enumerate(by_stars, 1):
             price, fee = cost(kind, stars)
@@ -592,7 +598,10 @@ def pay(tour, team_id, coach_id, *, by=None, only=None):
 def let_go(tour, team_id, coach_id, *, by=None, only=None):
     """End a contract. It costs one more match fee, or what he is still owed."""
     with _Change(tour.id) as c:
-        _club, held = _mine(c, team_id, coach_id, only)
+        club, held = _mine(c, team_id, coach_id, only)
+        cost = held.owed or held.fee
+        if cost > club.purse:
+            raise Refused(f"Letting {held.name} go costs {money(cost)} and you have {money(club.purse)}.")
         c.deal(int(team_id), "go", coach_id=held.id, done_by=by)
         c.set()
         return held.name
@@ -676,8 +685,11 @@ def save_coach(tour, coach_id, *, name, kind, stars, price, fee):
 
 def remove_coach(tour, coach_id):
     with _Change(tour.id) as c:
-        t = _tables().coach
-        c.db.execute(t.delete().where(t.c.id == _unsigned(c, coach_id).id))
+        t, teams, gone = _tables().coach, _tables().team, _unsigned(c, coach_id).id
+        for team_id, club in c.w.clubs.items():
+            if gone in (held := wishes(club.team)):
+                c.db.execute(teams.update().where(teams.c.id == team_id).values(coach_wishes_json=json.dumps([i for i in held if i != gone])))
+        c.db.execute(t.delete().where(t.c.id == gone))
         c.set()
 
 
@@ -715,6 +727,7 @@ def board(session, tour, now=None):
         log=[_entry(w, e) for e in w.log],
         kinds=[dict(key=k, name=v[0], about=v[1]) for k, v in KINDS.items()],
         coaches=[dict(id=c.id, name=c.name, kind=c.kind, stars=c.stars, price=c.price, fee=c.fee, team=w.hired.get(c.id)) for c in w.coaches.values()],
+        played=any(club.form for club in w.clubs.values()),
         clubs=[dict(team=i, purse=club.purse, value=Biz.value(club), sponsor=club.sponsor and club.sponsor["name"], staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, unhappy=bool(s.owed)) for s in _sorted(club.staff)]) for i, club in w.clubs.items()])
 
 
@@ -829,6 +842,13 @@ def _amount(form, name, unit):
         raise Refused("Type amounts as numbers, such as 2.5.") from None
 
 
+def _moods_again(session, tour, off=False):
+    """Fees that count as paid now, or coaches that never came, change what earlier matches did to morale."""
+    from services import tournament_dynamics
+    session.expire_all()
+    tournament_dynamics.refresh_morale(session, tour.id, off)
+
+
 def from_website(session, tour, form):
     """One of the buttons of the section. Returns what to say."""
     what = form.get("do")
@@ -839,13 +859,17 @@ def from_website(session, tour, form):
     if what == "off":
         with _Change(tour.id) as c:
             close(c.db, tour)
+        _moods_again(session, tour, True)
         return "Clubs and coaches are off."
     if what in ("start", "pause", "resume", "undo", "finish"):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
+        if what == "undo":
+            _moods_again(session, tour)
         return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
     if what == "settings":
         settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")),
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
+        _moods_again(session, tour)
         return "Purses saved."
     if what == "coach":
         if form.get("remove"):
