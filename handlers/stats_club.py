@@ -1,4 +1,4 @@
-"""Stats HQ for the people who run a team: /myclub, /teamsheet, /spirit and /teamnews."""
+"""Stats HQ for the people who run a team: /myclub, /teamsheet, /ground, /spirit and /teamnews."""
 import asyncio
 import logging
 
@@ -6,6 +6,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from handlers import stats_bot as S
+from services.rich_message import edit_rich
 
 logger = logging.getLogger(__name__)
 TOLD = {
@@ -173,6 +174,111 @@ async def set_right(update, context):
         await S._send(update, context, *made)
 
 
+def ground_card(session, tour, team, more=False):
+    """The three pitches of one side, with buttons for its owner. ``more``: the groundstaff's jobs."""
+    from services import home_ground as G
+    card = S.Card(f"{team.name}: home ground", f"/t/{tour.id}/ground/{team.id}", button="Open the ground").text(" · ".join(filter(None, (tour.name, team.home_stadium))))
+    board = G.board(session, tour, team) if tour.status != "completed" else None
+    if board is None:
+        return card.text("This tournament doesn't use home grounds: the pitches come with the schedule or from the host."), ()
+    card.table(["Pitch", "Condition", "Good for"], [[f"{p['slot'] + 1}. {p['type']}", f"{p['level']}, {p['wear']}%" + (", damp" if p["damp"] else "") + (", resting" if p["resting"] else ""), p["helps"]] for p in board["pitches"]])
+    press = lambda words, act: InlineKeyboardButton(words, callback_data=f"gr:{act}:{tour.id}:{team.id}")
+    game, rows = next((m for m in board["matches"] if not m["fixed"] and not m["locked"]), None), []
+    for m in board["matches"][:3]:
+        on = m["slot"] if m["slot"] is not None else m["auto"]
+        where = f"{m['fixed']} pitch, set by the admin" if m["fixed"] else "not chosen, the freshest then" if on is None else f"pitch {on + 1}" + (", told to both captains" if m["locked"] else "" if m["slot"] is not None else ", the freshest (you chose none)")
+        card.text(f"v {m['vs']}: {where}")
+    if board["open"] and not board["chosen"]:
+        card.text("⚠️ You haven't chosen your pitches. Open the ground and pick three types before your first home match.")
+    job = board["job"]
+    if more and job["ready"]:
+        rows = [tuple(press(f"{j['name']} {p['slot'] + 1}", f"j{MARK[j['key']]}{p['slot']}") for p in board["pitches"]) for j in board["jobs"]] + [(press("‹ Back", "x"),)]
+        card.note = " ".join(f"{j['name']}: {j['about']}" for j in board["jobs"])
+        return card, tuple(rows)
+    if game:
+        card.text(f"Which pitch for the match v {game['vs']}?")
+        rows.append(tuple(press(f"{'✅ ' if game['slot'] == p['slot'] else ''}{p['slot'] + 1}. {p['type']}", f"m{game['id']}-{p['slot']}") for p in board["pitches"]))
+    if job["ready"]:
+        rows.append((press("🚜 One groundstaff job", "jobs"),))
+    elif job["done"]:
+        card.text(f"Groundstaff: {next(j['name'] for j in board['jobs'] if j['key'] == job['done']['job']).lower()} on pitch {job['done']['slot'] + 1}, done. The next job comes after your next match.")
+    card.note = "Every match wears its pitch. A worn one helps spinners and makes runs harder, for both teams. Your opponent sees your choice."
+    return card, tuple(rows)
+
+
+async def ground(update, context):
+    """/ground: the owner's three home pitches."""
+    if update.effective_message is None or update.effective_user is None:
+        return
+    person, text, held = update.effective_user.id, " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+    if update.effective_chat.type != "private":
+        name = getattr(context.bot, "username", None)
+        button = InlineKeyboardButton("🏟 My ground", url=f"https://t.me/{name}?start=ground") if name else None
+        await update.effective_message.reply_text("Look after your pitches in our private chat.", reply_markup=InlineKeyboardMarkup([[button]]) if button else None)
+        return
+
+    def build(session):
+        from services import home_ground
+        from services.stats_hub import club, owner_news
+        owner_news.reached(person)
+        tour, _rest = S.choose(session, text, held)
+        if tour is None:
+            return None
+        own = club.mine(session, person)
+        here = [row for row in own if row[0].id == tour.id] or ([row for row in own if row[0].status == "active"] if not text else [])
+        if not here:
+            return S.Card("Your team", f"/t/{tour.id}", button="Open Stats HQ").text(NO_TEAM.format(tour.name)), ()
+        if not text:        # one that has pitches to look after comes first
+            here.sort(key=lambda row: not home_ground.on(row[0]))
+        card, rows = ground_card(session, *here[0])
+        card.extra = [(team.name[:40], f"/t/{t.id}/ground/{team.id}") for t, team in here[1:5] if home_ground.on(t)]
+        return card, rows
+    await S._answer(update, context, build)
+
+
+MARK = {"roll": "r", "water": "w", "rest": "e"}
+GROUND = r"^gr:(jobs|x|m\d{1,9}-[012]|j[rwe][012]):\d{1,9}:\d{1,9}$"
+
+
+async def ground_pressed(update, context):
+    """The buttons under /ground."""
+    query = update.callback_query
+    _, act, tour_id, team_id = query.data.split(":")
+
+    def run(session):
+        from services import home_ground as G
+        from services.stats_hub import book, club
+        tour = book.visible(session, int(tour_id))
+        me = query.from_user.id
+        team = next((t for t in club.run_by(session, tour, me) if t.id == int(team_id)), None) if tour else None
+        if team is None:
+            return "Only the owner and co-owners of a team can look after its ground.", None
+        said = None
+        try:
+            if act[0] == "m":
+                match, slot = act[1:].split("-")
+                G.choose(session, tour, team, match, slot, only=me)
+                said = f"That match is on pitch {int(slot) + 1}."
+            elif act[0] == "j" and act != "jobs":
+                job = next(k for k, mark in MARK.items() if mark == act[1])
+                G.work(session, tour, team, act[2], job, by=me, only=me)
+                said = f"{G.JOBS[job][0]}: pitch {int(act[2]) + 1} is done."
+        except G.Refused as no:
+            return str(no), None
+        session.expire_all()
+        return said, ground_card(session, tour, team, more=act == "jobs")
+    try:
+        said, made = await S._read(run)
+    except Exception:
+        logger.exception("the ground could not be changed")
+        await query.answer(S.SORRY, show_alert=True)
+        return
+    await query.answer(said, show_alert=made is None)
+    if made:        # the same message, brought up to date
+        card, rows = made
+        await edit_rich(query, card.blocks(), card.html(), reply_markup=S.keyboard(context, update.effective_chat, card, rows))
+
+
 async def spirit(update, context):
     if update.effective_message is None:
         return
@@ -248,7 +354,9 @@ def news_button(context):
 def register(application):
     application.add_handler(CommandHandler("myclub", myclub))
     application.add_handler(CommandHandler("teamsheet", teamsheet))
+    application.add_handler(CommandHandler("ground", ground))
     application.add_handler(CommandHandler("spirit", spirit))
     application.add_handler(CommandHandler("teamnews", teamnews))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^news:(on|off)$"))
     application.add_handler(CallbackQueryHandler(set_right, pattern=r"^xi:best:\d{1,9}:\d{1,9}$"))
+    application.add_handler(CallbackQueryHandler(ground_pressed, pattern=GROUND))

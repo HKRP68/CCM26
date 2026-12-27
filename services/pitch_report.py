@@ -319,7 +319,7 @@ def format_pitch_report(pitch_type, conditions, eff, decision, test=False):
     return "\n".join(lines)
 
 
-def build_pitch_report(pitch_type, rng=None, *, day_night=None, test=False):
+def build_pitch_report(pitch_type, rng=None, *, day_night=None, test=False, ground=None):
     """Generate conditions + effectiveness + toss and return ``(text, conditions)``.
 
     The returned ``conditions`` dict also carries the computed ``best_toss`` so
@@ -328,8 +328,13 @@ def build_pitch_report(pitch_type, rng=None, *, day_night=None, test=False):
     ``test``: a five-day Test. It starts on a new pitch at a Test's hours, and its
     toss tip is its own: heavy dew and a flat track in the sun are reasons that
     belong to one-day cricket.
+
+    ``ground``: the home pitch it is on (``services.home_ground``), whose age is known.
     """
     conditions, tip = generate_conditions(pitch_type, rng=rng, day_night=day_night), None
+    if ground:
+        from services.home_ground import AGE
+        conditions["pitch_age"] = AGE[ground["level"]]
     if test:
         from services import fiveday_rules
         pitch, night = conditions["pitch_type"], conditions["day_night"] == "Night"

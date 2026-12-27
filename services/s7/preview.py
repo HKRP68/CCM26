@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, caps, day, lineups, matchday, milestone, playoffs, summary
+from services.s7 import award, board, brand as B, caps, day, lineups, matchday, milestone, pitch, playoffs, summary
 
 
 def _sides(sides):
@@ -65,6 +65,14 @@ def lineups_view(sides=(), tournament="CMU Season 7"):
               [man("Harpreet Brar", both, 80), man("Vijaykumar Vyshak", bowl, 79), man("Musheer Khan", both, 74), man("Vishnu Vinod", keep, 75), man("Kyle Jamieson", bowl, 82, "o")])
     return dict(a=a, b=b, mark=True, tournament=B.latin(tournament, "CMU Season 7").upper(), match="MATCH 24", toss=f"{B.latin(b.name)} won the toss and chose to bowl".upper(), xi=(first, second), impact=impact,
                 foot="  ·  ".join((B.latin(tournament), "Sample Stadium", "Green pitch")))
+
+
+def pitch_view(sides=(), tournament="CMU Season 7", wear=62):
+    from services.home_ground import level
+    a, b = _sides(sides)
+    return dict(a=a, b=b, mark=True, tournament=B.latin(tournament, "CMU Season 7").upper(), match="MATCH 24", home=f"{B.latin(a.name)} at home".upper(),
+                ground=dict(slot=1, type="Dry", wear=wear, damp=False, level=level(wear)), foot="  ·  ".join((B.latin(tournament), "Sample Stadium", "same pitch for both teams")),
+                facts=[("GOOD FOR", "SPINNERS"), ("WHAT TO EXPECT", "MORE TURN, FEWER BOUNDARIES, HARDER CHASE"), ("CONDITIONS", "HOT AND DRY  ·  36°C  ·  NIGHT MATCH")])
 
 
 def day_view(sides=(), tournament="CMU Season 7", done=False):
@@ -129,6 +137,7 @@ def cards(sides=(), tournament="CMU Season 7"):
     yield "The day's fixtures", day.draw(day_view(sides, tournament))
     yield "The day's results", day.draw(day_view(sides, tournament, done=True))
     yield "Match day", matchday.draw(matchday_view(sides, tournament))
+    yield "Pitch report, with home grounds", pitch.draw(pitch_view(sides, tournament))
     yield "Playing XIs, after the toss", lineups.draw(lineups_view(sides, tournament))
     yield "The final", matchday.draw(matchday_view(sides, tournament, final=True))
     yield "Match summary", summary.draw(summary_view(sides, tournament))

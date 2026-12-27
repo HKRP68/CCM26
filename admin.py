@@ -18727,6 +18727,17 @@ def admin_tournament_detail(tournament_id):
                     log_admin(db, action, "tournament", t.id, team.name if team else t.name)
                     db.commit()
                     return redirect(url_for("admin_tournament_detail", tournament_id=t.id, **here))
+                elif action == "set_home_pitches":
+                    from services import home_ground
+                    team = db.query(TournamentTeam).filter_by(tournament_id=t.id, id=request.form.get("team", type=int)).first()
+                    try:
+                        home_ground.set_types(db, t, team, request.form.getlist("kind"), force=True)
+                        flash(f"✅ {team.name}: home pitches saved.", "success")
+                    except home_ground.Refused as no:
+                        flash(f"Not saved. {no}", "error")
+                    log_admin(db, action, "tournament", t.id, team.name if team else t.name)
+                    db.commit()
+                    return redirect(url_for("admin_tournament_detail", tournament_id=t.id, _anchor="home-grounds"))
                 elif action == "set_owner_news":
                     from services.stats_hub import owner_news
                     owner_news.switch_tournament(t.id, request.form.get("on") == "1")
@@ -19473,7 +19484,7 @@ def admin_tournament_detail(tournament_id):
         from services.knockout_service import qualifier_count
         from services import tournament_channels as _channels
         from services.stats_hub import owner_news as _owner_news
-        from services import team_sheet as _team_sheet
+        from services import home_ground as _home_ground, team_sheet as _team_sheet
         from models import TournamentChannelPost, TournamentPrizeCorrection, TournamentPrizeRedistribution
         from sqlalchemy.orm import defer
         prize_splits = {tt.id: _splits.split_settings(db, t, tt) for tt in teams}
@@ -19556,6 +19567,7 @@ def admin_tournament_detail(tournament_id):
                                tour_channels=_channels.channels(t),
                                owner_news=_owner_news.website(db, t),
                                team_sheets=_team_sheet.website(db, t, request.args.get("sheet"), request.args.get("plan")),
+                               home_grounds=_home_ground.website(db, t),
                                channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive", TournamentChannelPost.kind != "hq_owner").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),

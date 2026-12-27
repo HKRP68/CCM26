@@ -218,6 +218,7 @@
             <option value="home" {{ 'selected' if t.pitch_mode == 'home' else '' }}>Fixed per fixture — home team's pitch</option>
             <option value="tour_preferred" {{ 'selected' if t.pitch_mode == 'tour_preferred' else '' }}>Tournament preferred pitches</option>
             <option value="team_preferred" {{ 'selected' if t.pitch_mode == 'team_preferred' else '' }}>Team preferred pitches</option>
+            <option value="ground" {{ 'selected' if t.pitch_mode == 'ground' else '' }}>Home grounds — three pitches a team, worn by the matches</option>
           </select>
         </div>
         <div><label>Preferred pitch share %</label>
@@ -712,6 +713,17 @@
     </p>
     {% endif %}
   </section>
+{% if home_grounds is not none %}
+<section class="section-card" id="home-grounds">
+  <h2>🏟 Home grounds</h2>
+  <p>Every team has three home pitches. In Stats HQ (<code>/ground</code> or the Mini App) its owner chooses their types before the first home match, picks one for each home match, and gives the groundstaff one job after each match. Every match wears its pitch. Without a choice the freshest one is used. Playoffs are on a neutral, fresh pitch. To fix the pitch of one match yourself, use the schedule page.</p>
+  <div class="table-wrap"><table><thead><tr><th>Team</th><th>Pitch 1</th><th>Pitch 2</th><th>Pitch 3</th><th></th></tr></thead><tbody>
+  {% for g in home_grounds %}<tr><td><strong>{{ g.team.name }}</strong><br><small>{{ g.stadium or 'no stadium set' }}{% if not g.chosen %} · types not chosen yet{% endif %}</small></td>
+    {% for p in g.pitches %}<td><select name="kind" form="ground-{{ g.team.id }}" aria-label="Pitch {{ p.slot + 1 }} of {{ g.team.name }}">{% for kind in pitch_types %}<option {{ 'selected' if kind == p.type }}>{{ kind }}</option>{% endfor %}</select><br><small>{{ p.level }}, {{ p.wear }}%{{ ', damp' if p.damp }}{{ ', resting' if p.resting }}</small></td>{% endfor %}
+    <td><form method="POST" id="ground-{{ g.team.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="set_home_pitches"><input type="hidden" name="team" value="{{ g.team.id }}"><button class="btn" type="submit">Save</button></form></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
 {% if team_sheets %}
 <section class="section-card" id="team-sheets">
   <h2>📋 Playing XIs before the match</h2>

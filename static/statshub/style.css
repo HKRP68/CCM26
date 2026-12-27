@@ -354,3 +354,17 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .holding{flex:1 1 100%;font-size:14px;color:var(--ink-2)}.holding b{color:var(--ink)}.holding .more{margin-left:10px}
 @media(hover:hover){.man:not(.on):hover{background:var(--panel-2)}}
 @media(min-width:960px){.save{bottom:0;margin:22px 0 0;padding:12px 0}}
+
+/* The home ground (ground.js) */
+.pitches{display:grid;gap:8px}.pitch{display:flex;background:var(--panel);border-radius:var(--r);overflow:hidden}.pitch .about{flex:1;min-width:0;display:grid;gap:9px;align-content:center;padding:13px 16px 14px 12px}
+.pitch h3{font:italic 800 26px/1 var(--big);text-transform:uppercase}.pitch h3 span{display:block;font-weight:700;font-size:16px;color:var(--accent)}.pitch p{font-size:14px;color:var(--ink-2)}.pitch p b{color:var(--ink)}.pitch .now{color:var(--accent);font-weight:600}
+.turf{position:relative;flex:none;width:96px;margin-right:-6px;clip-path:polygon(0 0,100% 0,calc(100% - 16px) 100%,0 100%);background:linear-gradient(90deg,#1f6a3c 14%,transparent 14%,transparent 80%,#1f6a3c 80%),var(--ice) center/220px auto,var(--soil);background-blend-mode:normal,soft-light,normal}
+.turf::before,.turf::after{content:"";position:absolute;left:14%;width:66%;height:2px;background:#fff;opacity:.9}.turf::before{top:12%}.turf::after{bottom:12%}
+.turf i{position:absolute;height:2px;background:#3a2410;opacity:.72;border-radius:1px}.turf.damp{filter:brightness(.74) saturate(1.2)}.pitch.resting .turf{opacity:.45}
+.jobs{display:flex;flex-wrap:wrap;gap:6px}.jobs .btn{min-height:44px;padding:0 14px}
+.kinds{display:grid;gap:10px;margin:12px 0}.kind{display:grid;gap:4px}.kind span{font:italic 700 17px/1 var(--big);text-transform:uppercase;color:var(--accent)}.kind select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:4px;background:var(--panel-2);color:var(--ink);padding:0 10px;font-size:16px}
+.games{display:grid;gap:8px}.game p .icon{width:15px;height:15px;vertical-align:-2px}.slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:10px}
+.slot{display:grid;gap:3px;justify-items:center;align-content:center;min-height:54px;padding:6px 3px;border-radius:3px;background:var(--panel-2);text-align:center}.slot b{font:italic 800 17px/1.05 var(--big);text-transform:uppercase}.slot small{font-size:12px;color:var(--ink-2)}
+.slot.on{background:var(--strip);color:var(--navy)}.slot.on small{color:var(--navy)}.slot:disabled{opacity:.6}
+.ground .pitches+.note,.ground .block+.note{margin-bottom:22px}
+@media(min-width:960px){.pitches{grid-template-columns:repeat(3,minmax(0,1fr))}.kinds{grid-template-columns:repeat(3,minmax(0,1fr))}.games{grid-template-columns:repeat(2,minmax(0,1fr))}}

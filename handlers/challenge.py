@@ -1014,7 +1014,7 @@ def _apply_pitch(draft, pitch):
         from services.pitch_report import build_pitch_report
         report_text, conditions = build_pitch_report(
             pitch, day_night=draft.get("fixture_day_night") or day_or_night(draft.get("mtest")),
-            test=is_fiveday(draft.get("mtest")))
+            test=is_fiveday(draft.get("mtest")), ground=draft.get("home_ground"))
         draft["conditions"] = conditions
     except Exception:
         logger.exception("Failed to build pitch report")
@@ -1034,9 +1034,15 @@ def locked_pitch_card(draft, pitch, report_text=None):
         locked_note = "\n🎲 <i>Random pitch for this fixture.</i>"
     elif draft.get("pitch_locked"):
         home = draft.get("home_team")
-        locked_note = ("\n🔒 <i>Fixed by the tournament fixture"
-                       + (f" — {_esc(home)} are at home" if home else "")
-                       + ". Nobody picks the surface for this match.</i>")
+        ground = draft.get("home_ground")
+        if ground:
+            from services import home_ground
+            locked_note = (f"\n🏟 <b>{_esc(home_ground.words(ground))}</b>\n{_esc(home_ground.meaning(ground))}"
+                           f"\n🔒 <i>{_esc(ground['team'])} are at home. The pitch is the same for both teams and can't change now.</i>")
+        else:
+            locked_note = ("\n🔒 <i>Fixed by the tournament fixture"
+                           + (f" — {_esc(home)} are at home" if home else "")
+                           + ". Nobody picks the surface for this match.</i>")
     blocks = chr_.pitch_locked_blocks(
         title=_league_battle_title(draft.get("league_name"), draft.get("mode")),
         host_team=draft.get("host_team") or "Host XI",
@@ -1071,7 +1077,7 @@ def _resolve_fixture_venue(draft):
             from services.tournament_match_settings import fixture_period
             draft["fixture_day_night"] = fixture_period(session, fixture)
         return league_schedule_service.locked_pitch_for_pair(
-            session, tour, draft.get("host_team"), draft.get("target_team"))
+            session, tour, draft.get("host_team"), draft.get("target_team"), draft)
     except Exception:
         logger.exception("Failed to resolve the fixture's locked pitch")
         return None, None
@@ -3608,6 +3614,11 @@ async def challenge_team_callback(update: Update, context: ContextTypes.DEFAULT_
                     _track_setup_msg(draft, sent)
                 except Exception:
                     logger.exception("Failed to announce the fixture's locked pitch")
+                if draft.get("home_ground"):
+                    from handlers import named_teams
+                    report = asyncio.create_task(named_teams.pitch_report(context.bot, draft))
+                    named_teams._waiting.add(report)
+                    report.add_done_callback(named_teams._waiting.discard)
                 await _after_pitch_selected(context, draft, draft_id, message_obj)
                 return
             # Otherwise the host picks the pitch before Playing XI selection.

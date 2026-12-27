@@ -8,8 +8,11 @@ counts, and an answer is used again only while the counts of all its tables
 are the ones it was read under.
 
 ``install`` gives the app's sessions a connection that reads through this
-memory. The rest of the code, and the main bot's handlers, notice nothing. A
-statement that is not a plain ``SELECT`` gets a real connection and its own
+memory. The rest of the code, and the main bot's handlers, notice nothing.
+What this process writes itself counts at once (``wrote``), so an owner who saves
+something sees it saved.
+
+A statement that is not a plain ``SELECT`` gets a real connection and its own
 transaction, and everything after it in that session uses the same one, so a
 handler still sees its own unsaved tidying.
 """
@@ -215,6 +218,7 @@ class Memory:
         self.trips = self.hits = 0
         self.awake, self.closed, self.thread = threading.Event(), False, None
         self.listeners = []
+        self.mine = {}  # how often this process wrote to a table
 
     # ── Asking the database ──────────────────────────────────────────
     def fetch(self, statement, args):
@@ -310,9 +314,23 @@ class Memory:
                 self.checked = time.monotonic()
                 return set()
             with self.lock:
+                now = {name: (count, self.mine[name]) if name in self.mine else count for name, count in now.items()}
                 changed = {name for name in now.keys() | self.tables.keys() if now.get(name) != self.tables.get(name)}
                 self.tables, self.known, self.checked = now, frozenset(now), time.monotonic()
             return changed
+
+    def wrote(self, names):
+        """This process has written to these tables: nothing read from them before counts any more.
+        The database's own count of it can come seconds later."""
+        with self.lock:
+            tables = dict(self.tables)
+            for name in names:
+                was = tables.get(name)
+                self.mine[name] = self.mine.get(name, 0) + 1
+                tables[name] = (was[0] if isinstance(was, tuple) else was, self.mine[name])
+            self.tables = tables
+        if not self.known:
+            self.forget()
 
     def current(self):
         """Make sure the counts are recent enough to answer by."""
@@ -569,8 +587,33 @@ def install(engine, factory, counts=None, reads=None):
     front = create_engine(engine.url.set(drivername="statshq+reads"), poolclass=NullPool,
                           creator=lambda: _Connection(memory, engine))
     factory.configure(bind=front)
+    _tell(engine, memory)
     ACTIVE = memory
     return memory
+
+
+_WRITES = re.compile(r'\s*(?:insert\s+into|update|delete\s+from)\s+"?(\w+)', re.I)
+
+
+def _tell(engine, memory):
+    """What is written through ``engine`` counts as soon as it is kept."""
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def noted(connection, _cursor, statement, *_rest):
+        found = _WRITES.match(statement)
+        if found:
+            connection.info.setdefault("stats_wrote", set()).add(found[1].lower())
+
+    @event.listens_for(engine, "commit")
+    def kept(connection):
+        names = connection.info.pop("stats_wrote", None)
+        if names:
+            memory.wrote(names)
+
+    @event.listens_for(engine, "rollback")
+    def dropped(connection):
+        connection.info.pop("stats_wrote", None)
 
 
 def _connect_args():

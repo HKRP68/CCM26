@@ -77,11 +77,11 @@
     if (view === "squad") return [hero, bar, x.roster.length ? grid([["Player", (p) => p.key ? link(T("p/" + p.key), { class: "cell" }, avatar(p, "s"), h("span", null, p.name, h("small", null, p.role))) : h("span", { class: "cell" }, avatar(p, "s"), h("span", null, p.name, h("small", null, p.role)))], x.roster.some((p) => p.ovr) && ["Rating", (p) => show(p.ovr)], ["Mat", (p) => show(p.m)], ["Runs", (p) => show(p.r)], ["Wkts", (p) => show(p.w)]].filter(Boolean), x.roster) : empty("No squad listed", "It appears when the team is picked.")];
     if (view === "results") return [hero, bar, next.length > 0 && section("Still to play", null, h("div", { class: "list" }, next.map((f) => matchRow(f)))), x.results.length > 0 ? section("Results", null, h("div", { class: "list" }, x.results.map((f) => matchRow(f)))) : empty("No results yet", "This team hasn't finished a match.")];
     if (view === "rivals") return [hero, bar, x.rivals.length ? grid([["Team", (r) => link(T("team/" + r.id), { class: "cell" }, crest(r, "s"), h("span", null, r.name))], ["Mat", (r) => r.m], ["Won", (r) => r.w], ["Lost", (r) => r.l], ["Tied", (r) => r.t]], x.rivals) : empty("No opponents yet", "This team hasn't finished a match."), x.venues.length > 0 && section("Grounds", null, grid([["Ground", (r) => r.name], ["Mat", (r) => r.m], ["Won", (r) => r.w], ["Lost", (r) => r.l]], x.venues))];
-    if (!rec.m) return [hero, bar, empty("No matches yet", "This team's figures appear after its first match."), next.length > 0 && section("First up", null, h("div", { class: "list" }, next.slice(0, 1).map((f) => matchRow(f))))];
+    if (!rec.m) return [hero, bar, empty("No matches yet", "This team's figures appear after its first match."), HQ.ground.show(x.ground), next.length > 0 && section("First up", null, h("div", { class: "list" }, next.slice(0, 1).map((f) => matchRow(f))))];
     const sc = x.scoring, phases = Object.keys(PHASE).filter((k) => x.phases.bat && x.phases.bowl && x.phases.bat[k] && x.phases.bat[k].b && x.phases.bowl[k] && x.phases.bowl[k].b);
     const pair = (list) => h("div", { class: "pair" }, list.map(([k, v]) => h("div", null, h("b", null, v == null ? DASH : v), h("small", null, k))));
     return [hero, bar,
-      HQ.club.need(x.stands, ov.tournament),
+      HQ.club.need(x.stands, ov.tournament), HQ.ground.show(x.ground),
       h("div", { class: "cols even", style: { "margin-top": "18px" } }, h("div", null,
         section("Form", null, h("div", { class: "list" }, x.results.slice(0, 5).map((f) => matchRow(f))), h("div", { class: "actions" }, link(T(`team/${id}/results`), { class: "btn soft" }, "All results"), link(T(`stats/whatif/${id}`), { class: "btn soft" }, "What happens when…"), share(T("team/" + id), t.name)))),
       h("div", null,

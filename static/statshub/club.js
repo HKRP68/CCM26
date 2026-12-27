@@ -75,12 +75,13 @@
     const all = ov.fixtures.map(fixture).filter((f) => f.t1.id === id || f.t2.id === id), next = all.filter((f) => f.status !== "completed"), hurt = ov.injuries.filter((i) => i.team === t.name);
     const heads = [[st.place ? ordinal(st.place) : DASH, st.group || "place"], [st.points, "points"], [`${x.record.w}-${x.record.l}`, "won, lost"], [st.left, "to play"]];
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("club/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
-      mine && HQ.sheet.reminder(own.find((m) => m.id === id)),
+      mine && HQ.sheet.reminder(own.find((m) => m.id === id)), mine && HQ.ground.reminder(own.find((m) => m.id === id)),
       coat(t, row && row.form.length ? h("span", { class: "form-line", style: { margin: 0 } }, form(row.form)) : null, heads), need(st, ov.tournament),
       next.length > 0 && section("Next match", next.length > 1 && more(T(`team/${id}/results`), `${next.length} to play`), duel(next[0], id, ov)),
       !next.length && st.left > 0 && section("Next match", null, h("div", { class: "panel" }, `${plural(st.left, "league match", "league matches")} to play. The next one shows here when its round opens.`)),
       hurt.length > 0 && section("Injured", null, h("div", { class: "list" }, hurt.map((i) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, i.player_name), h("small", null, i.injury_type)), h("span", null, plural(i.matches_remaining, "match", "matches")))))),
       x.room ? room(x.room) : note("Morale, unity and fans are not used in this tournament."),
+      !mine && HQ.ground.show(x.ground),
       x.results.length > 0 && section("Results", more(T(`team/${id}/results`), "All results"), h("div", { class: "list" }, x.results.slice(0, 3).map((f) => matchRow(f)))),
       mine && HQ.news && section("Messages from the bot", null, news()),
       h("div", { class: "actions" }, link(T("team/" + id), { class: "btn soft" }, "Team figures"), link(T(`stats/whatif/${id}`), { class: "btn soft" }, "What happens when…"))];

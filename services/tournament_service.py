@@ -364,6 +364,8 @@ def reset_tournament(session, tournament_id):
         fx.host_user_id = fx.target_user_id = None
         fx.scorecard_json = None
         fx.completed_at = None
+    from services import home_ground
+    home_ground.forget(session, tid)
     session.query(TournamentPlayerStats).filter_by(tournament_id=tid).delete(synchronize_session=False)
     # Injuries were caused by the results being wiped here, so they go with them
     # — otherwise a replayed tournament starts with a treatment room full of
@@ -1576,6 +1578,8 @@ def delete_tournament_match(session, tournament_match_id):
         tm.host_user_id = tm.target_user_id = None
         tm.scorecard_json = None
         tm.completed_at = None
+        from services import home_ground
+        home_ground.reopen(tm)
     else:
         # Fallback-recorded row (unscheduled tournament) — hard delete.
         session.delete(tm)
@@ -1969,12 +1973,16 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
     quota = tour.overs if tour else None
     pitch, venue, conditions = (None, None, None)
     factor = 1.0
+    from services import home_ground
     if full_scorecard:
         pitch, venue, conditions = controlled.fixture_conditions(session, tour, tm, rng)
         from engine import pitch_registry
         # The conditional model keeps the requested margin, while the
         # canonical surface influences the ordinary first-innings total.
         factor = 0.80 + 0.065 * pitch_registry.effectiveness(pitch)[2]
+        factor *= home_ground.weight(conditions.get("home_ground"))
+    else:
+        home_ground.take(session, tour, tm)
     first_slot = "1"
     if kind == "auto" and not full_scorecard:
         # Legacy automatic score-only: a missing/zero quota still defaults to 20.

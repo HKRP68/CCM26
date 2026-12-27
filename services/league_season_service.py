@@ -1273,7 +1273,7 @@ TOURNAMENT_RUN_STATE = (
     "bracket_posted_key", "awards_given_at", "awards_announced_at", "ceremony_claimed_at",
     "activated_at", "completed_at", "created_at", "updated_at",
 )
-TEAM_CARRY_FIELDS = ("home_pitch", "home_stadium", "preferred_pitches_json", "award_photo_url")
+TEAM_CARRY_FIELDS = ("home_pitch", "home_stadium", "preferred_pitches_json", "ground_pitches_json", "award_photo_url")
 
 
 def _owner_for(session, league, team_name, prev_teams):

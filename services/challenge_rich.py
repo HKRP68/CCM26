@@ -132,7 +132,9 @@ def pitch_locked_blocks(*, title, host_team, target_team, pitch,
             [R.paragraph(line) for line in body.splitlines() if line.strip()]))
     note = plain(locked_note)
     if note:
-        blocks.append(R.footer(R.italic(note)))
+        *said, last = note.splitlines()
+        blocks.extend(R.paragraph(line) for line in said if line.strip())
+        blocks.append(R.footer(R.italic(last)))
     return blocks
 
 

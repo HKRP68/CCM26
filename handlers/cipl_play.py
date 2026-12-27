@@ -2234,6 +2234,8 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
                         "pick a scheduled opponent.")
                     return
                 draft["reserved_fixture_id"] = _fx.id
+                from services import home_ground as _home_ground
+                draft["home_ground"] = _home_ground.take(session, _tour, _fx)
                 from services.tournament_match_settings import apply_to_draft
                 apply_to_draft(session, _fx, draft)
                 # The fixture's ground (home stadium / tournament list) is where
@@ -2258,7 +2260,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
                         # playing one pitch while the weather models another.
                         try:
                             from services.pitch_report import build_pitch_report
-                            _, draft["conditions"] = build_pitch_report(locked, day_night=draft.get("fixture_day_night"))
+                            _, draft["conditions"] = build_pitch_report(locked, day_night=draft.get("fixture_day_night"), ground=draft["home_ground"])
                         except Exception:
                             logger.exception("Could not rebuild conditions for "
                                              "the fixture's locked pitch")
@@ -2741,6 +2743,7 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                     state["dynamics"] = snap
             except Exception:
                 logger.exception("Tournament dynamics snapshot failed for match %s", match.id)
+        state["home_ground"] = draft.get("home_ground")
         state["_planned_super_overs"] = draft.get("_planned_super_overs", 0)
         state["_planned_winner_user_id"] = draft.get("_planned_winner_user_id")
         # Carry CL Tour identity so the series score updates when the match ends.

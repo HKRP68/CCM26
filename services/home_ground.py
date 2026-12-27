@@ -1,0 +1,440 @@
+"""Home grounds: three pitches for every team, and the matches wear them out.
+
+Used by tournaments whose Pitch setting is "Home grounds" (``pitch_mode``
+``ground``). An owner chooses the type of each pitch before the first home match,
+then which one each home match is played on. Every match wears the pitch it is on;
+the others recover a little. After each match the groundstaff can do one job.
+
+Nothing keeps a pitch's condition: it is worked out from the matches and jobs, so
+taking a result back also takes its wear back. What a match was played on is
+frozen on its fixture. Both captains are told pitch and condition before the
+toss, and from then on the choice can't change. Playoffs are on a neutral, fresh
+pitch. ``effects`` is all a worn pitch does to a ball, the same for both sides.
+
+Stats HQ can't write through a session, so owners' changes go through the engine.
+"""
+from collections import namedtuple
+from datetime import datetime, timedelta
+import json
+import random
+
+from services.team_sheet import Refused, _still_theirs
+
+MODE = "ground"
+PITCHES = 3
+LEVELS = ((0, "Fresh"), (25, "Used"), (50, "Worn"), (75, "Crumbling"))
+#: The same in the words of the pitch report.
+AGE = {"Fresh": "Fresh", "Used": "Used", "Worn": "Very Used", "Crumbling": "Very Used"}
+MATCH = 32              # wear of a twenty-over match
+BY_TYPE = {"Dusty": 1.2, "Dry": 1.15, "Dead": .85, "Flat": .85}
+RECOVERS = 4            # what a pitch gets back while the team plays elsewhere
+JOBS = {
+    "roll": ("Roll", 10, "Takes 10 off the wear."),
+    "water": ("Water", 5, "Takes 5 off the wear. The next match on it starts damp, which helps the fast bowlers."),
+    "rest": ("Rest", 20, "Takes 20 off the wear. Nobody plays on it in your next home match."),
+}
+SHOWN = timedelta(hours=3)      # how long a pitch both captains were told stays chosen
+AHEAD = 4               # home matches an owner can choose for
+LEAGUE = ("league", "group")
+
+#: One pitch now. ``wear`` 0 to 100, ``shut``: resting, not for the next home match.
+Pitch = namedtuple("Pitch", "slot type wear damp shut uses")
+
+
+def on(tour):
+    return bool(tour is not None and tour.pitch_mode == MODE)
+
+
+def level(wear):
+    return [name for least, name in LEVELS if (wear or 0) >= least][-1]
+
+
+# ── The three types ──────────────────────────────────────────────────
+
+def _listed(text):
+    from engine.pitch_registry import PITCHES as ALL
+    try:
+        return [p for p in dict.fromkeys(json.loads(text or "[]")) if p in ALL]
+    except (TypeError, ValueError):
+        return []
+
+
+def types(team):
+    """What the owner chose. Until then: the team's home and preferred pitches, filled up."""
+    own = _listed(team.ground_pitches_json)
+    if len(own) == PITCHES:
+        return own
+    fill = ("Green", "Dry", "Flat", "Hard", "Even", "Bouncy")
+    start = (team.id or 0) % len(fill)
+    wanted = [*_listed(json.dumps([team.home_pitch])), *_listed(team.preferred_pitches_json), *fill[start:], *fill[:start]]
+    return list(dict.fromkeys(wanted))[:PITCHES]
+
+
+# ── Wear ─────────────────────────────────────────────────────────────
+
+def wears(kind, overs=20):
+    """What one match takes out of a pitch of this type."""
+    overs = overs or 20
+    return round(MATCH * BY_TYPE.get(kind, 1) * (.6 if overs <= 10 else 1 if overs <= 25 else 1.5))
+
+
+def fold(kinds, games, jobs, overs=20):
+    """The three pitches after ``games``: for each match of the team the pitch it was
+    on, or None when it was elsewhere. ``jobs``: ``{matches played before it: (slot, job)}``."""
+    wear, damp, shut, uses = [0] * PITCHES, [False] * PITCHES, [False] * PITCHES, [0] * PITCHES
+
+    def work(after):
+        slot, job = jobs.get(after, (None, None))
+        if job in JOBS and slot in range(PITCHES):
+            wear[slot] = max(0, wear[slot] - JOBS[job][1])
+            damp[slot] = damp[slot] or job == "water"
+            shut[slot] = shut[slot] or job == "rest"
+    for n, slot in enumerate(games, 1):
+        for i in range(PITCHES):
+            wear[i] = min(100, wear[i] + wears(kinds[i], overs)) if i == slot else max(0, wear[i] - RECOVERS)
+        if slot is not None:
+            damp[slot], shut = False, [False] * PITCHES
+            uses[slot] += 1
+        work(n)
+    return [Pitch(i, kinds[i], wear[i], damp[i], shut[i], uses[i]) for i in range(PITCHES)]
+
+
+def _played(session, team):
+    """The team's completed matches in the order they were played."""
+    from models import TournamentMatch as F
+    rows = session.query(F.id, F.home_team_id, F.ground_slot, F.stage, F.inn1_balls, F.completed_at, F.created_at).filter(
+        F.tournament_id == team.tournament_id, F.status == "completed", (F.team1_id == team.id) | (F.team2_id == team.id)).all()
+    return sorted(rows, key=lambda r: (r.completed_at or r.created_at or datetime.min, r.id))
+
+
+def _slots(team, played):
+    """A match without a ball bowled wears nothing."""
+    return [r.ground_slot if r.home_team_id == team.id and r.inn1_balls and (r.stage or "league") in LEAGUE else None for r in played]
+
+
+def _jobs(session, team):
+    from models import TournamentGroundJob as J
+    return {j.after_matches: (j.slot, j.job) for j in session.query(J).filter_by(tournament_team_id=team.id)}
+
+
+def pitches(session, tour, team):
+    return fold(types(team), _slots(team, _played(session, team)), _jobs(session, team), tour.overs)
+
+
+def freshest(state):
+    """What a match is on when the owner chose nothing."""
+    return min((p for p in state if not p.shut), key=lambda p: (p.wear, p.slot), default=state[0])
+
+
+# ── The pitch of a match ─────────────────────────────────────────────
+
+def hosted(tour, fixture):
+    """Is this match on a pitch of the home team? Not a playoff, a neutral match, or one an admin has fixed."""
+    return bool(on(tour) and fixture.home_team_id and (fixture.stage or "league") in LEAGUE and (fixture.ground_slot is not None or not fixture.pitch_type))
+
+
+def told(fixture, now=None):
+    """Both captains know the pitch, or the match is on or over."""
+    return fixture.status != "scheduled" or bool(fixture.pitch_shown_at and fixture.pitch_shown_at > (now or datetime.utcnow()) - SHOWN)
+
+
+def _as_dict(team, pitch):
+    return dict(team=team.name, slot=pitch.slot, type=pitch.type, wear=pitch.wear, damp=pitch.damp, level=level(pitch.wear))
+
+
+def take(session, tour, fixture, now=None):
+    """Settle the pitch of a match that is about to be played, and keep it.
+
+    ``{team, slot, type, wear, damp, level}``, or None when it isn't on a home
+    pitch: then ``fixture.pitch_type`` still says what it is on, a neutral one is
+    drawn here. The caller commits.
+    """
+    from models import TournamentMatch as F, TournamentTeam
+    if not on(tour):
+        return None
+    now = now or datetime.utcnow()
+    session.flush()
+    for _try in range(3):
+        if not hosted(tour, fixture):
+            if not fixture.pitch_type:
+                from services.league_schedule_service import FIXTURE_PITCHES
+                fixture.pitch_type = random.choice(FIXTURE_PITCHES)
+                session.flush()
+            return None
+        team = session.get(TournamentTeam, fixture.home_team_id)
+        if fixture.status == "completed" and fixture.ground_slot is not None:       # played again after a simulation
+            return _as_dict(team, Pitch(fixture.ground_slot, fixture.pitch_type, fixture.ground_wear or 0, bool(fixture.ground_damp), False, 0))
+        state, was = pitches(session, tour, team), fixture.ground_slot
+        pitch = state[was] if was is not None and (not state[was].shut or told(fixture, now)) else freshest(state)
+        new = {F.ground_slot: pitch.slot, F.pitch_type: pitch.type, F.ground_wear: pitch.wear, F.ground_damp: pitch.damp, F.pitch_shown_at: now}
+        # The owner may be choosing at this very moment: only what was read is settled.
+        done = session.query(F).filter(F.id == fixture.id, F.ground_slot == was if was is not None else F.ground_slot.is_(None)).update(new, synchronize_session=False)
+        session.refresh(fixture)
+        if done:
+            return _as_dict(team, pitch)
+    raise Refused("The pitch of this match is being changed. Try again.")
+
+
+def release(fixture):
+    """The home side changed, or the tournament's rule: whatever was chosen no longer stands."""
+    if fixture.ground_slot is not None:
+        fixture.pitch_type = None
+    fixture.ground_slot = fixture.ground_wear = fixture.ground_damp = fixture.pitch_shown_at = None
+
+
+def reopen(fixture):
+    """Its result was taken back. The choice stays, and can be changed again."""
+    fixture.ground_wear = fixture.ground_damp = fixture.pitch_shown_at = None
+
+
+def forget(session, tournament_id):
+    """The tournament starts again: new pitches and no jobs done. The chosen types stay."""
+    from models import TournamentGroundJob as J, TournamentMatch as F, TournamentTeam as T
+    teams = [i for i, in session.query(T.id).filter_by(tournament_id=int(tournament_id))]
+    if teams:
+        session.query(J).filter(J.tournament_team_id.in_(teams)).delete(synchronize_session=False)
+    for fixture in session.query(F).filter(F.tournament_id == int(tournament_id), F.ground_slot.isnot(None)):
+        release(fixture)
+
+
+# ── What it does in the match ────────────────────────────────────────
+
+def effects(ground, *, spin, innings=1):
+    """``{outcome: factor}`` for one ball, or None on a fresh, dry pitch.
+
+    Both sides play the same pitch. It is a little worse in the second innings,
+    because the first one was played on it too.
+    """
+    if not ground:
+        return None
+    worn = min(100, max(0, ground.get("wear") or 0)) / 100
+    grip = max(0, worn - .1) * (1.15 if innings == 2 else 1)
+    out = {}
+    if grip:
+        out = {"Wicket": 1 + (.20 if spin else .04) * grip, "Six": 1 - (.16 if spin else .09) * grip, "Four": 1 - (.13 if spin else .08) * grip, "Dot": 1 + (.05 if spin else .03) * grip}
+    if ground.get("damp"):
+        for key, factor in dict(Wicket=.97 if spin else 1.07, Four=1 if spin else .97).items():
+            out[key] = out.get(key, 1) * factor
+    return out or None
+
+
+def weight(ground):
+    """How much of the usual total it gives. For matches worked out without playing each ball."""
+    return 1 - .09 * max(0, ((ground or {}).get("wear") or 0) / 100 - .1)
+
+
+def helps(kind, wear, damp=False):
+    """Who likes this pitch now, in a few words."""
+    from engine.pitch_registry import profile
+    who = profile(kind).favours
+    said = {"Pace": "fast bowlers", "Spin": "spinners", "Batting": "batters"}.get(who, "both")
+    if damp:
+        said = "fast bowlers" if who != "Spin" else "spinners, and fast bowlers while it is damp"
+    elif wear >= 50 and who != "Spin":
+        said = {"both": "spinners a little", "batters": "batters, and spinners now"}.get(said, f"{said}, and spinners now")
+    return said
+
+
+def condition(session, tour, fixture):
+    """``worn``, ``watered`` or ``""`` for the pitch chosen for a match that is still to be played."""
+    from models import TournamentTeam
+    if not on(tour) or fixture.ground_slot is None or fixture.status == "completed" or not hosted(tour, fixture):
+        return ""
+    pitch = pitches(session, tour, session.get(TournamentTeam, fixture.home_team_id))[fixture.ground_slot]
+    return ", ".join(filter(None, (level(pitch.wear).lower() if pitch.wear >= LEVELS[1][0] else "", "watered" if pitch.damp else "")))
+
+
+def words(ground):
+    """``Delhi's pitch 2: Dry, worn (62%)``"""
+    said = f"{ground['team']}'s pitch {ground['slot'] + 1}: {ground['type']}, {ground['level'].lower()}"
+    return said + (f" ({ground['wear']}%)" if ground["wear"] else "") + (", damp" if ground["damp"] else "")
+
+
+def meaning(ground):
+    """One sentence for both captains."""
+    lines = {"Fresh": "It plays like a new pitch.", "Used": "Spinners get a little more help.", "Worn": "Spinners get more help and boundaries are harder. It gets worse for the chase.",
+             "Crumbling": "Spinners get a lot of help, runs are hard to get and the chase is harder."}
+    return lines[ground["level"]] + (" It was watered, so fast bowlers get help today." if ground["damp"] else "")
+
+
+# ── What an owner does ───────────────────────────────────────────────
+
+def _next(session, tour, team):
+    """Home matches still to play, the next one first."""
+    from models import TournamentMatch as F
+    from sqlalchemy.orm import defer
+    return (session.query(F).options(defer(F.scorecard_json)).filter(F.tournament_id == tour.id, F.home_team_id == team.id, F.status == "scheduled", F.stage.in_(LEAGUE))
+            .order_by(F.round_no, F.match_no, F.id).all())
+
+
+def _open(tour, team):
+    if not on(tour) or team is None or team.tournament_id != tour.id:
+        raise Refused("This tournament doesn't use home grounds.")
+    if tour.status == "completed":
+        raise Refused("This tournament is over.")
+
+
+def _slot(value):
+    if isinstance(value, bool) or str(value) not in [str(n) for n in range(PITCHES)]:
+        raise Refused("Choose pitch 1, 2 or 3.")
+    return int(value)
+
+
+def _began(session, team):
+    """The types can't change once a home match was played, is on, or is announced."""
+    from models import TournamentMatch as F
+    games = session.query(F.status, F.pitch_shown_at).filter(F.tournament_id == team.tournament_id, F.home_team_id == team.id, F.ground_slot.isnot(None)).all()
+    return any(told(g) for g in games)
+
+
+def set_types(session, tour, team, kinds, *, only=None, force=False):
+    """The types of a team's three pitches. ``force``: an admin, at any time."""
+    from engine.pitch_registry import PITCHES as ALL
+    import database
+    from models import TournamentMatch, TournamentTeam
+    _open(tour, team)
+    kinds = [str(k) for k in kinds] if isinstance(kinds, (list, tuple)) else []
+    if len(kinds) != PITCHES or any(k not in ALL for k in kinds):
+        raise Refused("Choose a type for each of the three pitches.")
+    if len(set(kinds)) != PITCHES:
+        raise Refused("Choose three different types.")
+    if not force and _began(session, team):
+        raise Refused("Your pitches can't change any more: a home match has been played on them.")
+    t, f = TournamentTeam.__table__, TournamentMatch.__table__
+    with database.engine.begin() as db:
+        _still_theirs(db, team.id, only)
+        db.execute(t.update().where(t.c.id == team.id).values(ground_pitches_json=json.dumps(kinds)))
+        for slot, kind in enumerate(kinds):
+            db.execute(f.update().where(f.c.home_team_id == team.id, f.c.tournament_id == tour.id, f.c.status == "scheduled", f.c.ground_slot == slot).values(pitch_type=kind))
+
+
+def choose(session, tour, team, fixture_id, slot, *, only=None):
+    """Play a home match on this pitch. ``slot`` None: the freshest one after all."""
+    import database
+    from models import TournamentMatch
+    _open(tour, team)
+    games = _next(session, tour, team)
+    game = next((g for g in games if str(g.id) == str(fixture_id)), None)
+    if game is None:
+        raise Refused("That isn't a home match you still have to play.")
+    if not hosted(tour, game):
+        raise Refused("The tournament's admin has set the pitch of this match.")
+    state = pitches(session, tour, team)
+    if slot is not None:
+        slot = _slot(slot)
+        if state[slot].shut and game.id == games[0].id:
+            raise Refused(f"Pitch {slot + 1} is resting. Choose another one for this match.")
+    f, now = TournamentMatch.__table__, datetime.utcnow()
+    with database.engine.begin() as db:
+        _still_theirs(db, team.id, only)
+        done = db.execute(f.update().where(f.c.id == game.id, f.c.status == "scheduled", f.c.home_team_id == team.id, f.c.pitch_shown_at.is_(None) | (f.c.pitch_shown_at <= now - SHOWN))
+                          .values(ground_slot=slot, pitch_type=state[slot].type if slot is not None else None, ground_wear=None, ground_damp=None, pitch_shown_at=None)).rowcount
+    if not done:
+        raise Refused("Both captains have been told the pitch of this match, so it can't change now.")
+
+
+def work(session, tour, team, slot, job, *, by=None, only=None):
+    """One groundstaff job. There is one after each match of the team."""
+    from sqlalchemy.exc import IntegrityError
+    import database
+    from models import TournamentGroundJob
+    _open(tour, team)
+    slot = _slot(slot)
+    if not isinstance(job, str) or job not in JOBS:
+        raise Refused("Choose roll, water or rest.")
+    played, done, games = _played(session, team), _jobs(session, team), _next(session, tour, team)
+    if not played:
+        raise Refused("The pitches are new. Your groundstaff start after your first match.")
+    if len(played) in done:
+        raise Refused("Your groundstaff have done their job. They can do the next one after your next match.")
+    if not games:
+        raise Refused("You have no home match left.")
+    state = pitches(session, tour, team)
+    if job == "rest":
+        if sum(not p.shut for p in state) < 2 or state[slot].shut:
+            raise Refused("That pitch can't rest now: one must stay open for your next home match.")
+        if games[0].ground_slot == slot:
+            raise Refused(f"Your next home match is on pitch {slot + 1}. Choose another pitch for it first.")
+    from models import TournamentMatch as F
+    if session.query(F.id).filter(F.tournament_id == tour.id, F.home_team_id == team.id, F.status == "live").first():
+        raise Refused("A match is being played at your ground. Your groundstaff can work after it.")
+    if any(g.ground_slot == slot and told(g) for g in games):
+        raise Refused("Both captains have been told about this pitch. Wait until that match is over.")
+    if job != "rest" and not state[slot].wear and job == "roll":
+        raise Refused(f"Pitch {slot + 1} has no wear to roll out.")
+    try:
+        with database.engine.begin() as db:
+            _still_theirs(db, team.id, only)
+            db.execute(TournamentGroundJob.__table__.insert().values(tournament_team_id=team.id, after_matches=len(played), slot=slot, job=job, done_by=by, done_at=datetime.utcnow()))
+    except IntegrityError:      # the co-owner was first
+        raise Refused("Your groundstaff have done their job. They can do the next one after your next match.") from None
+
+
+# ── For the screens ──────────────────────────────────────────────────
+
+def view(session, tour, team):
+    """The three pitches as anyone can see them, or None."""
+    from engine.pitch_registry import profile
+    if not on(tour):
+        return None
+    return dict(stadium=team.home_stadium, pitches=[
+        dict(slot=p.slot, type=p.type, about=profile(p.type).blurb, wear=p.wear, level=level(p.wear), damp=p.damp, resting=p.shut, matches=p.uses, helps=helps(p.type, p.wear, p.damp))
+        for p in pitches(session, tour, team)])
+
+
+def board(session, tour, team):
+    """All the owner's screen needs, or None when the tournament has no home grounds."""
+    from engine.pitch_registry import PITCHES as ALL, profile
+    from services.stats_hub.club import opponent
+    seen = view(session, tour, team)
+    if seen is None:
+        return None
+    played, done, games = _played(session, team), _jobs(session, team), _next(session, tour, team)
+    auto, last = freshest(pitches(session, tour, team)).slot, done.get(len(played))
+    return dict(
+        seen, team=team.id, chosen=len(_listed(team.ground_pitches_json)) == PITCHES, open=not _began(session, team),
+        types=[dict(name=k, about=profile(k).blurb, helps=helps(k, 0)) for k in ALL], jobs=[dict(key=k, name=v[0], about=v[2]) for k, v in JOBS.items()],
+        job=dict(ready=bool(played and games and last is None), done=dict(slot=last[0], job=last[1]) if last else None, first=not played),
+        matches=[dict(id=g.id, no=g.match_no, round=g.round_no, vs=opponent(session, g, team.id), slot=g.ground_slot, auto=auto if n == 0 else None, locked=told(g),
+                      fixed=None if hosted(tour, g) else g.pitch_type) for n, g in enumerate(games[:AHEAD])], left=len(games))
+
+
+def standing(session, tour, team):
+    """``(state, words)`` for reminders: types | match | job | ok. None when it isn't used."""
+    if not on(tour) or tour.status == "completed":
+        return None
+    games = _next(session, tour, team)
+    if not games:
+        return "ok", "You have no home match left."
+    if len(_listed(team.ground_pitches_json)) != PITCHES and not _began(session, team):
+        return "types", "Choose the types of your three pitches before your first home match."
+    state, game = pitches(session, tour, team), games[0]
+    if hosted(tour, game) and game.ground_slot is None:
+        auto = freshest(state)
+        return "match", f"Choose the pitch for your next home match. Without a choice it is on pitch {auto.slot + 1}, the freshest."
+    played = _played(session, team)
+    if played and len(played) not in _jobs(session, team) and any(p.wear for p in state):
+        return "job", "Your groundstaff can do one job: roll, water or rest a pitch."
+    return "ok", "Your next pitch is chosen."
+
+
+def turned(session, tour, team):
+    """Pitches that became worn or started to crumble in the team's last match: ``[Pitch]``."""
+    if not on(tour):
+        return []
+    played, jobs = _played(session, team), _jobs(session, team)
+    slots = _slots(team, played)
+    if not slots or slots[-1] is None:
+        return []
+    now = fold(types(team), slots, {k: v for k, v in jobs.items() if k < len(slots)}, tour.overs)
+    was = fold(types(team), slots[:-1], jobs, tour.overs)
+    return [p for p, q in zip(now, was) if p.wear >= 50 and level(p.wear) != level(q.wear) and p.wear > q.wear]
+
+
+def website(session, tour):
+    """The tournament page's section: every team's pitches."""
+    from models import TournamentTeam
+    if not on(tour):
+        return None
+    teams = session.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.sort_order, TournamentTeam.id).all()
+    return [dict(team=t, chosen=len(_listed(t.ground_pitches_json)) == PITCHES, now=standing(session, tour, t), **view(session, tour, t)) for t in teams]

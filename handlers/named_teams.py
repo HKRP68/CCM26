@@ -1,4 +1,4 @@
-"""After the toss of a tournament match: both teams are already named.
+"""Around the toss of a tournament match: the pitch report before it, the named teams after it.
 
 ``services.team_sheet`` keeps the elevens and the five Impact options. This puts
 them on the match, posts the Playing XI picture and leaves only Start Match.
@@ -86,6 +86,36 @@ async def before_toss(draft):
     if any(s != "ready" for s in states) and hub:
         words += " There is still time to save yours before the winner chooses."
     return words + "</i>", rows
+
+
+# ── The pitch, on home grounds ───────────────────────────────────────
+
+def _report(session, draft):
+    from models import Tournament
+    from services import home_ground, league_schedule_service as lss
+    from services.s7 import brand, pitch
+    from services.tg_storage_service import local_assets_only
+    tour, ground = session.get(Tournament, int(draft["tournament_id"])), draft["home_ground"]
+    fixture = lss.fixture_for_pair(session, tour.id, draft.get("host_team"), draft.get("target_team"))
+    if fixture is None:
+        return None
+    match, _venue = _match_name(session, tour, draft)
+    with local_assets_only():
+        picture = brand.jpeg(pitch.draw(pitch.view_of(session, tour, fixture, ground, match=match, conditions=draft.get("conditions"))))
+    return picture, f"🏟 <b>{html.escape(home_ground.words(ground))}</b>\n{html.escape(home_ground.meaning(ground))}"
+
+
+async def pitch_report(bot, draft):
+    """The picture of the pitch both captains were just told about. The match never waits for it or needs it."""
+    if not draft.get("home_ground") or not draft.get("tournament_id"):
+        return
+    from services.scorecard_delivery import send_photo_with_retry
+    try:
+        made = await asyncio.wait_for(asyncio.to_thread(_in_session, _report, draft), PATIENCE)
+        if made and not draft.get("called_off"):
+            await send_photo_with_retry(bot, draft.get("chat_id"), lambda: io.BytesIO(made[0]), caption=made[1])
+    except Exception:
+        logger.exception("the pitch report failed for draft %s", draft.get("draft_id"))
 
 
 # ── After the toss ───────────────────────────────────────────────────

@@ -3179,6 +3179,8 @@ class Tournament(Base):
     #   "home"    – same as "fixture", but the generator seeds each fixture from
     #               the home team's ``home_pitch`` where one is set
     #   "round"   – all league/group fixtures in a round share one surface
+    #   "ground"  – every team has three home pitches that wear; its owner picks
+    #               one for each home match (``services.home_ground``)
     pitch_mode = Column(String(20), default="host", server_default="host",
                         nullable=False)
 
@@ -3639,6 +3641,9 @@ class TournamentTeam(Base):
     # ``preferred_pitch_limit``). Used when ``pitch_mode`` is "team_preferred";
     # NULL falls back to ``home_pitch`` when that is set.
     preferred_pitches_json = Column(Text, nullable=True)
+    # The types of this team's three home pitches (JSON array), for ``pitch_mode``
+    # "ground". See ``services.home_ground``.
+    ground_pitches_json = Column(Text, nullable=True)
 
     # Standings
     played = Column(Integer, default=0, nullable=False)
@@ -3827,6 +3832,13 @@ class TournamentMatch(Base):
     # setup: the host's pitch picker is skipped and this surface is used. NULL
     # means "not fixed" — the host picks, exactly as before.
     pitch_type = Column(String(20), nullable=True)
+    # Home grounds (``pitch_mode`` "ground"): which of the home team's three
+    # pitches (0-2) this is on, its wear and dampness at the start, and when both
+    # captains were told, which locks the choice (``services.home_ground``).
+    ground_slot = Column(Integer, nullable=True)
+    ground_wear = Column(Integer, nullable=True)
+    ground_damp = Column(Boolean, nullable=True)
+    pitch_shown_at = Column(DateTime, nullable=True)
     planned_super_overs = Column(Integer, default=0, server_default="0", nullable=False)
     planned_winner_team_id = Column(
         Integer, ForeignKey("tournament_teams.id", ondelete="SET NULL"), nullable=True)
@@ -4035,6 +4047,20 @@ class TournamentTeamSheet(Base):
     impact_json = Column(Text, nullable=False, default="[]")
     saved_by = Column(BigInteger, nullable=True)
     saved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class TournamentGroundJob(Base):
+    """One groundstaff job on a home pitch (``services.home_ground``). A team gets
+    one after each of its matches. Stats HQ writes these."""
+    __tablename__ = "tournament_ground_jobs"
+
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
+    #: How many matches the team had played.
+    after_matches = Column(Integer, primary_key=True, autoincrement=False)
+    slot = Column(Integer, nullable=False)
+    job = Column(String(8), nullable=False)     # roll | water | rest
+    done_by = Column(BigInteger, nullable=True)
+    done_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class TournamentStrictDay(Base):

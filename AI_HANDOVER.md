@@ -1,3 +1,24 @@
+## 2026-12-27 — Home grounds: three pitches a team, worn by the matches (IN PROGRESS on the branch)
+
+**Asked for:** "Team Stadium where they can manage pitches … as tournament goes ahead pitch gets worn". Agreed: home stadiums and pitch wear now. The coach system is only a suggestion and NOT approved yet.
+
+**How it works:** a tournament whose Pitch setting is "Home grounds" (`Tournament.pitch_mode = "ground"`, off everywhere until an admin picks it). Each team has three pitches. The owner chooses their types before the first home match, picks one per home match, and has one groundstaff job (roll, water, rest) after each match. Wear is never stored: `services/home_ground.fold` works it out from completed matches and jobs, so undoing a result undoes its wear. `home_ground.take` settles a match's pitch when both captains are told (locks it for three hours) and freezes wear on the fixture. Playoffs, neutral matches and pitches an admin fixed on the schedule page are fresh and never wear.
+
+**Done, step 1 (core and match):**
+- `services/home_ground.py` (new): all the rules. `models.py`, `database.py`: `tournament_ground_jobs` table, `tournament_teams.ground_pitches_json`, `tournament_matches.ground_slot/ground_wear/ground_damp/pitch_shown_at`.
+- `services/league_schedule_service.py`, `tournament_studio.py`, `league_season_service.py`: the new mode in the schedule; the types go to the next season.
+- `handlers/challenge.py`, `cipl_play.py`, `services/cipl_match.py` (`_make_ground_hook`), `pitch_report.py` (`ground=`), `challenge_rich.py`: told before the toss, frozen into `state["home_ground"]`, one small multiplier a ball, the same for both sides.
+- `services/tournament_controlled_sim.py`, `tournament_service.py`: simulated matches wear pitches too; reset and undo.
+- `services/stats_hub/dbcache.py` (`wrote`, `_tell`): what Stats HQ itself writes counts at once. Before, an owner who saved a team could be shown the old one for some seconds on PostgreSQL.
+
+**Done, step 2 (screens, being checked):** Stats HQ `/ground` (`handlers/stats_club.py`), Mini App `static/statshub/ground.js` + `/api/me/ground/T/TEAM`, owner messages, website section "Home grounds", picture `services/s7/pitch.py`.
+
+**Measured** (700 full matches each, same seeds, `tools/pitch_calibration` with the hook): wear 95% lowers a first innings by 9 to 10 runs (5-6%) and the chase win rate by 0 to 3.5 points (one standard error is 1.9). A watered Green pitch: no change in totals.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_home_ground.py`: 22 passed. The 80 test files that touch schedules, pitches or simulation, each file alone: no new failures. These fail the same on `main` (checked in a worktree of `144cd52`): `test_admin_fixture_delete_and_reset` 1, `test_approach_miniapp_play` 4, `test_chase_model` 1, `test_event_studio` 1, `test_tournament_injuries` 1, `test_tournament_studio` 2; known before: `test_concussion_substitute` 2, `test_webapp_tournament` 1.
+
+**Next step:** tests for the Stats HQ side (`tests/test_home_ground_hq.py`), look at the Mini App screen in a browser, docs (`docs/stats-bot.md`, `BOT_COMMANDS.md`), then ask the user about a pull request. Deploy the main bot first (it makes the columns), then Stats HQ.
+
 ## 2026-12-27 — Stats HQ Mini App: "Something went wrong" on every tab (COMPLETE on the branch, not merged)
 
 **Asked for:** the Stats HQ Mini App says "Something went wrong. The figures couldn't be loaded. Try again shortly." each time a tab is opened.

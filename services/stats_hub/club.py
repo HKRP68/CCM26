@@ -151,7 +151,9 @@ def next_line(session, fixture, team_id, now=None):
     said = [f"v {opponent(session, fixture, team_id)}"]
     if fixture.home_team_id:
         said.append("home" if fixture.home_team_id == team_id else "away")
-    said += filter(None, (fixture.venue, fixture.pitch_type and f"{fixture.pitch_type} pitch"))
+    from models import Tournament
+    from services import home_ground
+    said += filter(None, (fixture.venue, fixture.pitch_type and f"{fixture.pitch_type} pitch", home_ground.condition(session, session.get(Tournament, fixture.tournament_id), fixture)))
     if fixture.opens_at and fixture.opens_at > (now or datetime.utcnow()):
         said.append(f"opens {format_ist(fixture.opens_at, '%d %b, %H:%M')}")
     return ", ".join(said)
@@ -185,6 +187,15 @@ def sheet(session, tour_id, team_id):
     from services import team_sheet
     tour = session.get(Tournament, tour_id)
     found = team_sheet.standing(session, tour, session.get(TournamentTeam, team_id)) if tour and tour.status != "completed" else None
+    return dict(state=found[0], words=found[1]) if found else None
+
+
+def ground(session, tour_id, team_id):
+    """``{state, words}`` of a team's home pitches, or None where the tournament has none."""
+    from models import Tournament, TournamentTeam
+    from services import home_ground
+    tour = session.get(Tournament, tour_id)
+    found = home_ground.standing(session, tour, session.get(TournamentTeam, team_id)) if tour else None
     return dict(state=found[0], words=found[1]) if found else None
 
 
