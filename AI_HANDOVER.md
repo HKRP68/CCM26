@@ -1,13 +1,22 @@
-## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (in progress)
+## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (done, no pull request yet)
 
 **Asked for:** a pitch draft (7 types x 7 = 49 pitches, three for each of 15 teams; "Dead" is out), changing pitches during the season for club money, more seats for club money, and `/counter 21` on a coach another club picks. A club can also name its own price when it picks. The owner saw and answered this proposal: counters for Head Coaches and 3-star coaches, 20 seconds, 25 lakh a step, two picks of others in a draft; pitch picks are free, a first change costs 50 lakh, the second 1 crore, two at most; 5,000 seats for 40 lakh, up to 60,000.
 
-**Step 1 done, counters:** `services/club_coaches.py` (`_offer`, `counter`, `_award`, `no_counter`, `contested`, `rupees`): a contested pick goes on the table (`tournament_coach_drafts.bid_json`), `ends_at` is then the time to counter, `tick` awards it. A coach taken from the club that picked him is logged as `counter`, its deal gets a turn below zero, and the same turn goes on. `counter_seconds` is a setting (0 = no counters). Two new columns (`_try_add` in `database.py`). Group posts and private messages in `coach_desk.py`, `/counter`, `/sign` and buttons in `handlers/stats_coaches.py`, the app in `coaches.js`.
-**Tests:** `test_club_coaches.py` 52, `test_club_coaches_hq.py` 24 passed; app looked at in Chromium at 390 px.
+**Completed**
+- **Counters and own price:** `services/club_coaches.py` (`_offer`, `counter`, `_award`, `no_counter`, `contested`, `rupees`): a contested pick goes on the table (`tournament_coach_drafts.bid_json`), `ends_at` is then the time to counter, `tick` awards it. When nobody could counter, the coach is signed at once. A coach taken from the club that picked him is logged as `counter`, its deal gets a turn below zero, and the same turn goes on. `counter_seconds` is a setting on the website (0 = no counters). Group posts and private messages in `coach_desk.py`, `/counter`, `/sign` and buttons in `handlers/stats_coaches.py`, the app in `coaches.js`.
+- **Pitch draft:** `services/pitch_draft.py` (new; table `tournament_pitch_drafts`), posts `services/stats_hub/pitch_desk.py` (a `CoachDesk` with other rules), buttons `handlers/stats_pitches.py`, page `static/statshub/pitches.js`, picture `services/s7/pitch_draft.py`, website section under Home grounds (`admin.py` action `pitch_draft`). The order is the coach draft's the other way round. Teams get their pitches when the draft ends. While a draft exists, owners can't set types for free; an admin can once it is over.
+- **A new pitch:** `pitch_draft.relay`, a deal `pitch` with `note` "2:Green". `home_ground._laid/_state` start that slot fresh at the deal's time; a groundstaff job done before it no longer counts. Spare pitches are counted from what the teams have.
+- **More seats:** `club_coaches.add_seats`, a deal `seats` (`fee` = how many), counted in the club's value at cost and carried to the next season.
+- **"Dead"** is no longer offered (`home_ground.every_type`). A team that has it keeps it until it changes.
+- New columns by `_try_add` in `database.py`: `counter_seconds`, `bid_json`, `tournament_club_deals.note`. Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`.
 
-**Pending:** step 2 seats, step 3 pitch draft and paid changes, docs, wide test run, PostgreSQL.
+**Tests:** `tests/test_pitch_draft.py` (new) 16, `test_club_coaches.py` 52, `test_club_coaches_hq.py` 24, `test_dynamics_admin_web.py` 11 passed. 102 related files, each alone: 2157 passed, 14 failed. 13 of them fail on `origin/main` too, checked in a separate worktree: `test_admin_fixture_delete_and_reset` 1, `test_bot_menu_commands` 1, `test_challenge_league_commands` 1, `test_concussion_substitute` 2, `test_league_seasons_command` 4, `test_tournament_injuries` 1, `test_webapp_tournament` 1, `test_tournament_studio` 2. The 14th was `test_stats_bot`: `/sign` and `/counter` answer in words, so they joined that test's list of exceptions, and it passes. PostgreSQL 16: eight clubs countering at once, eight wanting the last spare pitch, double taps on seats: one wins each time. App looked at in Chromium at 390 px.
 
-**Exact next step:** step 2, a deal `seats` in `club_coaches.fold`.
+**Known limits:** turning Clubs and coaches off deletes its deals, so a paid pitch is worn from the season's start again. The guide video doesn't show these features.
+
+**Pending:** a pull request when the owner asks. Deploy the main bot and the website first, then Stats HQ.
+
+**Exact next step:** open the pull request from `claude/confident-galileo-cdwhfd` when asked, then watch it if the owner wants that.
 
 ## 2026-12-27 — Coaches and sponsors carry over to the next season (pull request #709 merged)
 

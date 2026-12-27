@@ -145,7 +145,7 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_command_answers_with_a_button(self):
         for name, _what in H.BOT_COMMANDS:
-            if name in ("download", "teamnews"):  # a file, a switch: test_stats_archive.py, test_stats_club.py
+            if name in ("download", "teamnews", "sign", "counter"):  # a file, a switch, two actions: test_stats_archive.py, test_stats_club.py, test_club_coaches_hq.py
                 continue
             self.sent.reset_mock()
             call = await self.ask("/" + name)
