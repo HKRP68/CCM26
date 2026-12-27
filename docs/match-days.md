@@ -1,0 +1,32 @@
+# Match days
+
+Website: open a tournament, then **Match days**. Everything below is done there.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| Day 1 opens | Start date and daily opening time (IST). A day lasts until the next one opens | you choose |
+| Rounds a day | 2 rounds = 2 matches for every team, against two different teams | 2 |
+| Extra days for a missed match | How long a missed match can still be played | 1 |
+| Rest day after how many days | A catch-up day without new matches | 0 (none) |
+| Playoff matches a day | Playoffs get their own days once the bracket exists | 1 |
+| Longest injury (matches) | A serious injury lasts 4 matches when this is 4 | 4 |
+| Daily pictures | Morning card, results card | on |
+
+Rounds keep their order and still decide the table. Eight teams in a single
+round-robin need 4 days, ten teams need 5. With an odd number of teams one team
+rests in each round.
+
+**Buttons:** move all days, open the next day now, move one match to another
+day, see or send a picture, balance home matches, turn match days off.
+
+**In the group:** the morning card, one reminder four hours before a day ends
+(it names every team that still has a match, the second one included, and is
+also sent privately), and the results card. A match whose extra day has passed
+goes to the admins with buttons. The bot never simulates a match by itself.
+
+**Strict daily mode:** the day is the match day, and a team owes each match on
+its last day, not only one match a day.
+
+**Pausing** a tournament does not stop its calendar. Use *Move all days*.
+
+Code: `services/match_days.py`, `services/match_day_card.py`.

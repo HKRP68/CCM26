@@ -1,0 +1,122 @@
+"""The Match days page: everything the calendar can do, from the website."""
+
+import io
+import os
+import sys
+from datetime import datetime, timedelta
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _tour_fixture as F  # noqa: E402
+
+F.MODULE_NAMES = F.MODULE_NAMES + ("admin", "services.match_days", "services.match_day_card")
+
+
+def setUpModule():
+    os.environ.setdefault("BOT_TOKEN", "test-token")
+    F.setup_module_db()
+
+
+def tearDownModule():
+    F.teardown_module_db()
+
+
+class PageTests(F.FourTeamCase):
+    NAMES = ("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel")
+
+    def setUp(self):
+        super().setUp()
+        import admin
+        from services import match_days
+        self.admin, self.md = admin, match_days
+        admin.app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+        self.client = admin.app.test_client()
+        with self.client.session_transaction() as login:
+            login["admin"] = True
+        self.tour.injuries_enabled = True
+        self.session.commit()
+        self.url = f"/tournaments/{self.tour.id}/match-days"
+
+    def post(self, action, **form):
+        r = self.client.post(self.url, data=dict(form, action=action), follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        self.session.expire_all()
+        return r.get_data(as_text=True)
+
+    def turn_on(self, hours=2, **form):
+        start = (datetime.utcnow() + timedelta(hours=hours, minutes=330)).strftime("%Y-%m-%dT%H:%M")
+        return self.post("save", **{**dict(start=start, rounds_per_day=2, carry_days=1, rest_every=0,
+                                           playoffs_per_day=1, cards="on", injury_max_matches=4), **form})
+
+    def day(self, no):
+        from models import TournamentMatch
+        return self.md.fixtures(self.session, self.tour, TournamentMatch.match_day == no)
+
+    def test_turning_it_on_shows_the_calendar(self):
+        self.assertIn("Turn on match days", self.client.get(self.url).get_data(as_text=True))
+        page = self.turn_on()
+        self.assertIn("The calendar is ready", page)
+        self.assertIn("Day 4", page)
+        self.assertIn("Rounds 3–4", page)
+        self.assertEqual((self.tour.fixture_release_mode, self.tour.injury_max_matches), ("matchday", 4))
+        self.assertEqual(len(self.day(1)), 8)
+
+    def test_a_bad_date_changes_nothing(self):
+        self.assertIn("still to come", self.turn_on(hours=-90))
+        self.assertIn("valid date", self.turn_on(start="soon"))
+        self.assertEqual(self.tour.fixture_release_mode, "rolling")
+
+    def test_every_button(self):
+        self.turn_on()
+        opens = self.md.days(self.session, self.tour)[1].opens_at
+        self.post("postpone", hours=5)
+        self.assertEqual(self.md.days(self.session, self.tour)[1].opens_at - opens, timedelta(hours=5))
+        fx = self.day(1)[0]
+        self.assertIn("moved to Day 3", self.post("move", fixture_id=fx.id, day_no=3))
+        self.assertIn("Day 1 is open", self.post("open_next"))
+        self.assertTrue(self.lss.fixture_in_open_round(self.session, self.day(1)[0]))
+        self.assertIn("evenly", self.post("balance_homes"))
+        self.assertIn("off", self.post("off"))
+        self.assertEqual(self.md.days(self.session, self.tour), [])
+
+    def test_the_other_release_form_leaves_the_calendar_alone(self):
+        self.turn_on()
+        manage = f"/tournaments/{self.tour.id}"
+        self.client.post(manage, data=dict(action="save_fixture_release", fixture_release_mode="matchday"))
+        self.session.expire_all()
+        self.assertEqual(len(self.md.days(self.session, self.tour)), 4)
+        self.client.post(manage, data=dict(action="save_fixture_release", fixture_release_mode="batch",
+                                           fixture_round_window=2, fixture_batch_hours=48))
+        self.session.expire_all()
+        self.assertEqual(self.md.days(self.session, self.tour), [])
+
+    def test_the_pictures(self):
+        from PIL import Image
+        self.turn_on()
+        self.post("open_next")
+        for fx in self.day(1)[:3]:
+            self.ts.simulate_fixture(self.session, fx.id, "1")
+        self.session.commit()
+        for kind in ("open", "close"):
+            r = self.client.get(f"{self.url}/1/{kind}.png")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(Image.open(io.BytesIO(r.data)).size[0], 1080)
+        self.assertEqual(self.client.get(f"{self.url}/9/open.png").status_code, 404)
+        with mock.patch.object(self.admin, "_tg_send_photo_async") as send:
+            self.assertIn("sent to the tournament group", self.post("post", day_no=1, kind="close"))
+        payload, photo = send.call_args.args
+        self.assertEqual(payload["chat_id"], -100555)
+        self.assertIn("3/8 played", payload["caption"])
+        self.assertTrue(photo.startswith(b"\x89PNG"))
+
+    def test_the_other_pages_still_open(self):
+        self.turn_on()
+        for page in ("", "/schedule", "/dashboard"):
+            r = self.client.get(f"/tournaments/{self.tour.id}{page}")
+            self.assertEqual(r.status_code, 200, page)
+            self.assertIn("match-days", r.get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

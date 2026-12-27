@@ -142,6 +142,7 @@
   {% if not stage or stage == active_stage %}
   <section class="section-card">
     <h2 class="section-title">Round opening controls</h2>
+    <p>Want matches day by day, with two for every team? <a href="{{ url_for('admin_tournament_match_days', tournament_id=t.id) }}">{{ 'Open the match day calendar' if t.fixture_release_mode == 'matchday' else 'Set up match days' }}</a>.</p>
     <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="round-release-grid">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule">
       <input type="hidden" name="action" value="save_fixture_release">
@@ -216,8 +217,9 @@
       {% for fx in fxs %}
       {% set t1 = tt_map.get(fx.team1_id) %}
       {% set t2 = tt_map.get(fx.team2_id) %}
-      <details class="studio-fixture" data-studio-fixture data-status="{{ 'locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}" data-search="{{ fx.match_no }} {{ fx.match_id or '' }} {{ t1.name if t1 else 'TBD' }} {{ t2.name if t2 else 'TBD' }}"><summary><span class="studio-match-number">#{{ fx.match_no }}</span><strong>{{ t1.name if t1 else 'TBD' }} vs {{ t2.name if t2 else 'TBD' }}</strong><span class="status-badge {{ fx.status }}">{{ 'Locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}</span><small>{% if fx.match_id %}Game #{{ fx.match_id }} · {% endif %}{{ fx.pitch_type or '—' }}</small></summary>
-<div class="fixture-card {{ fx.status }} {{ 'locked' if summary.status == 'Locked' else '' }}">
+      {% set waiting = fx.status == 'scheduled' and ((summary and summary.status == 'Locked') or (fx.opens_at and fx.opens_at > now)) %}
+      <details class="studio-fixture" data-studio-fixture data-status="{{ 'locked' if waiting else fx.status }}" data-search="{{ fx.match_no }} {{ fx.match_id or '' }} {{ t1.name if t1 else 'TBD' }} {{ t2.name if t2 else 'TBD' }}"><summary><span class="studio-match-number">#{{ fx.match_no }}</span><strong>{{ t1.name if t1 else 'TBD' }} vs {{ t2.name if t2 else 'TBD' }}</strong><span class="status-badge {{ fx.status }}">{{ 'Locked' if waiting else fx.status }}</span><small>{% if fx.match_id %}Game #{{ fx.match_id }} · {% endif %}{% if fx.match_day %}Day {{ fx.match_day }} · {% endif %}{{ fx.pitch_type or '—' }}</small></summary>
+<div class="fixture-card {{ fx.status }} {{ 'locked' if waiting else '' }}">
         <div class="fixture-header">
           <span class="round-badge">{% if fx.group_id and g_map.get(fx.group_id) %}{{ g_map[fx.group_id].name }}{% else %}Match {{ fx.match_no }}{% endif %}{% if fx.match_id %} · Game #{{ fx.match_id }}{% endif %}</span>
           <span class="status-badge {{ fx.status }}">{{ fx.status }}{% if fx.pitch_type %} · 🌱 {{ fx.pitch_type }}{% endif %}{% if fx.venue %} · 🏟️ {{ fx.venue }}{% endif %}</span>
@@ -274,7 +276,7 @@
             {{ venue_controls(fx) }}
             {% if fx.team1_id and fx.team2_id %}
             <details class="rr-toggle"><summary>✍️ Record result</summary>{{ result_form(fx) }}</details>
-            {% if not (open_round and (stage or fx.stage in ('league', 'group')) and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
+            {% if not waiting and not (open_round and (stage or fx.stage in ('league', 'group')) and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
             {% endif %}
             {% if not stage %}
             <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form" onsubmit="return confirm('Delete this fixture?');">
@@ -320,7 +322,7 @@
           {{ venue_controls(fx) }}
           {% if fx.team1_id and fx.team2_id %}
           <details class="rr-toggle"><summary>✍️ Record result</summary>{{ result_form(fx) }}</details>
-          {% if not (open_round and (stage or fx.stage in ('league', 'group')) and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
+          {% if not waiting and not (open_round and (stage or fx.stage in ('league', 'group')) and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
           {% endif %}
           {% if not stage %}
           <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form" onsubmit="return confirm('Delete this knockout match?');">

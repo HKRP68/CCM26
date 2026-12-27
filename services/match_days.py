@@ -440,7 +440,8 @@ def opening_post(session, tour, day, now, *, picture=True):
                    if waiting else "Everybody is up to date."))
         return Post(chat_id=tour.announce_chat_id, text=text, kind="match_day")
     today = fixtures(session, tour, TournamentMatch.match_day == day.day_no)
-    text = (f"📅 <b>Day {day.day_no} is open</b> · {escape(tour.name)}\n"
+    state = "is open" if day.opens_at <= now else f"opens {format_ist(day.opens_at)}"
+    text = (f"📅 <b>Day {day.day_no} {state}</b> · {escape(tour.name)}\n"
             f"{_rounds_text(today)} · {len(today)} match{'es' if len(today) != 1 else ''}\n"
             f"⏳ Until {format_ist(day.closes_at)}\n{_fixtures_cmd(tour)}")
     png = _picture(session, tour, day, "open") if picture else None

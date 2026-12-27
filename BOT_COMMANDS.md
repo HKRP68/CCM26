@@ -1271,6 +1271,7 @@ overdraw somebody is refused by name.
 | `/tfixturemode phased 1 3 YYYY-MM-DD HH:MM 1 24h` | Open rounds **1–3** with a shared fixed deadline in IST. After all their fixtures are complete, open the remaining rounds **one at a time**, each with **24 hours** from release. Set the last two values to change the follow-up batch size and hours |
 | `/tfixturemode manual 3` · `/tfixturemode next 2` | Open an initial batch manually, then release any number of additional rounds. Completing a batch waits for the admin |
 | `/tfixturemode scheduled 3 48h` | Release 3 more rounds every 48 hours while active. The tournament watch handles releases and catches up after restarts; no matches are settled automatically |
+| *Match days* (website: tournament → **Match days**) | Play by calendar: two rounds a day by default, a daily opening time, optional rest days, one extra day for a missed match, playoffs one a day, and a morning and results picture in the group. Any `/tfixturemode` mode above or below turns the calendar off |
 | `/tfixturemode 3` · `/tfixturemode round` · `/tfixturemode all` | Keep a rolling window of 3 rounds, open one round at a time, or release all fixtures. Existing tournaments retain their current mode |
 | `/tsetchat` | Post the tournament's recaps, deadline alerts, bracket and ceremony in this group (default: the first group a tournament match is played in) |
 | `/ttiebreak h2h\|nrr\|nrr_wins_h2h` | Teams level on points: head-to-head first; wins then NRR; or NRR, wins, head-to-head and admin priority |

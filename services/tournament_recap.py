@@ -73,8 +73,12 @@ def movers(session, tour, round_no):
 
 def player_of_round(session, tour, round_no):
     """``(name, team, points, line_text)`` of the round's best performer, or None."""
+    return best_player(session, tour, {fx.id for fx in round_fixtures(session, tour.id, round_no)})
+
+
+def best_player(session, tour, ids):
+    """The same for any set of fixture ids (a match day uses it too)."""
     from services import tournament_mvp, tournament_service
-    ids = {fx.id for fx in round_fixtures(session, tour.id, round_no)}
     agg = {}
     for match, lines in tournament_service.match_scorecards(session, tour.id):
         if match.id not in ids:
