@@ -20,7 +20,7 @@
 
 **Traps:** `opens_at` on a match is a copy of its day's time: change days only through `match_days` (`_restamp`). Pausing a tournament does not stop its calendar.
 
-**Tests:** `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file alone, with `pip install "pytest-asyncio<1"`. Baseline first: 217 tournament-related files on a clean worktree, 25 failures. Same files with steps 1 to 3: no failure that is not in that baseline. Page and cards looked at in Chromium at 390 and 1280 px. **Not tried:** real Telegram, the production database, PostgreSQL.
+**Tests:** `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file alone, with `pip install "pytest-asyncio<1"`. Baseline first: 217 tournament-related files on a clean worktree, 25 failures. Same files with steps 1 to 3: no failure that is not in that baseline. Page and cards looked at in Chromium at 390 and 1280 px. On PostgreSQL 16 a database made by the old version was upgraded and a tournament run through opening, results, overdue, reset and delete. **Not tried:** real Telegram, the production database.
 
 **Known bugs (pre-existing, same on the clean worktree):** `test_league_seasons_command` 4, `test_match_summary_delivery` 4, `test_tournament_studio` 2, `test_concussion_substitute` 2, `test_tournament_summary_card` 2, and one each in `test_admin_fixture_delete_and_reset`, `test_bot_menu_commands`, `test_card_identity`, `test_challenge_league_commands`, `test_event_studio`, `test_hitfest`, `test_live_event_gameplay_registration`, `test_super_over_latency`, `test_tournament_injuries`, `test_webapp_tournament`.
 
