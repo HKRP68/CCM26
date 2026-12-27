@@ -3644,6 +3644,10 @@ class TournamentTeam(Base):
     # The types of this team's three home pitches (JSON array), for ``pitch_mode``
     # "ground". See ``services.home_ground``.
     ground_pitches_json = Column(Text, nullable=True)
+    # Club money (``services.club_coaches``): what was left of the player auction's
+    # purse, in rupees, and the coaches its owner wants most, only for the owner's eyes.
+    club_purse = Column(BigInteger, nullable=True)
+    coach_wishes_json = Column(Text, nullable=True)
 
     # Standings
     played = Column(Integer, default=0, nullable=False)
@@ -4061,6 +4065,58 @@ class TournamentGroundJob(Base):
     job = Column(String(8), nullable=False)     # roll | water | rest
     done_by = Column(BigInteger, nullable=True)
     done_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class TournamentCoachDraft(Base):
+    """A tournament whose clubs have a purse and hire coaches (``services.club_coaches``).
+    The row is there when an admin has switched it on. Money is in rupees."""
+    __tablename__ = "tournament_coach_drafts"
+
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    status = Column(String(8), default="setup", nullable=False)     # setup | live | paused | done
+    grant = Column(BigInteger, nullable=False)          # what every club gets on top of its remaining purse
+    seconds = Column(Integer, nullable=False)           # for one pick
+    order_json = Column(Text, nullable=True)            # team ids of the first round
+    turn = Column(Integer, default=0, nullable=False)
+    ends_at = Column(DateTime, nullable=True)           # of the pick that is on
+    left = Column(Integer, nullable=True)               # seconds it had left when paused
+    log_json = Column(Text, nullable=True)              # what happened on every turn
+    rev = Column(Integer, default=0, nullable=False)    # goes up with every change, for the posts
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class TournamentCoach(Base):
+    """A coach a tournament's clubs can hire."""
+    __tablename__ = "tournament_coaches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(80), nullable=False)
+    kind = Column(String(8), nullable=False)            # head | bat | pace | spin | field | mental
+    stars = Column(Integer, nullable=False)
+    price = Column(BigInteger, nullable=False)
+    fee = Column(BigInteger, nullable=False)            # for each home match
+
+    __table_args__ = (UniqueConstraint("tournament_id", "name", name="uq_tournament_coach_name"),)
+
+
+class TournamentClubDeal(Base):
+    """What a club did with its money: signed a coach, let one go, paid what it owed, or set
+    its ticket price. Purse, unpaid fees and who has left are worked out from these and the matches."""
+    __tablename__ = "tournament_club_deals"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), nullable=False, index=True)
+    what = Column(String(8), nullable=False)            # sign | go | pay | ticket
+    coach_id = Column(Integer, ForeignKey("tournament_coaches.id", ondelete="CASCADE"), nullable=True)
+    price = Column(BigInteger, nullable=True)           # of the signing, or of a ticket
+    fee = Column(BigInteger, nullable=True)
+    turn = Column(Integer, nullable=True)               # of the draft, when it was signed there
+    done_by = Column(BigInteger, nullable=True)
+    at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("tournament_id", "turn", name="uq_club_deal_turn"),)
 
 
 class TournamentStrictDay(Base):

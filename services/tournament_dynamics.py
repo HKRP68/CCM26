@@ -289,7 +289,8 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
         {"tournament_team_id": int, "club_key": str|None,
          "captain_roster_id": int|None, "xi": [player_dict, ...],
          "morale": int, "unity": int, "cpi": int,
-         "home": bool, "fans": int|None, "talk": str|None}
+         "home": bool, "fans": int|None, "talk": str|None,
+         "coaches": dict|None}      # services.club_coaches.power
 
     ``strength`` is the tournament's ``dynamics_strength``.
 
@@ -317,6 +318,7 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
         cap_role = _captain_role(xi, cap_id)
         deltas = {}
         band = None
+        fielding = 0.0
         if active:
             deltas = _role_bonus_deltas(xi, cap_id, cap_role, mp)
             nudge = _small_team_nudge(side.get("morale", 50), side.get("unity", 50), mp)
@@ -330,7 +332,13 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
                 d = deltas.setdefault(rid, {"bat": 0.0, "bowl": 0.0})
                 d["bat"] += nudge + mp["talk"] * talk.get("bat", 0.0)
                 d["bowl"] += nudge + mp["talk"] * talk.get("bowl", 0.0)
+            coaches = side.get("coaches")
+            if coaches:
+                coach_deltas(xi, coaches, mp["coaches"], deltas)
+                fielding = round(coaches.get("field", 0.0) * mp["coaches"], 2)
             band = _captaincy_band(side.get("cpi", 50), is_knockout, mp)
+            if coaches and coaches.get("mental"):
+                band["lean"] = _clamp(band["lean"] + coaches["mental"] * mp["coaches"], -1.0, 1.0)
             reserve = mp["captaincy_band_rating_equiv"] if band else 0.0
             deltas = cap_rating_deltas(deltas, mp["combined_cap"], reserve=reserve)
         snap["sides"].append({
@@ -339,6 +347,7 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
             "captain_role": cap_role,
             "rating_deltas": deltas,
             "captaincy_band": band,
+            "fielding": fielding,
             # On a strength without team talks a choice made before must not count.
             "talk": side.get("talk") if mp["talk"] and side.get("talk") in cfg["talks"] else None,
         })
@@ -365,6 +374,7 @@ def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
         if not is_enabled(session, tournament_id):
             return None
         from models import Tournament, TournamentMatch
+        from services import club_coaches
         strength = session.get(Tournament, int(tournament_id)).dynamics_strength
         fx = session.get(TournamentMatch, int(reserved_fixture_id)) if reserved_fixture_id else None
         if fx is not None and not is_knockout:
@@ -391,6 +401,7 @@ def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
                 "home": bool(tt and fx is not None and fx.home_team_id == tt.id),
                 "fans": club_fans(session, tt),
                 "talk": s.get("talk"),
+                "coaches": club_coaches.for_match(session, tournament_id, tt.id) if tt else None,
             })
         return build_match_snapshot(session, tournament_id=tournament_id,
                                     ball_format=ball_format, sides=resolved,
@@ -471,6 +482,19 @@ def _small_team_nudge(morale, unity, mp):
     return _clamp(raw, -1.0, 1.0) * mp["small_team_max"]
 
 
+def coach_deltas(xi, coaches, share, deltas):
+    """Add what a club's coaches are worth to each player, in place."""
+    from engine.approach_modifiers import is_spin
+    from services.cipl_match import approach_bowling_type
+    every = coaches.get("head", 0.0) - coaches.get("trouble", 0.0)
+    for p in xi:
+        if p.get("roster_id") is None:
+            continue
+        d, role = deltas.setdefault(p["roster_id"], {"bat": 0.0, "bowl": 0.0}), normalize_role(p.get("category"))
+        d["bat"] += share * (every + (coaches.get("bat", 0.0) if role != "Bowler" else 0.0))
+        d["bowl"] += share * (every + (coaches.get("spin" if is_spin(approach_bowling_type(p)) else "pace", 0.0) if role in ("Bowler", "All-rounder") else 0.0))
+
+
 def _captaincy_band(cpi, is_knockout, mp):
     """The frozen situational band for the per-ball captaincy hook. The hook
     (in cipl_match) turns this + live pressure into a narrow multiplier bounded
@@ -509,7 +533,10 @@ def apply_snapshot_to_xi(xi, side_snapshot):
         return
     cap_id = side_snapshot.get("captain_roster_id")
     deltas = side_snapshot.get("rating_deltas") or {}
+    fielding = side_snapshot.get("fielding") or 0.0
     for p in xi:
+        if fielding:
+            p["fielding_rating"] = min(99.0, float(p.get("fielding_rating") or p.get("rating") or 65) + fielding)
         rid = p.get("roster_id")
         if rid is not None and cap_id is not None and rid == cap_id:
             p["is_captain"] = True
@@ -680,7 +707,7 @@ def record_match_dynamics(session, state, tm, *, simulated=False):
         # Rides back on the row, like the injury report, for the chat card.
         tm._spirit_report = [
             {"name": side["tt"].name, "before": was, "after": _standing(session, side["tt"]),
-             "why": _reasons(session, side, tm), "talk": side.get("talk")}
+             "why": _reasons(session, side, tm) + coach_reasons(coach_moods(session, side["tt"]).get(_match_key(tm))), "talk": side.get("talk")}
             for side, was in zip(facts, before)]
 
 
@@ -702,6 +729,11 @@ def event_reasons(event, streak):
     return reasons(event.result_type, streak, event.margin_bucket, facts.get("opp_strength", 0.5) - facts.get("own_strength", 0.5),
                    facts.get("captain_contribution"), collapse=facts.get("collapse"), comeback=facts.get("comeback"),
                    captain_changed=unity.get("captain_changed"), changes=unity.get("voluntary_changes", 0))
+
+
+def coach_reasons(game):
+    game = game or {}
+    return [f"{name} wasn't paid" for name in game.get("unpaid", ())] + [f"{name} left" for name in game.get("left", ())]
 
 
 def reasons(rt, run, margin, gap, norm, *, collapse=False, comeback=False, captain_changed=False, changes=0):
@@ -1107,14 +1139,15 @@ def reverse_match_dynamics(session, tm):
 # FOLDS — pure functions of the recorded fact rows
 # ════════════════════════════════════════════════════════════════════════
 
-def fold_team(events, cfg):
+def fold_team(events, cfg, coached=None):
     """``[(event, morale, unity, streak)]``: where a team stood after each of its
-    ordered fact rows. ``streak`` counts wins up and losses down."""
+    ordered fact rows. ``streak`` counts wins up and losses down. ``coached``:
+    what its coaches did to morale (:func:`coach_moods`)."""
     morale = float(cfg["morale"]["default"])
     unity = float(cfg["unity"]["default"])
     streak, steps = 0, []
     for ev in events:
-        facts = _loads(ev.morale_input_json)
+        facts = {**_loads(ev.morale_input_json), **(coached or {}).get(ev.source_match_id, {})}
         ufacts = _loads(ev.unity_input_json)
         rt = ev.result_type
         if rt in ("win", "forfeit_win"):
@@ -1132,6 +1165,18 @@ def fold_team(events, cfg):
     return steps
 
 
+def coach_moods(session, tt):
+    """``{match key: {mood, calm}}`` of a club with coaches, for :func:`fold_team`."""
+    from models import TournamentMatch as F
+    from services import club_coaches
+    games = {i: g for i, g in club_coaches.moods(session, tt.tournament_id, tt.id).items() if g["mood"] or g["calm"] != 1}
+    if not games:
+        return {}
+    rows = session.query(F.id, F.match_id).filter(F.id.in_(games)).all()
+    # Simulated ones were recorded before they had a match of their own.
+    return {key: games[r.id] for r in rows for key in (-r.id, r.match_id) if key}
+
+
 def recompute_team_dynamics(session, tournament_team_id):
     """Rebuild morale / unity / campaign_momentum / cpi caches on a
     TournamentTeam from its ordered fact rows. Pure fold: correct after any
@@ -1147,7 +1192,7 @@ def recompute_team_dynamics(session, tournament_team_id):
               .order_by(TournamentTeamDynamicsEvent.seq,
                         TournamentTeamDynamicsEvent.id).all())
 
-    steps = fold_team(events, cfg)
+    steps = fold_team(events, cfg, coach_moods(session, tt))
     morale, unity = steps[-1][1:3] if steps else (cfg["morale"]["default"], cfg["unity"]["default"])
     quality_by_match = {}
     for ev in events:
@@ -1203,6 +1248,9 @@ def _morale_step(morale, rt, margin_bucket, is_knockout, facts, streak, m):
     if cc is not None:
         delta += m["captain_perf_weight"] * (cc - 50.0)
     delta *= facts.get("swing", 1.0)
+    if sign < 0:
+        delta *= facts.get("calm", 1.0)
+    delta += facts.get("mood", 0.0)
     delta = _diminish(morale, delta, m["neutral"], m["min"], m["max"], m["diminishing_edge"])
     return _clamp(morale + delta, m["min"], m["max"])
 

@@ -1,6 +1,7 @@
 """How much a happy team gains over an unhappy one of the same ability.
 
     python3 -m tools.dynamics_impact [MATCHES] [light normal strong extreme talk]
+    python3 -m tools.dynamics_impact 1500 head bat pace spin field mental staff unpaid shaken
 
 Both sides field the same eleven, so 50% is no effect at all. Matches are played
 by the real engine, each side batting first half the time. 1,500 matches give a
@@ -12,7 +13,7 @@ import random
 import sys
 from multiprocessing import Pool
 
-from services import cipl_match as cm, tournament_dynamics as TD
+from services import cipl_match as cm, club_coaches, tournament_dynamics as TD
 from services.tournament_dynamics_config import DEFAULTS, match_power
 from tools import cipl_card_samples as played
 
@@ -23,6 +24,11 @@ CASES = {
     "light": ("light", HAPPY, SAD), "normal": ("normal", HAPPY, SAD), "strong": ("strong", HAPPY, SAD),
     "extreme": ("strong", dict(morale=95, unity=95, cpi=90, fans=40000), dict(morale=8, unity=15, cpi=15, fans=0)),
     # The talks should be a real choice: neither may simply be better.
+    # A three-star coach of each kind, all six, and a club in trouble, against a club without any.
+    **{kind: ("normal", dict(LEVEL, coaches={kind: 3 * worth}), LEVEL) for kind, worth in club_coaches.POWER.items()},
+    "staff": ("normal", dict(LEVEL, coaches={kind: 3 * worth for kind, worth in club_coaches.POWER.items()}), LEVEL),
+    "unpaid": ("normal", dict(LEVEL, coaches=dict(trouble=club_coaches.ANGRY)), LEVEL),
+    "shaken": ("normal", dict(LEVEL, coaches=dict(trouble=club_coaches.SHAKEN)), LEVEL),
     "talk": ("strong", dict(LEVEL, talk="attack"), dict(LEVEL, talk="calm")),
 }
 
@@ -32,7 +38,10 @@ def _side(xi, team, strength, home):
     mp, talk = match_power(DEFAULTS, strength), DEFAULTS["talks"].get(team.get("talk"), {})
     nudge = TD._small_team_nudge(team["morale"], team["unity"], mp) + (TD.crowd_bonus(team["fans"], mp) if home else 0)
     deltas = {p["roster_id"]: {key: nudge + mp["talk"] * talk.get(key, 0) for key in ("bat", "bowl")} for p in xi}
-    return {"captain_roster_id": None, "captaincy_band": TD._captaincy_band(team["cpi"], False, mp),
+    band, coaches = TD._captaincy_band(team["cpi"], False, mp), team.get("coaches", {})
+    TD.coach_deltas(xi, coaches, mp["coaches"], deltas)
+    band["lean"] = min(1.0, band["lean"] + coaches.get("mental", 0) * mp["coaches"])
+    return {"captain_roster_id": None, "captaincy_band": band, "fielding": coaches.get("field", 0) * mp["coaches"],
             "rating_deltas": TD.cap_rating_deltas(deltas, mp["combined_cap"], reserve=mp["captaincy_band_rating_equiv"])}
 
 

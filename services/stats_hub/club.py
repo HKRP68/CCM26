@@ -36,13 +36,14 @@ def path(session, team, cfg):
     names = dict(session.query(TournamentTeam.id, TournamentTeam.name).filter_by(tournament_id=team.tournament_id))
     was = (cfg["morale"]["default"], cfg["unity"]["default"])
     out = []
-    for event, morale, unity, streak in TD.fold_team(events, cfg):
+    coached = TD.coach_moods(session, team)
+    for event, morale, unity, streak in TD.fold_team(events, cfg, coached):
         key = event.source_match_id
         game, captain, ledger = games.get(key), led.get(key), fans.get(key)
         row = dict(match=game.id if game else None, no=game.match_no if game else None, res=RESULT.get(event.result_type, "N"),
                    vs=names.get(game.team2_id if game.team1_id == team.id else game.team1_id) if game else None,
                    morale=round(morale), unity=round(unity), morale_was=round(was[0]), unity_was=round(was[1]),
-                   why=TD.event_reasons(event, streak), fans=ledger.fan_delta if ledger else None, captain=None)
+                   why=TD.event_reasons(event, streak) + TD.coach_reasons(coached.get(key)), fans=ledger.fan_delta if ledger else None, captain=None)
         if captain is not None and captain.evidence_available and captain.captain_name:
             row["captain"] = dict(name=captain.captain_name, score=round(captain.contribution_norm), line=_line(captain))
         out.append(row)

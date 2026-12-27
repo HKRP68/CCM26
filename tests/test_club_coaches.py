@@ -1,0 +1,366 @@
+"""Clubs with a purse, the coach draft, fees, and what coaches do in a match (``services.club_coaches``)."""
+from datetime import datetime, timedelta
+import json
+import random
+from types import SimpleNamespace as N
+
+import pytest
+
+from test_team_sheet import empty, world  # noqa: F401  (fixtures)
+from models import TournamentClubDeal as Deal, TournamentCoach, TournamentCoachDraft, TournamentDynamicsConfig, TournamentMatch as F, TournamentTeam
+from services import club_coaches as C, tournament_dynamics as TD, tournament_service as TS
+from services.tournament_dynamics_config import DEFAULTS, invalidate_cache, match_power
+
+LAKH, CR = C.LAKH, C.CRORE
+
+
+@pytest.fixture
+def clubs(world):  # noqa: F811
+    """Four clubs with a purse, Team Management on, the draft not started."""
+    db, tour = world.db, world.tour
+    row = db.query(TournamentDynamicsConfig).first() or TournamentDynamicsConfig()
+    row.enabled = True
+    db.add(row)
+    tour.dynamics_enabled, tour.dynamics_strength = True, "normal"
+    everyone = db.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.id).all()
+    for n, team in enumerate(everyone):
+        team.club_purse = (4 - n) * CR          # the last one has the least left
+    C.open_for(db, tour)
+    db.commit()
+    invalidate_cache()
+    world.everyone = everyone
+    world.now = lambda: (db.expire_all(), C.world(db, tour.id))[1]
+    world.club = lambda team=None: world.now().clubs[(team or world.team).id]
+    world.coach = lambda name: db.query(TournamentCoach).filter_by(tournament_id=tour.id, name=name).one()
+    world.start = lambda: C.start(tour, random.Random(1))
+
+    def draft(*names):
+        """Every club passes until it is over; Alpha signs these, one a round."""
+        world.start()
+        names = list(names)
+        while (w := world.now()).draft.status == "live":
+            up = C.on_turn(w)
+            if up == world.team.id and names:
+                C.pick(tour, up, world.coach(names.pop(0)).id)
+            else:
+                C.skip(tour, up)
+        assert not names
+
+    def play(home=True, won=True, at=None, **more):
+        """The next match of Alpha, at home or not, as an admin's result."""
+        game = next(f for f in db.query(F).filter_by(tournament_id=tour.id, status="scheduled").order_by(F.id) if world.team.id in (f.team1_id, f.team2_id))
+        other = game.team2_id if game.team1_id == world.team.id else game.team1_id
+        game.home_team_id = world.team.id if home else other
+        db.commit()
+        bats = game.team1_id == world.team.id
+        one, two = (160, 140) if won == bats else (140, 160)
+        TS.record_manual_result(db, game.id, inn1_runs=one, inn1_wickets=5, inn1_overs="20", inn2_runs=two, inn2_wickets=6, inn2_overs="20")
+        game.completed_at = at or datetime.utcnow()
+        db.commit()
+        return game
+    world.draft, world.play = draft, play
+    return world
+
+
+# ── Money, without a database ────────────────────────────────────────
+
+def coach(i, kind="head", stars=3, price=4 * CR, fee=21 * LAKH):
+    return N(id=i, name=f"Coach {i}", kind=kind, stars=stars, price=price, fee=fee)
+
+
+def signing(c):
+    return (0, "sign", c, c.price, c.fee)
+
+
+def game(i, home=True, res=1, playoff=False, counts=True):
+    return (i, "match", N(id=i, home=home, res=res, playoff=playoff, counts=counts))
+
+
+def test_the_figures_the_league_was_promised():
+    club = C.fold(10 * CR, [signing(coach(1)), game(1)])
+    assert club.gate["crowd"] == 25_000 and club.gate["income"] == 25 * LAKH            # 25,000 fans at 100
+    assert club.purse == 10 * CR - 4 * CR + 25 * LAKH + C.TV - 21 * LAKH
+    assert [b["what"] for b in club.book] == ["sign", "tickets", "tv", "fee"] and club.book[-1]["purse"] == club.purse
+    assert len({n for by in C.NAMES.values() for s in by for n in s.split(", ")}) == 81 and len(", ".join(C.NAMES["head"]).split(", ")) == 20
+
+
+def test_away_there_is_only_tv_money_and_an_abandoned_match_brings_nothing():
+    club = C.fold(CR, [signing(coach(1, price=0)), game(1, home=False), game(2, counts=False)])
+    assert club.purse == CR + C.TV and club.gate is None and club.games[2]["mood"] == 0
+
+
+def test_winning_fills_the_ground_and_a_high_price_empties_it():
+    assert C.crowd(5, 100) > C.crowd(0, 100) > C.crowd(-5, 100) and C.crowd(0, 100, playoff=True) > C.crowd(0, 100)
+    assert C.crowd(0, 50) > C.crowd(0, 100) > C.crowd(0, 200) and C.crowd(5, 50, True) == C.SEATS
+    best = {form: max(C.TICKETS, key=lambda p: (p * C.crowd(form, p), -p)) for form in (-5, 0, 5)}
+    assert best[-5] <= best[0] <= best[5] and best[-5] < best[5]        # no price is always right
+
+
+def test_an_unpaid_coach_is_angry_then_leaves():
+    poor = [signing(coach(1, price=0, fee=CR)), signing(coach(2, "bat", price=0, fee=LAKH))]
+    once = C.fold(0, [*poor, game(1)])
+    angry = {s.name: s.owed for s in once.staff}
+    assert angry == {"Coach 1": CR, "Coach 2": 0} and once.games[1]["unpaid"] == ["Coach 1"] and once.games[1]["mood"] == C.UNPAID
+    assert C.power(once) == {"bat": C.POWER["bat"] * 3, "trouble": C.ANGRY}           # he helps no more, and unsettles the rest
+    away = C.fold(0, [*poor, game(1), game(2, home=False)])
+    assert len(away.staff) == 2 and away.games[2]["mood"] == 0                         # his next fee is for a home match
+    twice = C.fold(0, [*poor, game(1), game(2)])
+    assert [s.name for s in twice.staff] == ["Coach 2"] and twice.games[2]["left"] == ["Coach 1"] and twice.shaken == ["Coach 1"]
+    assert C.power(twice)["trouble"] == C.SHAKEN and C.power(C.fold(0, [*poor, game(1), game(2), game(3, home=False)]))["trouble"] == 0
+    assert twice.purse >= 0
+
+
+def test_paying_what_is_owed_calms_him():
+    begin = [signing(coach(1, price=0, fee=40 * LAKH)), game(1)]
+    assert C.fold(0, begin).staff[0].owed == 40 * LAKH
+    assert C.fold(0, [*begin, (2, "pay", 1)]).staff[0].owed == 40 * LAKH               # 30 lakh is not enough
+    paid = C.fold(0, [*begin, game(2, home=False), game(3, home=False), (4, "pay", 1)])
+    assert paid.staff[0].owed == 0 and C.power(paid)["trouble"] == 0 and paid.purse == 0
+    rich = C.fold(0, [*begin, *(game(n, home=False) for n in range(2, 12)), game(12)])
+    assert rich.staff[0].owed == 0 and rich.games[12]["mood"] == 0                     # with the money there, both are paid
+
+
+def test_letting_a_coach_go_costs_a_fee():
+    club = C.fold(CR, [signing(coach(1, price=0)), (1, "go", 1), (2, "go", 1)])
+    assert club.staff == [] and club.purse == CR - 21 * LAKH and club.shaken == []
+
+
+# ── The draft ────────────────────────────────────────────────────────
+
+def test_the_smallest_purse_picks_first_and_every_round_turns_round(clubs):
+    clubs.start()
+    w, ids = clubs.now(), [t.id for t in clubs.everyone]
+    assert w.order == ids[::-1] and clubs.club(clubs.everyone[-1]).purse == 11 * CR
+    assert [C.on_turn(w, n) for n in range(8)] == ids[::-1] + ids and C.on_turn(w, 4 * C.ROUNDS) is None
+
+
+def test_a_pick_signs_the_coach_and_passes_the_turn(clubs):
+    clubs.start()
+    first, second = clubs.now().order[:2]
+    fleming, hussey, moody = (clubs.coach(n) for n in ("Stephen Fleming", "Michael Hussey", "Tom Moody"))
+    with pytest.raises(C.Refused, match="turn"):
+        C.pick(clubs.tour, second, fleming.id)
+    with pytest.raises(C.Refused, match="Head Coach first"):
+        C.pick(clubs.tour, first, hussey.id)
+    C.pick(clubs.tour, first, fleming.id, by=5)
+    w = clubs.now()
+    assert w.hired == {fleming.id: first} and w.clubs[first].purse == 7 * CR and C.on_turn(w) == second and w.draft.ends_at > datetime.utcnow()
+    with pytest.raises(C.Refused, match="is with"):
+        C.pick(clubs.tour, second, fleming.id)
+    C.pick(clubs.tour, second, moody.id)
+    assert [e["w"] for e in clubs.now().log] == ["sign", "sign"]
+
+
+def test_only_the_club_itself_picks(clubs):
+    clubs.start()
+    first = clubs.now().order[0]
+    with pytest.raises(C.Refused, match="run this team"):
+        C.pick(clubs.tour, first, clubs.coach("Tom Moody").id, only=1)
+    with pytest.raises(C.Refused, match="run this team"):
+        C.wish(clubs.tour, first, [], only=1)
+    assert not clubs.db.query(Deal).count()
+
+
+def test_time_runs_out(clubs):
+    clubs.start()
+    order, now = clubs.now().order, datetime.utcnow()
+    assert not C.tick(clubs.tour.id, now)
+    wanted = [clubs.coach(n).id for n in ("Michael Hussey", "Ricky Ponting", "Tom Moody")]
+    C.wish(clubs.tour, order[0], wanted)
+    late = clubs.now().draft.ends_at + timedelta(seconds=1)
+    assert C.tick(clubs.tour.id, late)                                                # the list picks; a Head Coach comes first
+    assert clubs.club(clubs.everyone[-1]).staff[0].name == "Ricky Ponting" and clubs.now().log[-1]["w"] == "list"
+    late = clubs.now().draft.ends_at + timedelta(seconds=1)
+    assert C.tick(clubs.tour.id, late) and clubs.now().log[-1]["w"] == "time" and not clubs.now().clubs[order[1]].staff
+    slept = clubs.now().draft.ends_at + timedelta(hours=1)
+    assert C.tick(clubs.tour.id, slept) and C.on_turn(clubs.now()) == order[2]          # the bot was away: nobody loses a pick
+    assert clubs.now().draft.ends_at > slept
+
+
+def test_a_club_that_let_its_time_run_out_waits_shorter_next_time(clubs):
+    clubs.start()
+    order = clubs.now().order
+    for _ in range(4):
+        C.tick(clubs.tour.id, clubs.now().draft.ends_at + timedelta(seconds=1))
+    before = clubs.now()
+    assert C.on_turn(before) == order[3] and before.draft.turn == 4
+    C.skip(clubs.tour, order[3])
+    assert (clubs.now().draft.ends_at - datetime.utcnow()).total_seconds() <= C.QUICK
+
+
+def test_clubs_without_an_owner_or_money_are_passed(clubs):
+    clubs.everyone[-1].owner_tg_id = None
+    clubs.everyone[-2].club_purse = -10 * CR + 1
+    clubs.db.commit()
+    clubs.start()
+    w = clubs.now()
+    assert [e["w"] for e in w.log] == ["skip", "skip"] and C.on_turn(w) == clubs.everyone[1].id
+
+
+def test_the_draft_ends_and_the_rest_can_be_signed(clubs):
+    clubs.draft("Stephen Fleming", "Michael Hussey")
+    w = clubs.now()
+    assert w.draft.status == "done" and len(w.log) == 24 and [s.kind for s in w.clubs[clubs.team.id].staff] == ["head", "bat"]
+    C.pick(clubs.tour, clubs.team.id, clubs.coach("Dale Steyn").id, only=clubs.owner)
+    with pytest.raises(C.Refused, match="already have a Batting"):
+        C.pick(clubs.tour, clubs.team.id, clubs.coach("Jacques Kallis").id)
+    assert clubs.club().purse == 14 * CR - 4 * CR - 2 * CR - 2 * CR
+
+
+def test_the_last_pick_can_be_taken_back(clubs):
+    clubs.start()
+    first, second = clubs.now().order[:2]
+    C.pick(clubs.tour, first, clubs.coach("Stephen Fleming").id)
+    C.undo(clubs.tour)
+    w = clubs.now()
+    assert (w.draft.status, w.draft.turn, w.hired, w.log) == ("paused", 0, {}, [])
+    with pytest.raises(C.Refused, match="paused"):
+        C.pick(clubs.tour, first, clubs.coach("Tom Moody").id)
+    with pytest.raises(C.Refused, match="no pick"):
+        C.undo(clubs.tour)
+    C.resume(clubs.tour)
+    C.pick(clubs.tour, first, clubs.coach("Tom Moody").id)
+    C.pause(clubs.tour)
+    C.resume(clubs.tour)
+    C.finish(clubs.tour)
+    assert clubs.now().draft.status == "done"
+
+
+def test_it_needs_team_management(clubs):
+    clubs.tour.dynamics_enabled = False
+    clubs.db.commit()
+    with pytest.raises(C.Refused, match="Team Management"):
+        clubs.start()
+
+
+def test_what_the_player_auction_left(clubs):
+    from models import AuctionFranchise, AuctionSeason
+    season = AuctionSeason(name="Auction", league_id=clubs.tour.league_id)
+    clubs.db.add(season)
+    clubs.db.flush()
+    clubs.db.add_all([AuctionFranchise(season_id=season.id, name=" alpha ", purse_remaining_lakh=650), AuctionFranchise(season_id=season.id, name="Someone else")])
+    clubs.db.commit()
+    assert C.remaining(clubs.db, clubs.tour) == {clubs.team.id: 650 * LAKH}
+
+
+def test_an_admin_changes_coaches_and_purses(clubs):
+    moody = clubs.coach("Tom Moody").id
+    C.save_coach(clubs.tour, moody, name="Tom Moody", kind="head", stars=3, price=3 * CR, fee=LAKH)
+    C.save_coach(clubs.tour, None, name="New Man", kind="field", stars=1, price=LAKH, fee=0)
+    with pytest.raises(C.Refused, match="already"):
+        C.save_coach(clubs.tour, None, name="New  Man", kind="field", stars=1, price=LAKH, fee=0)
+    C.remove_coach(clubs.tour, clubs.coach("New Man").id)
+    C.settings(clubs.tour, grant=5 * CR, seconds=60, purses={clubs.team.id: 2 * CR})
+    assert clubs.club().purse == 7 * CR and clubs.coach("Tom Moody").price == 3 * CR and clubs.now().draft.seconds == 60
+    clubs.draft("Tom Moody")
+    for change in (lambda: C.remove_coach(clubs.tour, moody), lambda: C.settings(clubs.tour, grant=0, seconds=60, purses={clubs.team.id: 0})):
+        with pytest.raises(C.Refused, match="signed|spent"):
+            change()
+    assert clubs.club().purse == 4 * CR
+    C.close(clubs.db, clubs.tour)
+    clubs.db.commit()
+    assert not C.on(clubs.db, clubs.tour) and not clubs.db.query(TournamentCoach).count() and clubs.now() is None
+
+
+# ── A season ─────────────────────────────────────────────────────────
+
+def test_a_home_match_pays_the_coaches_and_taking_it_back_pays_them_back(clubs):
+    clubs.draft("Stephen Fleming")
+    before = clubs.club().purse
+    game = clubs.play()
+    after = clubs.club()
+    assert after.purse == before + 25 * LAKH + C.TV - 21 * LAKH and after.gate["match"] == game.id
+    clubs.play(home=False)
+    assert clubs.club().purse == after.purse + C.TV
+    TS.delete_tournament_match(clubs.db, game.id)
+    clubs.db.commit()
+    assert clubs.club().purse == before + C.TV
+
+
+def test_tickets(clubs):
+    clubs.draft()
+    C.set_ticket(clubs.tour, clubs.team.id, 200, only=clubs.owner)
+    clubs.play()
+    gate = clubs.club().gate
+    assert gate["ticket"] == 200 and gate["crowd"] < 25_000
+    for bad in (99, True, "100", None):
+        with pytest.raises(C.Refused):
+            C.set_ticket(clubs.tour, clubs.team.id, bad)
+
+
+def test_a_club_that_does_not_pay(clubs):
+    clubs.draft("Stephen Fleming")
+    clubs.db.query(Deal).filter_by(what="sign").update(dict(fee=9 * CR, price=14 * CR))
+    clubs.db.commit()
+    clubs.play()
+    clubs.db.refresh(clubs.team)
+    calm = TD.fold_team(events(clubs), DEFAULTS)[-1][1]
+    assert clubs.team.morale == round(calm + C.UNPAID)
+    assert C.standing(clubs.db, clubs.tour, clubs.team)[0] == "unpaid"
+    from services.stats_hub import club
+    from services.tournament_dynamics_config import get_config
+    assert "Stephen Fleming wasn't paid" in club.path(clubs.db, clubs.team, get_config(clubs.db))[-1]["why"]
+    with pytest.raises(C.Refused, match="You owe"):
+        C.pay(clubs.tour, clubs.team.id, clubs.coach("Stephen Fleming").id)
+    last = clubs.play(won=False)
+    assert clubs.club().staff == [] and "has left" in " ".join(C.after_match(clubs.db, clubs.tour, clubs.team, [last]))
+    assert C.for_match(clubs.db, clubs.tour.id, clubs.team.id) == dict(trouble=C.SHAKEN)
+    C.pick(clubs.tour, clubs.everyone[1].id, clubs.coach("Stephen Fleming").id)          # another club may have him
+
+
+def events(clubs):
+    from models import TournamentTeamDynamicsEvent as E
+    return clubs.db.query(E).filter_by(tournament_team_id=clubs.team.id).order_by(E.seq, E.id).all()
+
+
+def test_paying_and_letting_go(clubs):
+    clubs.draft("Stephen Fleming")
+    him = clubs.coach("Stephen Fleming").id
+    with pytest.raises(C.Refused, match="has been paid"):
+        C.pay(clubs.tour, clubs.team.id, him)
+    before = clubs.club().purse
+    assert C.let_go(clubs.tour, clubs.team.id, him, only=clubs.owner) == "Stephen Fleming"
+    assert clubs.club().staff == [] and clubs.club().purse == before - 21 * LAKH
+    with pytest.raises(C.Refused, match="isn't with"):
+        C.let_go(clubs.tour, clubs.team.id, him)
+
+
+def test_a_mental_coach_softens_a_defeat(clubs):
+    clubs.draft("Stephen Fleming", "Paddy Upton")
+    clubs.play(won=False)
+    clubs.db.refresh(clubs.team)
+    assert clubs.team.morale > round(TD.fold_team(events(clubs), DEFAULTS)[-1][1])
+
+
+# ── In a match ───────────────────────────────────────────────────────
+
+XI = [dict(roster_id=1, category="Batsman", bat_rating=80, bowl_rating=10, rating=80), dict(roster_id=2, category="Bowler", bowl_style="Off Spinner", bat_rating=20, bowl_rating=80, rating=80),
+      dict(roster_id=3, category="Bowler", bowl_style="Fast", bat_rating=20, bowl_rating=80, rating=80), dict(roster_id=4, category="All-rounder", bowl_style="Fast", bat_rating=70, bowl_rating=70, rating=75)]
+
+
+def test_each_coach_helps_his_own_players():
+    of = lambda **c: TD.coach_deltas(XI, c, 1, d := {}) or d
+    assert {i: d["bat"] for i, d in of(bat=1).items()} == {1: 1, 2: 0, 3: 0, 4: 1}
+    assert {i: d["bowl"] for i, d in of(spin=1).items()} == {1: 0, 2: 1, 3: 0, 4: 0}
+    assert {i: d["bowl"] for i, d in of(pace=1).items()} == {1: 0, 2: 0, 3: 1, 4: 1}
+    assert all(d == dict(bat=.5, bowl=.5) for d in of(head=1, trouble=.5).values())
+
+
+def test_the_snapshot_holds_the_coaches_inside_the_limit(clubs):
+    clubs.draft("Stephen Fleming", "Michael Hussey", "Jonty Rhodes", "Paddy Upton")
+    side = dict(challenge_team_id=clubs.team.challenge_team_id, xi=[dict(p) for p in XI])
+    snap = TD.prepare_match_snapshot(clubs.tour.id, [side, dict(challenge_team_id=clubs.everyone[1].challenge_team_id, xi=[])])
+    ours, theirs = snap["sides"]
+    assert json.loads(json.dumps(snap)) and ours["rating_deltas"][1]["bat"] == pytest.approx(.3 + .75) and ours["fielding"] == 18 and theirs["fielding"] == 0
+    assert ours["captaincy_band"]["lean"] == pytest.approx(.45 + theirs["captaincy_band"]["lean"])
+    TD.apply_snapshot_to_xi(side["xi"], ours)
+    assert side["xi"][0]["fielding_rating"] == 98 and side["xi"][0]["bat_rating"] == 81.05 and side["xi"][0]["card_bat_rating"] == 80
+    huge = TD.build_match_snapshot(clubs.db, tournament_id=clubs.tour.id, ball_format="T20", strength="normal", sides=[dict(xi=XI, coaches=dict(bat=50, trouble=0))])
+    assert max(d["bat"] for d in huge["sides"][0]["rating_deltas"].values()) <= match_power(DEFAULTS, "normal")["combined_cap"]
+
+
+def test_other_tournaments_feel_nothing(world):  # noqa: F811
+    assert C.world(world.db, world.tour.id) is None and C.board(world.db, world.tour) is None and C.standing(world.db, world.tour, world.team) is None
+    assert C.for_match(world.db, world.tour.id, world.team.id) is None and C.after_match(world.db, world.tour, world.team, []) == [] and C.ticking(world.db) == []
+    with pytest.raises(C.Refused, match="doesn't use"):
+        C.pick(world.tour, world.team.id, 1)
