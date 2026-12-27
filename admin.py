@@ -18628,6 +18628,8 @@ def admin_tournament_detail(tournament_id):
                         db.add(row)
                     row.enabled = _checked("dynamics_master")
                     t.dynamics_enabled = _checked("dynamics_enabled")
+                    if request.form.get("dynamics_strength") in _tdc.STRENGTHS:
+                        t.dynamics_strength = request.form["dynamics_strength"]
                     log_admin(db, "tournament_dynamics", "tournament", t.id, t.name)
                     db.commit()
                     _tdc.invalidate_cache()
@@ -19461,6 +19463,11 @@ def admin_tournament_detail(tournament_id):
         from models import TournamentDynamicsConfig as _TDCrow
         _dynrow = db.query(_TDCrow).order_by(_TDCrow.id).first()
         dynamics_master = bool(_dynrow.enabled) if _dynrow else False
+        dynamics_teams = []
+        if t.dynamics_enabled:
+            from services import dressing_room
+            dynamics_teams = sorted((dressing_room.standing(db, t, team, home=True) for team in
+                                     db.query(TournamentTeam).filter_by(tournament_id=t.id)), key=lambda row: -row["morale"])
         strict_panel = None
         strict_cases = []
         from services import tournament_strict_days as strict_days, tournament_strict_panel as strict_ui
@@ -19475,7 +19482,7 @@ def admin_tournament_detail(tournament_id):
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
                                s7_no_photo=stars_without_photo(db, t),
                                strict_panel=strict_panel, strict_cases=strict_cases,
-                               dynamics_master=dynamics_master,
+                               dynamics_master=dynamics_master, dynamics_teams=dynamics_teams,
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
                                stage_fixtures=stage_fixtures, stage_history=stage_history,
                                team_names={team.id: team.name for team in teams},

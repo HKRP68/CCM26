@@ -374,11 +374,31 @@
           Opt <b>{{ t.name }}</b> in
         </label>
       </div>
+      <div style="margin-top:.5rem;"><label for="dynamics-strength">How strongly it is felt in a match</label>
+        <select name="dynamics_strength" id="dynamics-strength">
+          <option value="light" {{ 'selected' if t.dynamics_strength == 'light' }}>Light: almost no effect, no team talks (the old way)</option>
+          <option value="normal" {{ 'selected' if t.dynamics_strength == 'normal' }}>Normal: a small edge for a happy team</option>
+          <option value="strong" {{ 'selected' if t.dynamics_strength == 'strong' }}>Strong: a clear edge for a happy team</option>
+        </select>
+        <p style="color:var(--muted); font-size:.85rem; margin:.3rem 0 0;">When two equal teams meet, a happy one beats an unhappy one about 50 times in 100 on Light, 59 on Normal and 64 on Strong. Changing it affects matches that start afterwards. The captain bonus is always +1 for a batsman or bowler captain and +0.5 for an all-rounder.</p>
+      </div>
       {% if t.dynamics_enabled and not dynamics_master %}
       <p style="color:var(--warn, #c60); font-size:.85rem;">⚠️ This tournament is opted in, but the global master switch is off — nothing changes until you enable it above.</p>
       {% endif %}
       <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save Team Management</button>
     </form>
+    {% if dynamics_teams %}
+    <div style="overflow-x:auto; margin-top:1rem;">
+      <table>
+        <thead><tr><th>Team</th><th>Morale</th><th>Unity</th><th>Captain form</th><th>Fans</th><th>Edge now</th><th>Captain</th></tr></thead>
+        <tbody>{% for row in dynamics_teams %}
+          <tr><td>{{ row.name }}</td><td>{{ row.morale }}</td><td>{{ row.unity }}</td><td>{{ row.cpi }}</td>
+            <td>{{ '{:,}'.format(row.fans) if row.fans is not none else '—' }}</td><td>{{ '%+.1f'|format(row.spirit) }}</td>
+            <td>{% if row.captain %}{{ row.captain }}{% else %}<span style="color:var(--warn, #c60);">Not set: no captain bonus</span>{% endif %}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
   </section>
 </section>
 <section class="studio-panel" data-studio-panel id="awards">

@@ -50,7 +50,7 @@ def matchday_view(sides=(), tournament="CMU Season 7", final=False):
     a, b = _sides(sides)
     return dict(a=a, b=b, final=final, title=("PLAYOFFS", "FINAL") if final else ("MATCH DAY", "ROUND 6"), right=("MATCH 24", "20 OVERS"),
                 rows=(dict(place="2ND", line="12 points  ·  6 won, 2 lost  ·  NRR +0.84"), dict(place="11TH", line="6 points  ·  3 won, 5 lost  ·  NRR -0.31")),
-                form=(list("LWWLW"), list("LLWTW")), met=(4, 2, 1), foot=f"{B.latin(tournament)}  ·  Sample Stadium  ·  Dusty pitch")
+                form=(list("LWWLW"), list("LLWTW")), met=(4, 2, 1), spirit=((78, 66), (41, 58)), spirit_note="DRESSING ROOM", foot=f"{B.latin(tournament)}  ·  Sample Stadium  ·  Dusty pitch")
 
 
 def day_view(sides=(), tournament="CMU Season 7", done=False):

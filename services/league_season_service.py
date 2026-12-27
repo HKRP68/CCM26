@@ -1256,7 +1256,7 @@ TOURNAMENT_RULE_FIELDS = (
     "playoff_conditions_json", "channels_json",
     "league_match_target", "fixture_release_mode", "fixture_batch_hours",
     "workload_injuries_enabled", "injury_gentle", "strict_daily_enabled", "mid_match_injury_chance",
-    "dynamics_enabled", "special_graphics_enabled", "special_graphics_type",
+    "dynamics_enabled", "dynamics_strength", "special_graphics_enabled", "special_graphics_type",
     "match_rounds_per_day", "match_rest_every", "match_carry_days",
     "match_playoffs_per_day", "match_day_cards",
 )

@@ -36,12 +36,14 @@ import logging
 import math
 from datetime import datetime
 
-from services.tournament_dynamics_config import get_config, DEFAULTS
+from services.tournament_dynamics_config import get_config, match_power, DEFAULTS
 
 logger = logging.getLogger(__name__)
 
 SNAPSHOT_VERSION = 1
-FOLD_VERSION = 1
+# 2: team talks, good and poor runs, stage bonuses in full, reputation helps fans.
+# Rows written as 1 keep folding the old way, so nobody's past figures move.
+FOLD_VERSION = 2
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -263,21 +265,39 @@ def _result_quality(result_type, opp_strength=0.5, own_strength=0.5):
 # MATCH-INIT: frozen, bounded modifier snapshot
 # ════════════════════════════════════════════════════════════════════════
 
+def crowd_bonus(fans, mp):
+    """Rating points the home crowd adds to every player of the home team."""
+    full = mp["crowd_full_at"]
+    share = _clamp(float(fans or 0) / full, 0.0, 1.0) if full > 0 else 0.0
+    return mp["crowd_max"] * share
+
+
+def club_fans(session, tt):
+    """A team's fans, or None before its first counted match."""
+    from models import ClubProfile
+    key = club_key_for_tteam(tt) if tt is not None else None
+    row = session.query(ClubProfile).filter_by(club_key=key).first() if key else None
+    return row.fans if row is not None else None
+
+
 def build_match_snapshot(session, *, tournament_id, ball_format, sides,
-                         is_knockout=False):
+                         is_knockout=False, strength=None):
     """Compute the frozen match-power snapshot stored in ``state["dynamics"]``.
 
     ``sides`` is a list (innings order) of dicts::
 
         {"tournament_team_id": int, "club_key": str|None,
          "captain_roster_id": int|None, "xi": [player_dict, ...],
-         "morale": int, "unity": int, "cpi": int}
+         "morale": int, "unity": int, "cpi": int,
+         "home": bool, "fans": int|None, "talk": str|None}
+
+    ``strength`` is the tournament's ``dynamics_strength``.
 
     Returns a JSON-safe dict. ``enabled`` is False (and no deltas) when the global
     switch or the match-power sub-switch is off, so the caller can always apply it
     unconditionally and get a no-op."""
     cfg = get_config(session)
-    mp = cfg["match_power"]
+    mp = match_power(cfg, strength)
     active = bool(cfg.get("enabled") and cfg.get("match_power_enabled"))
     snap = {
         "version": SNAPSHOT_VERSION,
@@ -300,13 +320,16 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
         if active:
             deltas = _role_bonus_deltas(xi, cap_id, cap_role, mp)
             nudge = _small_team_nudge(side.get("morale", 50), side.get("unity", 50), mp)
+            if side.get("home"):
+                nudge += crowd_bonus(side.get("fans"), mp)
+            talk = cfg["talks"].get(side.get("talk")) or {}
             for p in xi:
                 rid = p.get("roster_id")
                 if rid is None:
                     continue
                 d = deltas.setdefault(rid, {"bat": 0.0, "bowl": 0.0})
-                d["bat"] += nudge
-                d["bowl"] += nudge
+                d["bat"] += nudge + mp["talk"] * talk.get("bat", 0.0)
+                d["bowl"] += nudge + mp["talk"] * talk.get("bowl", 0.0)
             band = _captaincy_band(side.get("cpi", 50), is_knockout, mp)
             reserve = mp["captaincy_band_rating_equiv"] if band else 0.0
             deltas = cap_rating_deltas(deltas, mp["combined_cap"], reserve=reserve)
@@ -316,6 +339,7 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
             "captain_role": cap_role,
             "rating_deltas": deltas,
             "captaincy_band": band,
+            "talk": side.get("talk") if side.get("talk") in cfg["talks"] else None,
         })
     return snap
 
@@ -330,7 +354,8 @@ def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
     ``sides`` is in first-batting order; each is::
 
         {"challenge_team_id": int|None, "user_tg_id": int|None,
-         "xi": [player_dict, ...], "captain_roster_id": int|None}
+         "xi": [player_dict, ...], "captain_roster_id": int|None,
+         "talk": str|None}
 
     Safe to run in a worker thread — it owns its session and never raises out."""
     from database import get_session
@@ -338,11 +363,11 @@ def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
     try:
         if not is_enabled(session, tournament_id):
             return None
-        if reserved_fixture_id and not is_knockout:
-            from models import TournamentMatch
-            fx = session.get(TournamentMatch, int(reserved_fixture_id))
-            if fx is not None:
-                is_knockout = _is_knockout_stage(fx.stage)
+        from models import Tournament, TournamentMatch
+        strength = session.get(Tournament, int(tournament_id)).dynamics_strength
+        fx = session.get(TournamentMatch, int(reserved_fixture_id)) if reserved_fixture_id else None
+        if fx is not None and not is_knockout:
+            is_knockout = _is_knockout_stage(fx.stage)
         resolved = []
         for s in sides:
             tt = _resolve_tteam(session, tournament_id, s)
@@ -362,10 +387,13 @@ def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
                 "morale": tt.morale if tt else 50,
                 "unity": tt.unity if tt else 50,
                 "cpi": tt.cpi if tt else 50,
+                "home": bool(tt and fx is not None and fx.home_team_id == tt.id),
+                "fans": club_fans(session, tt),
+                "talk": s.get("talk"),
             })
         return build_match_snapshot(session, tournament_id=tournament_id,
                                     ball_format=ball_format, sides=resolved,
-                                    is_knockout=is_knockout)
+                                    is_knockout=is_knockout, strength=strength)
     except Exception:
         logger.exception("prepare_match_snapshot failed for tournament %s", tournament_id)
         return None
@@ -643,7 +671,61 @@ def record_match_dynamics(session, state, tm, *, simulated=False):
     if t1 is None or t2 is None:
         return
     facts = _state_side_facts(session, state, tm, t1, t2)
-    _apply_match(session, tm, facts, simulated=simulated)
+    before = [_standing(session, side["tt"]) for side in facts]
+    for row in before:
+        if row["fans"] is None:     # a club begins with these
+            row["fans"] = get_config(session)["fans"]["base"]
+    if _apply_match(session, tm, facts, simulated=simulated):
+        # Rides back on the row, like the injury report, for the chat card.
+        tm._spirit_report = [
+            {"name": side["tt"].name, "before": was, "after": _standing(session, side["tt"]),
+             "why": _reasons(session, side, tm), "talk": side.get("talk")}
+            for side, was in zip(facts, before)]
+
+
+def _standing(session, tt):
+    return {"morale": tt.morale, "unity": tt.unity, "cpi": tt.cpi, "fans": club_fans(session, tt)}
+
+
+def _reasons(session, side, tm):
+    """What moved this side's morale and unity, in a few words."""
+    rt, sign = side["result_type"], {"win": 1, "loss": -1}.get(side["result_type"], 0)
+    gap = side["opp_strength"] - side["own_strength"]
+    said = [{"win": "won", "loss": "lost", "tie": "tied"}.get(rt, "no result")]
+    if sign:
+        run = _run(session, side["tt"])
+        if abs(run) >= 2:
+            said[0] += f" ({abs(run)} in a row)"
+        margin = _margin_bucket(tm, rt)
+        if margin == "heavy":
+            said.append("big margin")
+        if sign * gap > 0.08:
+            said.append("beat a stronger team" if sign > 0 else "to a weaker team")
+    if side.get("collapse"):
+        said.append("batting collapse")
+    if side.get("comeback"):
+        said.append("great comeback")
+    norm = (side.get("captain") or {}).get("contribution_norm")
+    if norm is not None and abs(norm - 50) >= 15:
+        said.append("captain led well" if norm > 50 else "captain had a bad day")
+    if side.get("captain_changed"):
+        said.append("new captain")
+    if side.get("voluntary_changes", 0) > 2:
+        said.append(f"{side['voluntary_changes']} players changed")
+    return said
+
+
+def _run(session, tt):
+    """Wins in a row as a positive number, losses as a negative one."""
+    from models import TournamentTeamDynamicsEvent as Event
+    run = 0
+    for (rt,) in (session.query(Event.result_type).filter_by(tournament_team_id=tt.id)
+                  .order_by(Event.seq.desc(), Event.id.desc()).limit(20)):
+        step = {"win": 1, "forfeit_win": 1, "loss": -1, "forfeit_loss": -1}.get(rt, 0)
+        if not step or run * step < 0:
+            break
+        run += step
+    return run
 
 
 def _apply_match(session, tm, sides, *, simulated):
@@ -660,7 +742,7 @@ def _apply_match(session, tm, sides, *, simulated):
     # Idempotency: if we already logged this fixture, do nothing.
     if (session.query(TournamentTeamDynamicsEvent)
             .filter_by(tournament_id=tid, source_match_id=key).first()):
-        return
+        return False
 
     affected_teams, affected_clubs = [], []
     for side in sides:
@@ -676,6 +758,10 @@ def _apply_match(session, tm, sides, *, simulated):
         cap = side.get("captain")
         if cap and cap.get("contribution_norm") is not None:
             morale_facts["captain_contribution"] = cap["contribution_norm"]
+        if side.get("talk"):
+            # The numbers, not the name: a later config change can't move the past.
+            talk = cfg["talks"][side["talk"]]
+            morale_facts["swing"] = talk["swing"]
         unity_facts = {
             "xi_overlap": side.get("xi_overlap"),
             "voluntary_changes": side.get("voluntary_changes", 0),
@@ -684,6 +770,8 @@ def _apply_match(session, tm, sides, *, simulated):
             "sustained": side.get("sustained", False),
             "poor_run": side.get("poor_run", False),
         }
+        if side.get("talk"):
+            unity_facts["talk"] = talk["unity"]
         session.add(TournamentTeamDynamicsEvent(
             tournament_id=tid, tournament_team_id=tt.id, source_match_id=key,
             seq=seq, result_type=rt, is_knockout=knockout, margin_bucket=mbucket,
@@ -740,6 +828,7 @@ def _apply_match(session, tm, sides, *, simulated):
         recompute_team_dynamics(session, ttid)
     for ck in set(affected_clubs):
         recompute_club(session, ck)
+    return True
 
 
 def _club_progression_allowed(cfg, tt):
@@ -773,7 +862,9 @@ def _state_side_facts(session, state, tm, t1, t2):
             "captain_retained": cont.get("captain_retained", False),
             "captain_changed": cont.get("captain_changed", False),
             "collapse": _detect_collapse(tm, tt),
-            "comeback": False,
+            "comeback": _detect_comeback(tm, tt),
+            "talk": next((s.get("talk") for s in (state.get("dynamics") or {}).get("sides") or []
+                          if s.get("tournament_team_id") == tt.id and s.get("talk") in cfg["talks"]), None),
         })
     return sides
 
@@ -901,9 +992,11 @@ def _xi_continuity(session, state, tt, tm):
     prev_set = _roster_set(_scorecard_lines(prev), _user_for_tt_in_match(prev, tt))
     if not prev_set:
         return {"xi_overlap": None}
-    retained = len(prev_set & cur_set)
-    overlap = retained / len(prev_set)
-    voluntary = len(prev_set - cur_set)
+    # Leaving out an injured player is not the captain's choice.
+    hurt = _injured_for(session, tm, tt)
+    fit = prev_set - (hurt - cur_set)
+    overlap = len(prev_set & cur_set) / len(fit) if fit else 1.0
+    voluntary = len(fit - cur_set)
     from models import CaptainMatchPerformance
     prev_cap = (session.query(CaptainMatchPerformance)
                 .filter_by(tournament_team_id=tt.id,
@@ -912,9 +1005,25 @@ def _xi_continuity(session, state, tt, tm):
     cap_retained = bool(prev_cap and cur_rid is not None
                         and prev_cap.captain_roster_id == cur_rid)
     cap_changed = bool(prev_cap and cur_rid is not None
-                       and prev_cap.captain_roster_id != cur_rid)
+                       and prev_cap.captain_roster_id != cur_rid
+                       and prev_cap.captain_roster_id not in hurt)
     return {"xi_overlap": overlap, "voluntary_changes": voluntary,
             "captain_retained": cap_retained, "captain_changed": cap_changed}
+
+
+def _injured_for(session, tm, tt):
+    """Roster ids of this team that were injured when ``tm`` began."""
+    from models import TournamentInjury
+    from services.injury_service import _served
+    return {int(row.roster_id) for row in session.query(TournamentInjury).filter_by(tournament_team_id=tt.id)
+            if row.roster_id is not None and row.tournament_match_id != tm.id
+            and (row.matches_remaining or tm.id in _served(row))}
+
+
+def _detect_comeback(tm, tt):
+    """Won the chase with three wickets or fewer left."""
+    return bool(tm.team2_id == tt.id and tm.winner_team_id == tt.id
+                and int(tm.inn2_wickets or 0) >= 7 and int(tm.inn2_runs or 0) > int(tm.inn1_runs or 0))
 
 
 def _detect_collapse(tm, tt):
@@ -1015,6 +1124,8 @@ def recompute_team_dynamics(session, tournament_team_id):
             streak = 0
         morale = _morale_step(morale, rt, ev.margin_bucket, bool(ev.is_knockout),
                               facts, streak, cfg["morale"])
+        if (ev.version or 1) >= 2:
+            ufacts["sustained"], ufacts["poor_run"] = streak >= 3, streak <= -3
         unity = _unity_step(unity, ufacts, cfg["unity"])
         quality_by_match[ev.source_match_id] = _result_quality(
             rt, facts.get("opp_strength", 0.5), facts.get("own_strength", 0.5))
@@ -1066,6 +1177,7 @@ def _morale_step(morale, rt, margin_bucket, is_knockout, facts, streak, m):
     cc = facts.get("captain_contribution")
     if cc is not None:
         delta += m["captain_perf_weight"] * (cc - 50.0)
+    delta *= facts.get("swing", 1.0)
     delta = _diminish(morale, delta, m["neutral"], m["min"], m["max"], m["diminishing_edge"])
     return _clamp(morale + delta, m["min"], m["max"])
 
@@ -1086,6 +1198,7 @@ def _unity_step(unity, f, u):
         delta += u["sustained_perf"]
     if f.get("poor_run"):
         delta += u["poor_run"]
+    delta += f.get("talk", 0.0)
     delta = _diminish(unity, delta, u["neutral"], u["min"], u["max"], 0.5)
     return _clamp(unity + delta, u["min"], u["max"])
 
@@ -1161,7 +1274,8 @@ def recompute_club(session, club_key):
         f = _loads(r.facts_json)
         rt = f.get("result_type", "no_result")
         # Reputation: fixed, opponent-/stage-adjusted, clamped per match.
-        rd = _rep_delta(rt, f, rcfg) if cfg.get("reputation_enabled", True) else 0.0
+        new = (r.version or 1) >= 2
+        rd = _rep_delta(rt, f, rcfg, whole_stage=new) if cfg.get("reputation_enabled", True) else 0.0
         rep_before = rep
         rep = _clamp(rep + rd, rcfg["min"], rcfg["max"])
         r.rep_delta = round(rep - rep_before, 4)
@@ -1176,6 +1290,9 @@ def recompute_club(session, club_key):
         else:
             win_run = loss_run = 0
         pts = _fan_points(rt, f, win_run, loss_run, fcfg) if cfg.get("fans_enabled", True) else 0.0
+        if new and pts > 0:
+            # A respected club wins people over faster: 0.75 to 1.25 times.
+            pts *= 0.75 + 0.5 * rep_before / 100.0
         fan_points += pts
         fans_now = _fans_from_points(fan_points, fcfg)
         r.fan_delta = int(round(fans_now - fans_prev))
@@ -1192,23 +1309,26 @@ def recompute_club(session, club_key):
     cp.updated_at = datetime.utcnow()
 
 
-def _rep_delta(rt, f, rc):
+def _rep_delta(rt, f, rc, *, whole_stage=False):
+    """``whole_stage``: a playoff, final or title counts in full, on top of the
+    limit for one match. Older rows had everything squeezed under that limit."""
     base = {"win": rc["win"], "loss": rc["loss"], "tie": rc["tie"],
             "no_result": rc["no_result"], "forfeit_win": rc["forfeit_win"],
             "forfeit_loss": rc["forfeit_loss"]}.get(rt, 0.0)
     gap = f.get("opp_strength", 0.5) - f.get("own_strength", 0.5)
     if rt in ("win", "forfeit_win") and gap > 0.08:
         base += rc["upset_win"] * min(1.0, gap * 2.0)
-    stage = f.get("stage")
+    stage, extra = f.get("stage"), 0.0
     if f.get("title"):
-        base += rc["title"]
+        extra = rc["title"]
     elif f.get("runner_up"):
-        base += rc["runner_up"]
+        extra = rc["runner_up"]
     elif stage == "final":
-        base += rc["final"]
+        extra = rc["final"]
     elif stage in ("qualifier1", "qualifier2", "eliminator", "semifinal", "quarterfinal"):
-        base += rc["playoff"]
-    base = _clamp(base, -rc["max_delta_per_match"], rc["max_delta_per_match"])
+        extra = rc["playoff"]
+    limit = rc["max_delta_per_match"]
+    base = _clamp(base, -limit, limit) + extra if whole_stage else _clamp(base + extra, -limit, limit)
     if f.get("simulated"):
         base *= rc["simulated_scale"]
     return base

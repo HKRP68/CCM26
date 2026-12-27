@@ -2212,6 +2212,11 @@
   .tn-badge { font-size: 0.6rem; font-weight: 900; padding: 0.1rem 0.4rem; border-radius: 6px; background: rgba(232,184,75,.18); color: var(--accent); }
   .tn-badge.live { background: rgba(255,77,109,.18); color: var(--red); }
   .tn-logo { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--card); display: inline-flex; align-items: center; justify-content: center; font-size: 0.55rem; font-weight: 900; color: var(--muted); }
+  .tn-spirit { margin: 0.6rem 0; }
+  .tn-spirit-row { display: grid; grid-template-columns: 6.2rem 1fr 2rem; align-items: center; gap: 0.5rem; font-size: 0.82rem; margin: 0.25rem 0; }
+  .tn-spirit-row b { text-align: right; }
+  .tn-spirit-bar { height: 0.45rem; border-radius: 99px; background: var(--border, rgba(127,127,127,.25)); overflow: hidden; }
+  .tn-spirit-bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent, #2f81f7); }
   .tn-team { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
   .tn-cells { display: flex; gap: 0.6rem; font-size: 0.68rem; color: var(--muted); margin-top: 2px; flex-wrap: wrap; }
   .tn-cells b { color: var(--text); font-weight: 700; }
@@ -10264,6 +10269,17 @@ function openDirectoryTournament(id, archive, section = 'overview') {
   else navigate('tournament');
 }
 
+// Morale, unity and captain form, with what they are worth in a match.
+function tnSpirit(d) {
+  const meter = (label, value) => `<div class="tn-spirit-row"><span>${label}</span>
+    <span class="tn-spirit-bar"><i style="width:${Math.max(0, Math.min(100, value))}%"></i></span><b>${value}</b></div>`;
+  const points = value => (value < 0 ? '−' : '+') + Math.abs(value).toFixed(1);
+  return `<div class="tn-spirit">${meter('Morale', d.morale)}${meter('Unity', d.unity)}${meter('Captain form', d.cpi)}
+    <p>${d.captain ? 'Captain ' + escapeHtml(d.captain) + (d.captain_bonus ? ': ' + escapeHtml(d.captain_bonus) : '') : 'No captain set, so no captain bonus'}</p>
+    <p>Morale and unity: ${points(d.spirit)} for every player${d.crowd >= 0.05 ? ` · Home crowd: ${points(d.crowd)}` : ''}</p>
+    ${d.fans === null ? '' : `<p>${Number(d.fans).toLocaleString()} fans${d.reputation_tier ? ' · ' + escapeHtml(d.reputation_tier) + ' club' : ''}</p>`}</div>`;
+}
+
 function tnTeamsView(data) {
   const teams = data.teams || [];
   return teams.map(team => `<article class="hub-panel">
@@ -10275,6 +10291,7 @@ function tnTeamsView(data) {
       team.qualification && (team.qualification === 'Q' ? 'Qualified' : 'Eliminated')
     ].filter(Boolean).join(' · ')}</p>` : ''}
     ${team.stadium ? `<p>${escapeHtml(team.stadium)}</p>` : ''}
+    ${team.dynamics ? tnSpirit(team.dynamics) : ''}
     ${team.has_roster ? `<button class="hub-button" onclick="tnOpenTeam(${team.id})">View squad</button>` : ''}
   </article>`).join('') || '<div class="empty">No teams entered.</div>';
 }

@@ -340,6 +340,7 @@ def tournament_payload(session, tour, tg_id=None):
     current_by_team = {row["id"]: row for row in current_rows}
     initial_by_team = {row["id"]: row for row in stage_payload[0]["table"]} if stage_payload else {}
     from services import tournament_dynamics as _td
+    from services import dressing_room
     dynamics_on = _td.is_enabled(session, tid)
     field = []
     for team in sorted(teams.values(), key=lambda row: (row.name.casefold(), row.id)):
@@ -348,6 +349,8 @@ def tournament_payload(session, tour, tg_id=None):
                    stadium=team.home_stadium)
         if dynamics_on:
             row["dynamics"] = _team_dynamics_payload(session, team)
+            here = dressing_room.standing(session, tour, team, home=True)
+            row["dynamics"].update({key: here[key] for key in ("captain", "captain_bonus", "spirit", "crowd")})
         if stage_payload:
             standing = current_by_team.get(team.id) or initial_by_team.get(team.id, {})
             row.update(played=standing.get("played", 0), won=standing.get("won", 0),

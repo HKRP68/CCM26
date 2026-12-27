@@ -97,6 +97,20 @@ def _met(image, y, a, b, met):
             B.bar(image, x0, y + 52, x1, y + 92, B.bright(who.colour, 90), slip=12)
 
 
+def _spirit(image, y, view, a, b):
+    """Morale and unity as two bars a side, full at 100."""
+    for x0, who, figures in ((66, a, view["spirit"][0]), (W - 462, b, view["spirit"][1])):
+        for at, label, value in ((y + 22, "MORALE", figures[0]), (y + 76, "UNITY", figures[1])):
+            B.lean(image, x0 + 4, at + 36, label, "name", 32, B.STRIP, width=100)
+            B.bar(image, x0 + 116, at + 8, x0 + 316, at + 40, B.NAVY, slip=10)
+            B.bar(image, x0 + 116, at + 8, x0 + 126 + 1.9 * value, at + 40, B.bright(who.colour, 90), slip=10)
+            B.lean(image, x0 + 384, at + 42, str(value), "figure", 44, B.WHITE, anchor="r")
+
+
+def _rows(view):
+    return 4 if view.get("spirit") else 3
+
+
 def _body(image, y, view, a, b):
     first, second, level = view["met"]
     said = f"{level} UNDECIDED" if level else f"{first + second} PLAYED" if first + second else "FIRST MEETING"
@@ -107,6 +121,9 @@ def _body(image, y, view, a, b):
         _form(image, x, top, letters)
     top, y = y, _row(image, y, a, b, "HEAD TO HEAD", said)
     _met(image, top, a, b, view["met"])
+    if view.get("spirit"):
+        top, y = y, _row(image, y, a, b, "TEAM SPIRIT", view["spirit_note"])
+        _spirit(image, top, view, a, b)
     F.white(image, y + 8, 66, view["foot"])
 
 
@@ -115,7 +132,7 @@ def draw(view):
         return draw_final(view)
     a, b = B.apart(view["a"], view["b"])
     tall = 470
-    image = F.ground(tall + 10 + 3 * ROW + 74)
+    image = F.ground(tall + 10 + _rows(view) * ROW + 74)
     _head(image, a, b, tall, 96)
     middle = W / 2
     B.mark(image, middle + 38, 16, 92, anchor="m")
@@ -131,7 +148,7 @@ def draw_final(view):
     """The final: the cup between the last two sides."""
     a, b = B.apart(view["a"], view["b"])
     tall, bar = 590, 82
-    image = F.ground(tall + bar + 10 + 3 * ROW + 74)
+    image = F.ground(tall + bar + 10 + _rows(view) * ROW + 74)
     _head(image, a, b, tall, 96)
     middle = W / 2
     B.mark(image, middle + 40, 14, 86, anchor="m")
@@ -192,10 +209,13 @@ def view_of(session, tour, first, second, *, pitch=None, stadium=None):
     number = f"MATCH {fixture.match_no}" if fixture is not None and fixture.match_no else ""
     forms = team_forms(session, tour.id, FORM)
     where = [B.latin(tour.name), B.latin(stadium or (fixture.venue if fixture is not None else "")), f"{B.latin(pitch)} pitch" if pitch else ""]
+    from services.tournament_dynamics import is_enabled
+    spirit = ((a.morale, a.unity), (b.morale, b.unity)) if is_enabled(session, tour.id) else None
     # Oldest first, so the newest result is read last.
     return {"a": link.side(session, a.name, tournament_team_id=a.id, tournament_id=tour.id), "b": link.side(session, b.name, tournament_team_id=b.id, tournament_id=tour.id),
             "final": stage == "final", "title": title, "right": (number, f"{tour.overs or 20} OVERS"),
             "rows": (_place(session, tour, a), _place(session, tour, b)), "form": (forms.get(a.id, [])[::-1], forms.get(b.id, [])[::-1]),
+            "spirit": spirit, "spirit_note": "DRESSING ROOM",
             "met": meetings(session, a, b), "foot": "  ·  ".join(filter(None, where))}
 
 

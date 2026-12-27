@@ -3256,6 +3256,10 @@ class Tournament(Base):
     # CommunityConfig must also be on (see services.tournament_dynamics.is_enabled).
     dynamics_enabled = Column(Boolean, default=False, server_default="false",
                               nullable=False)
+    # How strongly morale, unity, the captain and the home crowd are felt in a
+    # match: light | normal | strong (``tournament_dynamics_config.STRENGTHS``).
+    # Tournaments from before the choice stay on light, which is how they were.
+    dynamics_strength = Column(String(10), default="normal", server_default="light", nullable=False)
 
     activated_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)

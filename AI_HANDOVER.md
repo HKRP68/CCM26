@@ -1,3 +1,23 @@
+## 2026-12-27 — Morale, unity, captain, reputation and fans that are felt (branch `claude/confident-galileo-cdwhfd`)
+
+**Asked for:** these existed but had no effect and users did not care. Not merged, no pull request yet.
+
+**Found:** a happy team beat an equal unhappy one 48% of the time (1,500 engine matches, +/- 2.5), so nothing was felt. The Mini App was sent the figures but never drew them. Leaving out an injured player cost unity. Good runs, poor runs and comebacks were in the settings but never set. A title was squeezed to the same reputation as a playoff win. A team without a designated captain got no bonus and nobody was told. Captains had nothing to choose.
+
+**Completed**
+1. `Tournament.dynamics_strength` (light, normal, strong), chosen on the website. Existing tournaments stay light, new ones are normal. Values in `tournament_dynamics_config.STRENGTHS`, measured by `tools/dynamics_impact.py`.
+2. `services/dressing_room.py`: message before the toss with a secret team talk (`cl_talk_` buttons), and what moved and why after the match.
+3. Home crowd from fans; reputation speeds up fan growth; the faults above fixed.
+4. Season 7 match-day picture has a Team spirit row; Mini App Teams and the website panel show every team.
+
+**Modified files:** `models.py`, `database.py` (new column), `services/tournament_dynamics.py` (`FOLD_VERSION 2`), `tournament_dynamics_config.py`, `ctour_management.py`, `league_season_service.py`, `tournament_webapp.py`, `s7/matchday.py`, `s7/preview.py`, `handlers/challenge.py` (message and button), `handlers/cipl_play.py` (talk into the snapshot, news on the result), `bot.py`, `admin.py`, `templates/admin_tournament_detail.html`, `templates/webapp.html`, `docs/tournament-dynamics.md`, new `tests/test_dressing_room.py`, `tests/test_dynamics_admin_web.py`.
+
+**Traps:** rows recorded as version 1 must keep folding the old way. The captain bonus is fixed on purpose: +1 batsman, +1 bowler, +0.5 all-rounder. Let's Play tournaments get the strength and the news, but not the message before the toss.
+
+**Tests:** `test_dressing_room.py` (15) and the nine dynamics and captain review files pass, each file alone (setup in `CLAUDE.md`). `test_match_dynamics.py` has 2 failures, the same on a clean worktree. The wider run is still going.
+
+**Exact next step:** the owner tries one tournament on Normal, with a captain set for every team. Ideas not built: captains choosing their own on-field captain in chat, agreed match times, tired players playing weaker.
+
 ## 2026-12-27 — Match days, daily pictures, injuries and home games (branch `claude/confident-galileo-cdwhfd`)
 
 **Asked for:** a tournament system that fits together: matches day by day, two a day for each team, rounds kept, graphics used, everything from the website. Not merged, no pull request yet.

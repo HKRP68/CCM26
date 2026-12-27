@@ -1,5 +1,6 @@
 """Two-player challenge mode using the Mini App match flow."""
 
+import asyncio
 import logging
 import random
 import os
@@ -1166,6 +1167,70 @@ def _toss_summary_html(draft):
             f"{_esc(batting)} bats first.")
 
 
+def _dressing_room(draft):
+    from models import Tournament
+    from services import dressing_room
+    session = get_session()
+    try:
+        tour = session.get(Tournament, int(draft["tournament_id"]))
+        return dressing_room.brief(session, tour, draft.get("host_team"), draft.get("target_team")) if tour else None
+    finally:
+        session.close()
+
+
+def _talk_text(draft):
+    done = [_esc(str((draft.get(side) or {}).get("name") or side.title()))
+            for side in ("host", "target") if str(draft.get(f"{side}_tg_id")) in (draft.get("team_talks") or {})]
+    return draft["dressing_room"] + (f"\n\n✅ {' and '.join(done)} gave a team talk." if done else "")
+
+
+async def _send_dressing_room(context, draft):
+    """Morale, unity, captain and crowd of both sides, with a team talk to pick.
+
+    Never holds up or breaks the toss: any trouble just leaves it out.
+    """
+    if (not draft.get("is_tournament") or not draft.get("tournament_id")
+            or draft.get("standalone_super_over") or draft.get("vs_bot")):
+        return
+    try:
+        made = await asyncio.to_thread(_dressing_room, draft)
+        if not made:
+            return
+        from services.dressing_room import TALKS
+        draft["dressing_room"], draft["team_talks"] = made[0], {}
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(label, callback_data=f"cl_talk_{draft.get('draft_id')}_{key}")
+            for key, (label, _what) in TALKS.items()]]) if made[1] else None
+        sent = await context.bot.send_message(
+            draft.get("chat_id"), _talk_text(draft), parse_mode="HTML", reply_markup=keyboard)
+        _track_setup_msg(draft, sent)
+    except Exception:
+        logger.exception("Dressing room message failed for draft %s", draft.get("draft_id"))
+
+
+async def challenge_talk_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """cl_talk_{draft_id}_{talk}: a captain's secret team talk, changeable until the start."""
+    from services.dressing_room import TALKS
+    query = update.callback_query
+    draft_id, _, key = query.data[len("cl_talk_"):].partition("_")
+    draft = context.bot_data.get(_challenge_team_draft_key(int(draft_id))) if draft_id.isdigit() else None
+    if not draft or key not in TALKS or not draft.get("dressing_room"):
+        await query.answer("The match has started, so it is too late for a team talk.", show_alert=True)
+        return
+    who = str(query.from_user.id)
+    if who not in (str(draft.get("host_tg_id")), str(draft.get("target_tg_id"))):
+        await query.answer("Only the two captains can give a team talk.", show_alert=True)
+        return
+    talks = draft.setdefault("team_talks", {})
+    first, talks[who] = who not in talks, key
+    await query.answer(f"{TALKS[key][0]} it is. You can still change it before the match starts.", show_alert=True)
+    if first:
+        try:
+            await query.edit_message_text(_talk_text(draft), parse_mode="HTML", reply_markup=query.message.reply_markup)
+        except Exception:
+            logger.debug("team talk message not updated", exc_info=True)
+
+
 async def _after_pitch_selected(context, draft, draft_id, message_obj):
     """Everything that follows the surface being settled: bot XI, then the toss.
 
@@ -1189,6 +1254,7 @@ async def _after_pitch_selected(context, draft, draft_id, message_obj):
 
     from services.s7 import matchday
     await matchday.before_toss(context, draft)
+    await _send_dressing_room(context, draft)
     await _send_toss_prompt(context, draft, message_obj)
 
 

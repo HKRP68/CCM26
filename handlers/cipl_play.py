@@ -2705,8 +2705,10 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                 snap = await asyncio.to_thread(
                     tournament_dynamics.prepare_match_snapshot,
                     state["tournament_id"],
-                    [{"challenge_team_id": first_id, "xi": bat_xi},
-                     {"challenge_team_id": second_id, "xi": bowl_xi}],
+                    [{"challenge_team_id": first_id, "xi": bat_xi,
+                      "talk": (draft.get("team_talks") or {}).get(str(bat_user.telegram_id))},
+                     {"challenge_team_id": second_id, "xi": bowl_xi,
+                      "talk": (draft.get("team_talks") or {}).get(str(bowl_user.telegram_id))}],
                     ball_format=ball_format,
                     reserved_fixture_id=state.get("reserved_fixture_id"))
                 if snap:
@@ -7453,6 +7455,14 @@ async def _complete_match(context, mid, state, *, recovery=False):
                                                if injury_news else news)
                     except Exception:
                         logger.warning("Tournament result news failed %s", mid, exc_info=True)
+                    # What the match did to morale, unity and the fans.
+                    try:
+                        from services import dressing_room
+                        spirit = dressing_room.news(getattr(tm, "_spirit_report", None))
+                        if spirit:
+                            injury_news = f"{injury_news}\n\n{spirit}" if injury_news else spirit
+                    except Exception:
+                        logger.warning("Dressing room news failed %s", mid, exc_info=True)
                     # Captain Decision Review teaser (presentation only; built
                     # here inside the session). A no-op when the system is off or
                     # neither side had live human captaincy.

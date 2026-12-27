@@ -134,6 +134,18 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.session.rollback()
         self.session.close()
 
+    def test_the_strength_is_chosen_here(self):
+        from models import Tournament
+        self.assertEqual(self.tour.dynamics_strength, "normal")
+        self.save(dynamics_master="on", dynamics_enabled="on", dynamics_strength="strong")
+        self.session.expire_all()
+        self.assertEqual(self.session.get(Tournament, self.tour.id).dynamics_strength, "strong")
+        self.save(dynamics_master="on", dynamics_enabled="on", dynamics_strength="mad")
+        self.session.expire_all()
+        self.assertEqual(self.session.get(Tournament, self.tour.id).dynamics_strength, "strong")
+        page = self.client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True)
+        self.assertIn('<option value="strong" selected>', page)
+
     def save(self, **fields):
         data = {"action": "save_dynamics"}
         data.update(fields)
