@@ -8636,12 +8636,16 @@ Local Git HTTPS required the environment's trusted CA bundle via
 - `python -m pytest --asyncio-mode=auto -q tests/test_club_coaches.py tests/test_club_coaches_hq.py` → 78 passed.
 - `python -m pytest --asyncio-mode=auto -q tests/test_dynamics_admin_web.py` → 13 passed.
 
-**Validation so far:** admin suite still 13 passed. Coach/core+HQ run gave
-81 passed / 1 failed, solely the old hard-coded department button counts
-(15 versus the new 18); those assertions are now updated. No pre-existing
-failures were observed in the scoped baseline. Existing datetime deprecation
-warnings remain.
+**Final validation:**
+- `python -m pytest --asyncio-mode=auto -q --disable-warnings tests/test_club_coaches.py tests/test_club_coaches_hq.py` → 82 passed (4 added tests).
+- `python -m pytest --asyncio-mode=auto -q --disable-warnings tests/test_dynamics_admin_web.py` → 13 passed.
+- `git diff --check e417b327500634963c6bac7f4193b3aa9103a6d2..HEAD` → passed.
 
-**Pending / exact next step:** rerun both scoped commands with
-`--disable-warnings`, run `git diff --check`, review the diff, update this entry
-with final results, and open a PR on the development branch. Leave it unmerged.
+All 95 scoped tests pass. No pre-existing failures were observed in the scoped
+baseline; existing datetime deprecation warnings remain. All implementation
+and verification work is complete and pushed to `codex/expand-coach-catalogue`.
+Draft PR: https://github.com/HKRP68/CCM26/pull/713.
+
+**Next step:** review PR #713. Merge and deployment still need the owner's
+approval. After deployment, an admin can press **Add extra coaches** in an
+existing tournament; new seasons receive the additions automatically.
