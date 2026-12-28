@@ -1,4 +1,4 @@
-## 2026-12-28: a warm-up ends with the pictures of its tournament (branch only, not in `main` yet)
+## 2026-12-28: a warm-up ends with the pictures of its tournament (pull request #725, merged into `main` as `6246e4b`)
 
 **The user reported**: when a warm-up ends, the match summary has the seasonal Christmas theme and not the Season 7 graphics.
 
@@ -21,9 +21,9 @@
 
 **Known bugs**: older failures only, the same with `git stash` of this change: `test_match_summary_delivery` 4, `test_super_over_latency` 1, `test_card_identity` 1, `test_tournament_summary_card` 2 (no headless browser of that version here).
 
-**Pending**: a pull request, when the user says yes. Then deploy the main bot. A warm-up that ended before keeps the picture that was already sent.
+**Pending**: deploy of the main bot by the user. A warm-up that ended before keeps the picture that was already sent.
 
-**Exact next step**: wait for the user's answer about the pull request.
+**Exact next step**: none in the code.
 
 ## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (pull request #724, merged into `main` as `f5be539`)
 
