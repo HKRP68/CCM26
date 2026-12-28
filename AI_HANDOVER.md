@@ -4,6 +4,8 @@
 
 **Tests:** `tests/test_dynamics_admin_web.py`: 13 passed. Two are new: the save with the form check on, and a look through every template for a POST form without its token. Both fail without the fix. The other tests of the website switch the check off, which is why nobody saw it. Until this is deployed, `/dynamics on` and `/dynamics tour on #id` in the main bot do the same.
 
+**Known failures, not from this change:** of the 12 test files that touch the tournament page, each run alone, three tests fail: `test_admin_fixture_delete_and_reset` (`test_the_schedule_page_forms_post_to_the_manage_handler`, 15 != 13) and `test_tournament_studio` (`test_studio_admin_preview_and_exports`, `test_miniapp_stage_navigation_uses_dynamic_names`). The same three fail with the same errors in a worktree of `c4500fa`, the commit before.
+
 **Guide:** a picture of how to run both drafts was made for the owner (not in the repo).
 
 **Pending:** the owner's word for a pull request. Asked and not answered: equal home matches in the 1.5 round-robin (`services/partial_round_robin.py`; with 15 teams and 22 games each, home matches now go from 8 to 14, 11 each is possible).
