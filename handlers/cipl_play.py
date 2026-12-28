@@ -6341,6 +6341,11 @@ def _pitch_text(state):
     return f"🌱 {pitch} pitch" if pitch else ""
 
 
+def _warmup_label(state):
+    from services.warmups import label
+    return label(state)
+
+
 def _display_match_id(state):
     match_id = state.get("match_id")
     return state.get("event_match_key") or (f"event-{match_id}" if state.get("official_event") else match_id)
@@ -8414,6 +8419,7 @@ def cipl_summary_payload(state, result):
             "inn2": {"team": inn2_label, "batters": inn2_bats, "bowlers": inn2_bowls},
         },
         "match_no": _display_match_id(state),
+        "match_label": _warmup_label(state),
         # Identity: read by render_card's branding lookup, never drawn.
         "inn1_brand_team": inn1_team,
         "inn2_brand_team": inn2_team,

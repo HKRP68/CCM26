@@ -7,6 +7,7 @@ import logging
 
 from services import cipl_card_image as league
 from services.s7 import board, brand as B, flat as F, link
+from services.warmups import label
 
 logger = logging.getLogger(__name__)
 STAGE, FACTS = 560, 146
@@ -77,7 +78,7 @@ def view_of(session, state, result, best):
     team = str(best.get("team") or "")
     names = [str(state.get(k) or "") for k in ("inn1_bat_team", "bat_team_name")]
     other = next((n for n in names if n and n != team), "")
-    who = link.side(session, team or names[0], tournament_id=state.get("tournament_id"))
+    who = link.side(session, team or names[0], tournament_id=board.look(state))
     # The bigger of the two efforts leads: a wicket counts for about 25 runs.
     batted = bat and (not bowl or bat["r"] >= bowl["w"] * 25)
     lead = ((str(bat["r"]), ("NOT OUT " if bat["no"] else "") + f"OFF {bat['b']} BALLS") if batted
@@ -85,23 +86,23 @@ def view_of(session, state, result, best):
     margin = B.latin(result.get("margin_text")) or f"won by {result.get('margin')} {result.get('margin_type')}"
     said = "MATCH TIED" if result.get("tie") else f"{B.latin(result.get('winner'))} {margin}"
     tour = B.latin(best.get("tournament")) or "CMU Season 7"
-    winner = None if result.get("tie") else who if B._plain(result.get("winner")) == B._plain(team) else link.side(session, result.get("winner"), tournament_id=state.get("tournament_id"))
+    winner = None if result.get("tie") else who if B._plain(result.get("winner")) == B._plain(team) else link.side(session, result.get("winner"), tournament_id=board.look(state))
     return {"who": who, "won": winner, "name": B.latin(best.get("name"), "Player"), "face": link.portrait(session, player_id=best.get("player_id"), name=best.get("name")),
             "bat": bat, "bowl": bowl, "lead": lead, "for": f"FOR {who.code}" + (f" V {B.side(other).code}" if other else ""), "result": said.upper(),
-            "where": "  ·  ".join(filter(None, (tour, B.latin(state.get("stadium")), f"Match {state['match_id']}" if state.get("match_id") else "")))}
+            "where": "  ·  ".join(filter(None, (tour, B.latin(state.get("stadium")), label(state) or (f"Match {state['match_id']}" if state.get("match_id") else ""))))}
 
 
 def _picture(state, result, best):
     """JPEG bytes, or None when this match keeps the player's usual card."""
     from services.scorecard_delivery import _potm_card_enabled
-    if not best or not board.applies(state) or not link.uses(state["tournament_id"], read=True) or not _potm_card_enabled():
+    if not best or not board.applies(state) or not link.uses(board.look(state), read=True) or not _potm_card_enabled():
         return None
     from models import Tournament
     from services import card_identity
     from services.tg_storage_service import local_assets_only
     session = card_identity.open_session()
     try:
-        tour = session.get(Tournament, int(state["tournament_id"]))
+        tour = session.get(Tournament, int(board.look(state)))
         with local_assets_only():
             return B.jpeg(draw(view_of(session, state, result, {**best, "tournament": getattr(tour, "name", "")})))
     finally:

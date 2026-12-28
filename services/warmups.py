@@ -152,6 +152,12 @@ def look(state):
     return (state or {}).get("tournament_id") or ((state or {}).get(KEY) or {}).get("tournament_id")
 
 
+def label(state):
+    """"Warm-up 3" for its pictures, or None for any other match."""
+    tag = (state or {}).get(KEY) or {}
+    return f"Warm-up {tag['no']}" if tag.get("no") else None
+
+
 def record(session, state, *, winner_user_id=None, super_over=False):
     """Write the score down here, and nowhere else. The row, or None when this match no longer plays it."""
     tag = state.get(KEY) or {}

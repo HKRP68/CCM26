@@ -149,6 +149,66 @@ def test_the_result_is_kept_on_the_warm_up_and_nowhere_else(ground):
     assert "Warm-up match 1 is done" in str(ground.ctx.bot.mock_calls)
 
 
+def played(state):
+    """A little of everything on both sides, so every end card has something to show."""
+    for side, bowl in (("inn1_bat", "inn1_bowl"), ("bat", "bowl")):
+        state[f"{side}_stats"] = {str(p["roster_id"]): dict(runs=60 - 9 * i, balls=30 - 3 * i, fours=5 - i, sixes=2, out=i > 1, batted=True) for i, p in enumerate(state[f"{side}_xi"][:5])}
+        state[f"{bowl}_stats"] = {str(p["roster_id"]): dict(runs=30 + i, balls=24, wickets=i % 3, dots=8) for i, p in enumerate(state[f"{bowl}_xi"][-5:])}
+    state.update(inn1_bat_team=state["inn1_bat_team_name"], inn1_bowl_team=state["inn1_bowl_team_name"], inn1_overs="20.0", inn1_over_runs=[8] * 20, inn1_over_wkts=[0] * 20, over_runs=[7] * 20, over_wkts=[0] * 20)
+    return state
+
+
+@pytest.mark.parametrize("frozen", (True, False))
+def test_its_end_cards_wear_the_design_of_the_tournament(ground, monkeypatch, frozen):
+    from services import match_summary_card as plain, scorecard_delivery as sd
+    from services.s7 import award, link, scorecard, summary
+    if frozen:
+        ground.tour.special_graphics_enabled, ground.tour.special_graphics_type = True, link.VARIANT
+        ground.db.commit()
+    link.forget()
+    seen = {}
+    for name, module, draw in (("summary", summary, "draw"), ("award", award, "draw"), ("batting", scorecard, "draw_batting"), ("bowling", scorecard, "draw_bowling")):
+        monkeypatch.setattr(module, draw, lambda view, name=name, real=getattr(module, draw): seen.setdefault(name, []).append(view) or real(view))
+    monkeypatch.setattr(sd, "_potm_card_enabled", lambda: True)
+    ground.ctx.bot.send_media_group = AsyncMock(return_value=[])
+
+    async def play():
+        state = played(finish(await begin(ground)))
+        assert state["warmup"]["no"] == 1 and not state["tournament_id"]
+        await cipl_play._complete_match(ground.ctx, state["match_id"], state)
+        return state["match_id"]
+    mid = asyncio.run(play())
+    link.forget()
+    if not frozen:
+        assert not seen
+        return
+    assert {k: len(v) for k, v in seen.items()} == {"summary": 1, "award": 1, "batting": 2, "bowling": 2}
+    assert seen["summary"][0]["number"] == "WARM-UP 1" and "Warm-up 1" in seen["award"][0]["where"]
+    assert ground.tour.name.upper() in seen["summary"][0]["where"]
+    assert [(v["who"].name.upper(), v["other"].name.upper()) for v in seen["batting"]] == [("ALPHA", "BRAVO"), ("BRAVO", "ALPHA")]
+    assert len(ground.ctx.bot.send_media_group.await_args.kwargs["media"]) == 4
+    # /lastscorecard draws them again from what was kept, and still nothing says it was a tournament match.
+    kept = sd.load_cards(mid)
+    assert len(kept) == 5 and not any(c["payload"].get("tournament_id") for c in kept)
+    seen.clear()
+    assert all(sd.render_card(c["card_type"], c["payload"]) for c in kept) and len(seen) == 3
+
+
+def test_its_super_over_card_wears_the_design_too(ground, monkeypatch):
+    from handlers import super_over
+    from services.s7 import link, summary
+    ground.tour.special_graphics_enabled, ground.tour.special_graphics_type = True, link.VARIANT
+    ground.db.commit()
+    link.forget()
+    seen = []
+    monkeypatch.setattr(summary, "draw", lambda view, real=summary.draw: seen.append(view) or real(view))
+    state = asyncio.run(begin(ground))
+    side = lambda name, runs: dict(team=name, team_uid=1, runs=runs, wickets=0, overs="1.0", batters=[], bowlers=[])
+    assert super_over._build_super_over_card(dict(mid=state["match_id"], so_innings=[side("Alpha", 12), side("Bravo", 9)], teams={1: dict(name="Alpha")}, _winner_uid=1, main_state=state))
+    link.forget()
+    assert seen[0]["number"] == "WARM-UP 1" and seen[0]["title"] == "SUPER OVER"
+
+
 def test_a_tie_and_a_super_over(ground):
     state = asyncio.run(begin(ground))
     state = finish(state, (150, 6), (150, 7))
