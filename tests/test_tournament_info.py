@@ -34,6 +34,17 @@ def test_a_part_that_fails_is_named_and_the_rest_is_there(world, monkeypatch):  
     assert made["not_available"] == ["coaches"] and made["teams"][0]["players"]
 
 
+def test_the_captain_is_the_one_the_owner_named(world):  # noqa: F811
+    from services import team_captain
+    db, tour, team = world.db, world.tour, world.team
+    player = db.query(ChallengePlayer).filter_by(team_id=team.challenge_team_id).order_by(ChallengePlayer.id).offset(2).first()
+    db.commit()
+    team_captain.choose(db, tour, team, player.id)
+    db.expire_all()
+    found = next(t for t in I.collect(db, tour)["teams"] if t["name"] == team.name)
+    assert found["captain"] == player.name and [p["name"] for p in found["players"] if p["captain"]] == [player.name]
+
+
 def test_auction_prices(world):  # noqa: F811
     db, tour, team = world.db, world.tour, world.team
     player = db.query(ChallengePlayer).filter_by(team_id=team.challenge_team_id).first()

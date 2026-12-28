@@ -40,14 +40,14 @@ def _squad(session, team, captain, prices):
 
 
 def _teams(session, tour, say):
-    from models import TournamentTeam
+    from models import ChallengeTeam, TournamentTeam
     from services import club_coaches, home_ground, tournament_service
     from services.captain_broadcast_branding import designated_captain
     prices = say("auction prices", lambda: _prices(session, tour)) or {}
     clubs = say("coaches", lambda: club_coaches.world(session, tour.id))
     out = []
     for team in session.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.sort_order, TournamentTeam.id):
-        captain = say(f"captain of {team.name}", lambda: designated_captain(session, team))
+        captain = say(f"captain of {team.name}", lambda: designated_captain(session, session.get(ChallengeTeam, team.challenge_team_id)) if team.challenge_team_id else None)
         club = clubs.clubs.get(team.id) if clubs else None
         out.append(dict(
             name=team.name, short_name=team.short_name, owner=team.owner_name, captain=captain.name if captain else None,
