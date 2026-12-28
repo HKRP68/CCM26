@@ -214,5 +214,6 @@ def is_tournament_match(session, match_or_id):
     if getattr(match, "tournament_id", None):
         return True
     match_id = getattr(match, "id", None)
+    from services.warmups import is_warmup
     return bool(match_id and session.query(TournamentMatch.id)
-                .filter(TournamentMatch.match_id == match_id).first())
+                .filter(TournamentMatch.match_id == match_id).first()) or is_warmup(session, match_id)

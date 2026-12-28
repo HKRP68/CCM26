@@ -124,8 +124,10 @@
       list.replaceChildren(...groups.flatMap(([name, items]) => [h("h2", { class: "day" }, name), h("div", { class: "list" }, items.map((f) => matchRow(f, live)))]));
     };
     draw();
+    const warm = view === "results" ? [] : ov.warmups || [];
     return [segments([[T("matches"), "All", ""], [T("matches/results"), "Results", "results"], [T("matches/upcoming"), "Upcoming", "upcoming"]], view, "Match lists"),
-      h("div", { class: "filters" }, select("Team", [["", "All teams"], ...ov.teams.map((x) => [x.id, x.name])], teamFilter, (v) => { teamFilter = v; draw(); })), list];
+      h("div", { class: "filters" }, select("Team", [["", "All teams"], ...ov.teams.map((x) => [x.id, x.name])], teamFilter, (v) => { teamFilter = v; draw(); })),
+      warm.length > 0 && [h("h2", { class: "day" }, "Warm-up matches"), h("div", { class: "list" }, warm.map((f) => matchRow(f))), note("Both owners there? Send /warmup in the tournament group. Warm-ups count for nothing.")], list];
   };
 
   /* ── Media ─────────────────────────────────────────────────────── */

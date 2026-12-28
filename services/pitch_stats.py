@@ -82,7 +82,7 @@ def is_countable(match, state):
     """
     if match is None or not state:
         return False
-    if state.get("is_bot_match"):
+    if state.get("is_bot_match") or state.get("warmup"):
         return False
     if MODE_OF_MATCH_TYPE.get(getattr(match, "match_type", None)) is None:
         return False

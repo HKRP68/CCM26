@@ -20243,6 +20243,19 @@ def _match_day_action(db, t, action):
     """One button of the Match days page. Returns what to tell the admin."""
     from services import league_schedule_service, match_days
     from utils.tournament_time import format_ist
+    if action.startswith("warmup_"):
+        from services import warmups
+        if action == "warmup_draw":
+            return f"{len(warmups.draw(db, t))} warm-up matches drawn. Send them to the group when you like them."
+        if action == "warmup_post":
+            warmups.ask_to_post(db, t)
+            return "The bot sends them to the group and the owners within two minutes."
+        if action == "warmup_again":
+            return f"Warm-up match {warmups.again(db, t, _int_form('warmup_id')).no} can be played again."
+        if action == "warmup_clear":
+            warmups.clear(db, t)
+            return "The warm-up matches are removed."
+        raise ValueError("Unknown action.")
     if action == "save":
         raw = (request.form.get("start") or "").strip()
         try:
@@ -20320,6 +20333,9 @@ def admin_tournament_match_days(tournament_id):
                 flash("That did not work, and nothing was changed.", "error")
             return redirect(url_for("admin_tournament_match_days", tournament_id=tournament_id))
         now = datetime.utcnow()
+        from services import warmups as _warmups
+        if _warmups.heal(db, t.id):
+            db.commit()
         on = match_days.enabled(t)
         rows = match_days.days(db, t) if on else []
         today = match_days.current(rows, now)
@@ -20352,7 +20368,7 @@ def admin_tournament_match_days(tournament_id):
             has_fixtures=any(f.status == "scheduled" for f in fixtures),
             unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
             open_days=[d for d in rows if d.closes_at > now],
-            banner=match_days.banner(db, t, now) if on else "")
+            banner=match_days.banner(db, t, now) if on else "", warm=_warmups.website(db, t))
     finally:
         db.close()
 

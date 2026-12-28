@@ -198,6 +198,8 @@ def overview(session, tour):
     from services import club_coaches, home_ground
     base["coaches"], base["pitches"] = club_coaches.on(session, tour), bool(home_ground.on(tour) and home_ground.drafted(session, tour))
     base["rooms"] = club.rooms(session, tour, session.query(TournamentTeam).filter_by(tournament_id=tour.id).all())
+    from services import warmups
+    base["warmups"] = [dict(w, **{side: dict(_side(book.teams.get(w[side]["id"]), w[side]["name"]), id=w[side]["id"]) for side in ("team1", "team2")}) for w in warmups.listing(session, tour)]
     base.update(race=race(tour, book), trends=trends(book), honours=honours(session, tour),
                 stories=stories(book, head), leaders=leaders(book), updated=int(book.built))
     return base

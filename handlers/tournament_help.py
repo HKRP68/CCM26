@@ -43,6 +43,7 @@ PLAYER_SECTIONS = (
         ("/ctteams", "", "The participating teams and who owns them"),
         ("/clsquad", "/csquad /ctsquad",
          "Challenge League squads: player, category, Overall/Bat/Bowl and squad rating; no name shows your tournament team"),
+        ("/warmup", "/warmups", "Warm-up matches: see them, and play yours in the group. They count for nothing"),
         ("/ctinjuries", "/ctinjury", "Who is injured, and for how many matches"),
         ("/concussion", "/medicalsub", "Reopen a mid-match medical pause and choose a legal reserve"),
         ("/clsd", "/clschedule /ctsd",

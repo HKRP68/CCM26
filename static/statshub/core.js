@@ -279,12 +279,13 @@
     const line = (t, score) => h("span", { class: "m-side" + (f.winner && f.winner === t.id ? " won" : ""), style: { "--c": t.colour || "transparent" } }, crest(t, "s"), h("span", { class: "m-name" }, t.name),
       h("b", null, running ? (running.batting_team === t.name ? `${running.runs}/${running.wickets}` : running.first_innings ? short({ r: running.first_innings.runs, w: running.first_innings.wickets }) : "") : short(score)),
       h("small", null, running ? (running.batting_team === t.name ? overs(running.balls, running.balls_per_over) : "") : score && score.o ? score.o : ""));
-    return link(T("m/" + f.id), { class: "match" },
+    const warm = f.stage === "warmup", box = warm ? (...kids) => h("div", { class: "match" }, ...kids) : (...kids) => link(T("m/" + f.id), { class: "match" }, ...kids);
+    return box(
       h("span", { class: "m-meta" }, h("span", null, f.stage === "league" ? `Match ${f.no}` : f.stage_label), running || f.status === "live" ? h("em", { class: "live" }, "Live") : null,
         h("span", { class: "m-where" }, f.venue)),
       line(f.t1, f.s1), line(f.t2, f.s2),
       h("span", { class: "m-result" }, (running && running.id || f.match_id) ? h("span", { class: "fixture-game-id" }, `Game #${running && running.id || f.match_id} · `) : null,
-        f.status === "completed" ? f.result || "Completed" : running ? chase(running) : f.locked ? [icon("lock"), " ", opening(f)] : [f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ") || "Not played yet"));
+        f.status === "completed" ? f.result || "Completed" : running ? chase(running) : f.locked ? [icon("lock"), " ", opening(f)] : [f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ") || (warm ? f.status === "live" ? "Being played" : `${f.home === f.t1.id ? f.t1.name : f.t2.name} at home` : "Not played yet")));
   }
   const overs = (balls, per) => `${Math.floor((balls || 0) / (per || 6))}.${(balls || 0) % (per || 6)}`;
   const chase = (m) => m.target ? `${m.batting_team} need ${Math.max(0, m.target - m.runs)} from ${Math.max(0, m.overs * (m.balls_per_over || 6) - m.balls)} balls` : `Run rate ${m.run_rate == null ? DASH : m.run_rate.toFixed(2)}`;

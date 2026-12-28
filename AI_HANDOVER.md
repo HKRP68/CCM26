@@ -1,3 +1,24 @@
+## 2026-12-28: warm-up matches (on the branch, no pull request yet)
+
+**The user asked**: before the tournament "8 warm-up matches (7x2) and one team plays another team. Pure warm-up", so that the new features get tried in real Telegram.
+
+**Completed**
+- Table `tournament_warmups` (`models.TournamentWarmup`), made at start by `create_all`. Not a stage of `tournament_matches`, because too many places add that table up. `Match.tournament_id` stays empty.
+- `services/warmups.py`: `draw` (everybody plays; the odd team out meets a team that then plays twice, once home and once away), `again`, `clear`, `tag_for`, `bind`, `release`, `record`, `heal` (a match that ended without a result gives its warm-up back; hourly job, `/warmup`, website), `unrank`, `look`, `posts`, `listing`, `website`.
+- How it counts for nothing: the setup runs as a tournament setup with `draft["warmup"]` (XI rules, saved teams, captain, coaches, home pitch), and `unrank` takes the tournament off the match state at the start (`stats_disabled`, `unranked`, no injuries). The S7 look stays through `state["broadcast_event"]`.
+- `handlers/warmups.py`: `/warmup`, `/warmups`, buttons `wu:ask` and `wu:go`. The home team's owner is always the host.
+- Hooks: `handlers/challenge.py` (`launch_cl_tour_match(warmup=)`), `handlers/cipl_play.py` (bind, unrank, record, no fine for an idle owner), `handlers/super_over.py`, `handlers/named_teams.py`, `services/saved_match_service.py`, `services/tournament_only_service.py` (restricted owners may play), `services/pitch_stats.py` (not recorded), `services/tournament_watch.py` (posts), `services/s7/` (`day.warmups`, `matchday`, `pitch`, `board`), `bot.py`.
+- Website: section on the Match days page (`admin.py` `_match_day_action`, `templates/admin_tournament_match_days.html`). Stats HQ: `views.py`, `core.js`, `pages.js`, `club.js`.
+- Docs and lists: `docs/match-days.md`, `BOT_COMMANDS.md`, `tournament_help.py`, `command_catalog.py`, slash menu.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_warmups` 18 (new; plays one from the buttons to the result), `test_match_days_website` 9 (1 new), `test_match_days` 39, `test_saved_matches` 31, `test_super_over` 48, `test_super_over_all_modes` 2, `test_t20_championship` 34, `test_cipl_launch_recovery` 12, `test_bot_match_flow` 7, `test_rcpl_multiplayer_flow` 6, `test_over_limit_resume` 17, `test_tournament_only_launch` 7, `test_tournament_only_guard` 34, `test_tournament_only_service` 7, `test_tournament_only_webapp` 11, `test_tournament_only_rounds` 11, `test_tournament_watch` 15, `test_tournament_match_delivery` 2, `test_tournament_rounds_and_sim` 58, `test_home_ground` 33, `test_home_ground_hq` 19, `test_team_sheet` 43, `test_team_sheet_hq` 13, `test_s7_graphics` 62, `test_pitch_draft` 28, `test_pitch_stats` 21, `test_club_coaches` 66, `test_club_coaches_hq` 26, `test_dressing_room` 17, `test_dynamics_admin_web` 13, `test_stats_hub` 18, `test_stats_club` 21, `test_stats_bot` 16, `test_stats_two_bots` 18, `test_stats_platform` 61, `test_league_seasons` 31, `test_database_startup` 4, `test_cipl_card_image` 39. The pictures, the website section and the Stats HQ pages were looked at on a copy of the demo data (8 teams).
+
+**Known bugs**: `test_match_summary_delivery` 4 fail; the same 4 fail in a clean worktree of the commit before. `test_bot_menu_commands` 1 (older commands without a menu; `/warmup` is in it). The rest is in the entries below.
+
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot before the first match, then draws the warm-ups. Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge the pull request (this entry and the one below).
+
 ## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (on the branch, no pull request yet)
 
 **The user asked**: in Your club, teams shouldn't start with what the auction left them but all with 50 lakh; the morning day picture should mark home and away teams with symbols; users should see their fixtures although they aren't open. After the trial numbers below the user chose **3 crore** in place of 50 lakh.

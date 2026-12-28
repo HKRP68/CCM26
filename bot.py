@@ -591,6 +591,7 @@ BOT_MENU_COMMANDS = (
     ("lptour", "Play your Lets Play Tournament fixture 🏆"),
     ("lpt", "Lets Play Tournament — table, fixtures & teams 🏆"),
     ("pick", "Tournament Draft: pick a player when you're on the clock 🎯"),
+    ("warmup", "Tournament warm-up matches: see and play them"),
     ("dboard", "Tournament Draft: the live board"),
     ("dsquad", "Tournament Draft: a team's drafted squad"),
     ("dqueue", "Tournament Draft: your auto-pick wishlist"),
@@ -1865,6 +1866,9 @@ def main():
         from handlers.tournament_daily_schedule import ctschedule_handler
         app.add_handler(CommandHandler("ctschedule", ctschedule_handler))
         app.add_handler(CallbackQueryHandler(cttoday_callback, pattern=r"^ctd:"))
+        from handlers.warmups import warmup_handler, warmup_callback
+        app.add_handler(CommandHandler(["warmup", "warmups"], warmup_handler))
+        app.add_handler(CallbackQueryHandler(warmup_callback, pattern=r"^wu:"))
         app.add_handler(CommandHandler("ctfitness", ctfitness_handler))
         app.add_handler(CommandHandler("ctstrict", ctstrict_handler))
         from handlers.tournament_strict_panel import strict_panel_callback
@@ -3196,6 +3200,8 @@ def main():
                     from services import t20_championship
                     healed = _lss.heal_live_fixtures(s)
                     championship_healed = t20_championship.heal_abandoned(s)
+                    from services import warmups as _warmups
+                    championship_healed += _warmups.heal(s)
                     if healed or championship_healed:
                         s.commit()
                         logger.info("Match cleanup: %d stale competition fixture(s) released",

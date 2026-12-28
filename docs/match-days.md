@@ -34,6 +34,16 @@ In the morning picture a house marks the home team and a plane the away team
 **Matches of later days** are listed everywhere with a lock and the time they
 open. They can be seen, not played.
 
+**Warm-up matches** (website, Match days, "Warm-up matches"; match days can be
+off): *Draw* gives every team one friendly; with an odd number of teams one team
+plays twice, once at home and once away. *Send to group and owners* posts the
+picture and writes to every owner. To play one, both owners go to the group and
+send `/warmup`: one presses *Play*, the other team's owner presses *Start*.
+It is a match with the saved Playing XI, captain, coaches and home pitch, but it
+adds no points, stats, coins, fines, injuries, club money or pitch wear. A match
+that ends without a result can be played again, and *Play again* takes a result
+back. Stats HQ lists them until the first real match starts.
+
 **Strict daily mode:** the day is the match day, and a team owes each match on
 its last day, not only one match a day. After the last day this goes on for the
 extra days. A match moved to a later day is no longer owed today. When you open
@@ -47,4 +57,4 @@ matches early. For the same reason, update the bot before turning match days on.
 
 **Pausing** a tournament does not stop its calendar. Use *Move all days*.
 
-Code: `services/match_days.py`, `services/match_day_card.py`.
+Code: `services/match_days.py`, `services/match_day_card.py`, `services/warmups.py`, `handlers/warmups.py`.

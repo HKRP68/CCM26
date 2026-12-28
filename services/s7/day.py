@@ -20,6 +20,8 @@ LONG, INK = 40, (40, 66, 116)
 def _head(image, view):
     """DAY 2 on ice, the season's mark on the night, what the day holds on the strip."""
     done = view["outcome"]
+    if view.get("warmup"):
+        return _warmup_head(image, view)
     B.shape(image, [(0, 0), (630, 0), (590, 166), (0, 166)], B.ice(630, 166, (B.SKY, B.BLUE, (0, 66, 170), (4, 30, 110)), cell=120, seed=11))
     B.bar(image, 590, 0, 602, 166, B.WHITE, slip=40)
     used = B.lean(image, 40, 136, f"DAY {view['day']}", "figure", 140, B.WHITE, width=360, texture=B.ice(460, 200, F.WHITE_ICE, cell=70, seed=4))
@@ -35,6 +37,20 @@ def _head(image, view):
     B.shape(image, [(0, 222), (W * .46, 222), (W * .44, 228), (0, 228)], B.PINK)
     B.lean(image, 38, 210, view["rounds"], "figure", 44, B.NAVY, width=420)
     B.lean(image, W - 40, 210, view["said"], "figure", 44, B.NAVY, anchor="r", width=760)
+
+
+def _warmup_head(image, view):
+    """WARM-UP MATCHES: no day and no hours, they are played before the first one."""
+    B.shape(image, [(0, 0), (770, 0), (730, 166), (0, 166)], B.ice(770, 166, (B.SKY, B.BLUE, (0, 66, 170), (4, 30, 110)), cell=120, seed=11))
+    B.bar(image, 730, 0, 742, 166, B.WHITE, slip=40)
+    B.lean(image, 40, 136, "WARM-UP", "figure", 140, B.WHITE, width=430, texture=B.ice(520, 200, F.WHITE_ICE, cell=70, seed=4))
+    B.lean(image, 500, 76, "BEFORE DAY 1", "name", 48, B.STRIP, width=210)
+    B.lean(image, 488, 132, "MATCHES", "figure", 52, B.WHITE, width=220)
+    B.mark(image, W - 34, 12, 142, anchor="r")
+    B.shape(image, [(0, 166), (W, 166), (W, 222), (0, 222)], B.STRIP)
+    B.shape(image, [(0, 222), (W * .46, 222), (W * .44, 228), (0, 228)], B.PINK)
+    B.lean(image, 38, 210, view["rounds"], "figure", 44, B.NAVY, width=640)
+    B.lean(image, W - 40, 210, view["said"], "figure", 44, B.NAVY, anchor="r", width=420)
 
 
 def _side(image, y, who, words, score, state, home, right):
@@ -254,6 +270,28 @@ def view_of(session, tour, facts):
                 opens=format_ist(day.opens_at, "%d %b, %H:%M").upper().replace(" IST", ""), closes=format_ist(day.closes_at, "%d %b, %H:%M").upper().replace(" IST", ""),
                 matches=matches, more=f"AND {len(today) - len(matches)} MORE" if len(today) > len(matches) else "",
                 star=star, notes=notes, tables=tables, foot=f"{_upper(tour.name, 'CMU SEASON 7')}  ·  ALL TIMES IST")
+
+
+def warmups(session, tour, rows, teams):
+    """JPEG bytes of the warm-up matches, or None when the tournament doesn't wear this design."""
+    if not link.enabled(tour) or not rows:
+        return None
+    from services.match_day_card import verdict
+    from services.tg_storage_service import local_assets_only
+    with local_assets_only():
+        matches = []
+        for w in rows:
+            pair, played = [], w.status == "completed"
+            for tid, runs, wickets, balls in ((w.team1_id, w.inn1_runs, w.inn1_wickets, w.inn1_balls), (w.team2_id, w.inn2_runs, w.inn2_wickets, w.inn2_balls)):
+                who = link.side(session, teams[tid].name, tournament_team_id=tid, tournament_id=tour.id) if tid in teams else None
+                score = (f"{runs}" if wickets is None or wickets >= 10 else f"{runs}/{wickets}", f"{(balls or 0) // 6}.{(balls or 0) % 6} OVERS") if played and runs is not None else None
+                state = "open" if not played or not w.winner_team_id else "won" if tid == w.winner_team_id else "lost"
+                pair.append((who, "?", score, state, None if played else tid == w.home_team_id))
+            where = teams[w.home_team_id].home_stadium if w.home_team_id in teams else ""
+            matches.append(dict(sides=pair, place=f"WARM-UP {w.no}", words=_upper(verdict(w, teams)) if played else "V", under="" if played else _upper(where), open=False))
+        view = dict(warmup=True, outcome=False, rounds="COUNT FOR NOTHING", said=f"{len(rows)} MATCH{'ES' if len(rows) != 1 else ''}", matches=matches, more="", star=None,
+                    notes=[], tables=[], foot=_upper(tour.name, "CMU SEASON 7"))
+        return B.jpeg(draw(view))
 
 
 def picture(session, tour, facts):

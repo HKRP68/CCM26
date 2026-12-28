@@ -4067,6 +4067,32 @@ class TournamentGroundJob(Base):
     done_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class TournamentWarmup(Base):
+    """A warm-up match between two of a tournament's teams (``services.warmups``).
+    Not in ``tournament_matches``, so nothing that adds up a tournament counts it."""
+    __tablename__ = "tournament_warmups"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
+    no = Column("match_no", Integer, nullable=False)
+    team1_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), nullable=False)
+    team2_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), nullable=False)
+    home_team_id = Column(Integer, nullable=True)       # one of the two
+    status = Column(String(12), default="scheduled", nullable=False)    # scheduled | live | completed
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="SET NULL"), nullable=True, index=True)
+    winner_team_id = Column(Integer, nullable=True)
+    result_text = Column(String(200), nullable=True)
+    inn1_runs = Column(Integer, nullable=True)          # of team1, which is the side that batted first once it is played
+    inn1_wickets = Column(Integer, nullable=True)
+    inn1_balls = Column(Integer, nullable=True)
+    inn2_runs = Column(Integer, nullable=True)
+    inn2_wickets = Column(Integer, nullable=True)
+    inn2_balls = Column(Integer, nullable=True)
+    post = Column("to_post", Boolean, default=False, server_default=text("false"), nullable=False)     # an admin wants it sent to the group
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)
+
+
 class TournamentCoachDraft(Base):
     """A tournament whose clubs have a purse and hire coaches (``services.club_coaches``).
     The row is there when an admin has switched it on. Money is in rupees."""

@@ -11,6 +11,7 @@ import time
 from services import cipl_card_image as league
 from services.cipl_card_image import BAT, BOWLER, INNINGS, LIVE, PLAN
 from services.s7 import brand as B, flat as F, link
+from services.warmups import look
 
 logger = logging.getLogger(__name__)
 MODE = "s7"
@@ -25,7 +26,7 @@ PICKS = {BOWLER: "PICK A BOWLER FOR OVER {}", PLAN: "PICK YOUR BOWLING PLAN", BA
 
 def applies(state):
     """A tournament match in the chat, six-ball overs, up to 20 of them."""
-    return (bool(state) and state.get("mode") == "cipl_approach" and bool(state.get("tournament_id"))
+    return (bool(state) and state.get("mode") == "cipl_approach" and bool(look(state))
             and state.get("play_mode") != "app" and state.get("ball_format", "T20") == "T20"
             and int(state.get("overs") or 20) <= league.MOST_OVERS
             and not any(state.get(key) for key in (
@@ -34,19 +35,19 @@ def applies(state):
 
 
 def wanted(state):
-    return applies(state) and link.uses(state["tournament_id"])
+    return applies(state) and link.uses(look(state))
 
 
 _sides = {}         # (tournament, team name) -> (when to read again, colour, has a logo)
 
 
 def _key(state, which):
-    return int(state["tournament_id"]), str(state.get(f"{which}_team_name") or "")
+    return int(look(state)), str(state.get(f"{which}_team_name") or "")
 
 
 def prepare(state):
     """Read the setting, and colours of sides that aren't season franchises. Blocking."""
-    if not applies(state) or not link.uses(state["tournament_id"], read=True):
+    if not applies(state) or not link.uses(look(state), read=True):
         return
     now = time.monotonic()
     stale = [key for key in {_key(state, "bat"), _key(state, "bowl")}
@@ -97,7 +98,7 @@ def _picture(state, build):
     try:
         if not wanted(state):
             return None
-        return signed({**_attributes(state, build(_colours(state))), "m": MODE, "v": VERSION, "tid": int(state["tournament_id"])})
+        return signed({**_attributes(state, build(_colours(state))), "m": MODE, "v": VERSION, "tid": int(look(state))})
     except Exception:
         logger.exception("S7 board skipped")
         return None

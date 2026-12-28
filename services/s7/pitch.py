@@ -112,6 +112,6 @@ def view_of(session, tour, fixture, ground, *, match="", conditions=None):
               + (", DAMP EARLY" if ground["damp"] else ""))]
     if sky:
         facts.append(("CONDITIONS", sky.upper()))
-    where = [B.latin(tour.name), B.latin(fixture.venue or sides[0].home_stadium or ""), "same pitch for both teams"]
+    where = [B.latin(tour.name), B.latin(getattr(fixture, "venue", None) or sides[0].home_stadium or ""), "same pitch for both teams"]
     return dict(a=a, b=b, mark=link.enabled(tour), tournament=B.latin(tour.name, "Tournament").upper(), match=match, ground=ground,
                 home=f"{B.latin(sides[0].name)} at home".upper(), facts=facts, foot="  ·  ".join(filter(None, where)))
