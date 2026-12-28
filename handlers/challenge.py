@@ -2700,7 +2700,7 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
             draft["pitch_locked"] = True
             text = _apply_pitch(draft, fixed_pitch)
             blocks = draft.pop("_pitch_card_blocks", None)
-            markup = None
+            markup = _deny_only_keyboard(draft_id) if warmup else None
         else:
             blocks, text = _pitch_prompt_blocks(draft), _pitch_prompt(draft)
             markup = _pitch_keyboard(draft_id, allow_deny=False)
@@ -3196,6 +3196,12 @@ async def challenge_league_handler(update: Update, context: ContextTypes.DEFAULT
         # Official tournament command takes precedence over the casual league command.
         tournament_league = is_tournament_command(command_name, session)
         if tournament_league is not None:
+            from handlers import warmups as warmup_matches
+            typed = getattr(context, "args", None)
+            typed = (update.effective_message.text or "").split()[1:] if typed is None else list(typed)
+            if any(warmup_matches.is_word(word) for word in typed):
+                await warmup_matches.play_handler(update, context, session, tournament_league, typed, command_name)
+                return
             await _handle_tournament_command(update, context, session, tournament_league)
             return
 

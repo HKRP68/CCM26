@@ -1,3 +1,22 @@
+## 2026-12-28: warm-ups start with the tournament command (on the branch, no pull request yet)
+
+**The user reported**: "This button is not for you. Please use your own command" on a warm-up button, and asked to start warm-ups like tournament matches, with `warmup` added to the command.
+
+**Cause**: `services/button_access.py` ties the buttons of a message to the person whose command or press made the bot send it. The prefix `wu:` was not in `SHARED_CALLBACK_PREFIXES`, so the second owner could never press Start. The tests called the handler directly and went past that guard.
+
+**Completed**
+- `services/button_access.py`: `wu:` is shared; `handlers/warmups.py` checks who owns which team.
+- `/<tournament command> warmup` as a reply to the other owner (also with @username), and `/warmup` as a reply: `play_handler` in `handlers/warmups.py`, called from `challenge_league_handler`. It finds the drawn match of these two people (`_between`), asks which one when there are more (`wu:pick`), and starts at once; the home team's person is the host. The other owner has the Deny button (`handlers/challenge.py`).
+- Texts name the command (`services/warmups.how`): posts, private messages, `/warmup`, website, help, docs, Stats HQ.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_warmups` 25 (7 new; the one for the guard fails without the fix), `test_button_access` 32, `test_match_days_website` 10, `test_stats_hub` 18, `test_stats_platform` 61, `test_stats_club` 21, `test_tournament_only_guard` 34, `test_tournament_only_launch` 7, `test_t20_championship` 34, `test_team_sheet` 43, `test_league_commands_menu` 6, `test_tournament_help` 6, `test_cross_group_schedule` 7, `test_tournament_match_delivery` 2, `test_stats_commands` 39, `test_compact_command_text` 4, `test_pitch_draft` 28, `test_home_ground` 33, `test_ciplbot_command_routing` 4, `test_tournament_watch` 15.
+
+**Known bugs**: `test_challenge_league_commands` 1 and `test_bot_menu_commands` 1, both on the list of older failures.
+
+**Pending**: merge and deploy of the main bot (Stats HQ only for a changed sentence).
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
 ## 2026-12-28: a channel for the tournament's pictures and news (pull request #721, merged into `main` as `4031115`)
 
 **The user reported** the note "No tournament group is set. The daily pictures have nowhere to go" and said "It should be channel". Until now only `/tsetchat` inside a group could set the place, and a bot gets no commands in a channel.

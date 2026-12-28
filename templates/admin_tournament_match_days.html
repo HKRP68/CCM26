@@ -50,7 +50,7 @@
       {% if warm.fresh %}{{ start_form('warmup_draw', 'Draw all warm-up matches again?') }}<span class="md-label">Other pairs</span><button class="action-btn" type="submit">Draw again</button></form>{% endif %}
       {{ start_form('warmup_clear', 'Remove all warm-up matches and their results?') }}<span class="md-label">No more warm-ups</span><button class="action-btn danger-btn" type="submit">Remove all</button></form>
     </div>
-    <p class="md-small">To play one, both owners go to the group and send /warmup.</p>
+    <p class="md-small">To play one, an owner replies to the other owner in the group with {{ warm.how|safe }}.</p>
     {% elif warm.count > 1 %}
     {{ start_form('warmup_draw') }}<button class="action-btn accent-btn" type="submit">Draw {{ (warm.count + 1) // 2 }} warm-up matches</button></form>
     {% else %}<p>Add the teams first.</p>{% endif %}

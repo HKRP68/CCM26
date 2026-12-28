@@ -45,8 +45,9 @@ does the same.
 **Warm-up matches** (website, Match days, "Warm-up matches"; match days can be
 off): *Draw* gives every team one friendly; with an odd number of teams one team
 plays twice, once at home and once away. *Send to group and owners* posts the
-picture and writes to every owner. To play one, both owners go to the group and
-send `/warmup`: one presses *Play*, the other team's owner presses *Start*.
+picture and writes to every owner. To play one, an owner replies to the other
+owner in the group with the tournament's command and the word `warmup`, just as a
+tournament match is started. `/warmup` lists them, with buttons that do the same.
 It is a match with the saved Playing XI, captain, coaches and home pitch, but it
 adds no points, stats, coins, fines, injuries, club money or pitch wear. A match
 that ends without a result can be played again, and *Play again* takes a result

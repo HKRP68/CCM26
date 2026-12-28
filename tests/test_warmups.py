@@ -232,7 +232,7 @@ def test_the_group_and_every_owner_are_told_once(ground):
     ground.tour.status = "active"
     ground.db.commit()
     post, = [p for p in watch.tick(ground.db, ground.tour) if p.kind == "warmups"]
-    assert post.chat_id == GROUP and "/warmup" in post.text and dict(post.dms).keys() == {ground.owner, ground.rival}
+    assert post.chat_id == GROUP and "reply to the other owner" in post.text and dict(post.dms).keys() == {ground.owner, ground.rival}
     assert "at home 🏠" in dict(post.dms)[ground.owner] and "away ✈️" in dict(post.dms)[ground.rival]
     assert not U.posts(ground.db, ground.tour)
 
@@ -251,6 +251,85 @@ def test_stats_hq_shows_them_until_the_tournament_begins(ground):
     assert "Alpha 🏠 vs Bravo ✈️" in U.words(ground.db, ground.tour)
     ground.db.query(TournamentMatch).first().status = "live"
     assert U.listing(ground.db, ground.tour) == []
+
+
+# ── The tournament's command with the word warmup ────────────────────
+
+@pytest.fixture
+def typed(ground, monkeypatch):
+    """Send a command in the group as a reply to somebody, through the handler that takes every league command."""
+    from models import ChallengeLeague
+    ground.db.get(ChallengeLeague, ground.tour.league_id).tournament_command = "s7play"
+    ground.db.commit()
+    monkeypatch.setattr(cipl_play, "get_session", database.get_session)
+    person = lambda tg: tg and N(id=tg, first_name="Someone", username=None, last_name=None, is_bot=False)
+
+    def send(who, text, to=None, chat="supergroup", handler=None):
+        message = N(text=text, chat_id=GROUP, message_id=5, entities=[], reply_to_message=to and N(from_user=person(to)), reply_text=AsyncMock())
+        update = N(message=message, effective_message=message, effective_user=person(who), effective_chat=N(id=GROUP if chat != "private" else who, type=chat), callback_query=None)
+        ground.ctx.args = None if handler is None else text.split()[1:]
+        ground.ctx.application = None
+        asyncio.run((handler or challenge.challenge_league_handler)(update, ground.ctx))
+        ground.db.expire_all()
+        ground.answer = message.reply_text
+        return next((v for v in ground.ctx.bot_data.values() if isinstance(v, dict) and v.get("warmup")), None)
+    ground.send = send
+    return ground
+
+
+@pytest.mark.parametrize("words", ["warmup", "WARM-UP", "warmups"])
+def test_the_tournament_command_with_the_word_starts_it(typed, words):
+    draft = typed.send(typed.rival, f"/s7play {words}", typed.owner)
+    assert draft and draft["host_tg_id"] == typed.owner and draft["target_tg_id"] == typed.rival        # the home team is the host, whoever sent it
+    assert draft["warmup"]["no"] == 1 and draft["host_team"] == "Alpha" and "cl_denymatch_" in str(typed.ctx.bot.mock_calls)
+
+
+def test_warmup_as_a_reply_starts_it_too(typed):
+    assert typed.send(typed.owner, "/warmup", typed.rival, handler=H.warmup_handler)["warmup"]["no"] == 1
+
+
+def test_why_the_command_did_not_start_it(typed):
+    third = typed.case.owners["Charlie"].telegram_id
+    for who, to, words in ((typed.owner, None, "Reply to the other team's owner with /s7play warmup"), (typed.owner, typed.owner, "yourself"), (typed.owner, 99999, "/debut")):
+        assert typed.send(who, "/s7play warmup", to) is None and words in typed.answer.await_args.args[0], words
+    typed.db.query(TournamentTeam).filter_by(tournament_id=typed.tour.id, name="Charlie").one().owner_tg_id = third
+    typed.tour.enforce_team_owner = True
+    typed.db.commit()
+    assert typed.send(typed.owner, "/s7play warmup", third) is None
+    said = typed.answer.await_args.args[0]
+    assert "no warm-up match left" in said and "Alpha 🏠 vs Bravo" in said
+    U.clear(typed.db, typed.tour)
+    typed.db.commit()
+    assert typed.send(typed.owner, "/s7play warmup", typed.rival) is None and "No warm-up matches yet" in typed.answer.await_args.args[0]
+
+
+def test_two_matches_for_the_same_two_people(typed):
+    """One of them co-owns another team. The sender chooses."""
+    charlie = typed.db.query(TournamentTeam).filter_by(tournament_id=typed.tour.id, name="Charlie").one()
+    charlie.owner_tg_id = typed.rival
+    typed.db.add(W(tournament_id=typed.tour.id, no=2, team1_id=charlie.id, team2_id=typed.teams[0].id, home_team_id=charlie.id, status="scheduled"))
+    typed.db.commit()
+    assert typed.send(typed.owner, "/s7play warmup", typed.rival) is None
+    one, two = (row[0].callback_data for row in typed.answer.await_args.kwargs["reply_markup"].inline_keyboard)
+    asyncio.run(H.warmup_callback(typed.press(typed.rival, two), typed.ctx))
+    assert "chooses" in typed.said() and not typed.ctx.bot_data
+    asyncio.run(H.warmup_callback(typed.press(typed.owner, two), typed.ctx))
+    draft = next(v for v in typed.ctx.bot_data.values() if isinstance(v, dict) and v.get("warmup"))
+    assert draft["host_team"] == "Charlie" and draft["host_tg_id"] == typed.rival
+
+
+def test_the_other_owner_may_press_the_buttons(ground):
+    """The guard that keeps people off each other's buttons lets these through: both owners press them."""
+    from services import button_access as access
+    from telegram.ext import ApplicationHandlerStop
+    for data in ("wu:ask:1", "wu:go:1:5", "wu:pick:1:5:6"):
+        access.register_button_owner(GROUP, 1, ground.owner)
+        update = ground.press(ground.rival, data)
+        update.callback_query.message.chat = N(id=GROUP)
+        try:
+            asyncio.run(access.button_access_guard(update, ground.ctx))
+        except ApplicationHandlerStop:
+            pytest.fail(f"{data} is blocked")
 
 
 def test_the_command(ground):

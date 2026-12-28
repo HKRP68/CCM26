@@ -7,7 +7,7 @@ that way they are in a table of their own, and the match itself isn't marked as 
 tournament match, so nothing that adds up the tournament ever sees one.
 
 An admin draws them on the website (Match days). With an odd number of teams one
-team plays twice. Either owner starts one with /warmup (``handlers.warmups``).
+team plays twice. They are started like a tournament match, with the word warmup after the command (``handlers.warmups``).
 """
 from datetime import datetime
 from html import escape
@@ -228,6 +228,13 @@ def picture(session, tour):
     return day.warmups(session, tour, rows(session, tour.id), teams_of(session, tour.id))
 
 
+def how(session, tour):
+    """What to send as a reply to the other owner."""
+    from services.tournament_service import start_command
+    command = start_command(session, tour)
+    return f"<code>/{command} warmup</code>" if command else "<code>/warmup</code>"
+
+
 def ask_to_post(session, tour):
     """The bot posts them in the group and writes to the owners within two minutes. Caller commits."""
     if not tour.news_chat:
@@ -242,7 +249,7 @@ def posts(session, tour):
         return []
     from services.tournament_service import team_member_ids
     from services.tournament_watch import Post
-    teams, mine = teams_of(session, tour.id), {}
+    teams, mine, play = teams_of(session, tour.id), {}, how(session, tour)
     for w in rows(session, tour.id):
         w.post = False
         for own, other in ((w.team1_id, w.team2_id), (w.team2_id, w.team1_id)):
@@ -250,14 +257,14 @@ def posts(session, tour):
                 for person in team_member_ids(teams[own]):
                     mine.setdefault(person, []).append(f"<b>{escape(teams[own].name)}</b> v {escape(teams[other].name)}, {'at home 🏠' if own == w.home_team_id else 'away ✈️'}")
     dms = [(person, "🔥 <b>Your warm-up match" + ("es" if len(own) > 1 else "") + f"</b> · {escape(tour.name or '')}\n" + "\n".join(own)
-            + f"\n\nSend /warmup in the tournament group when both of you are there.\n<i>{RULES}</i>") for person, own in mine.items()]
+            + f"\n\nIn the tournament group, reply to the other owner with {play}.\n<i>{RULES}</i>") for person, own in mine.items()]
     try:
         drawn = picture(session, tour)
     except Exception:
         logger.exception("The warm-up picture failed for tournament %s", tour.id)
         drawn = None
-    how = "Both owners there? Send /warmup and press your match."
-    text = f"🔥 <b>Warm-up matches</b> · {escape(tour.name or 'Tournament')}\n{how}\n<i>{RULES}</i>" if drawn else f"{words(session, tour)}\n\n{how}"
+    words_ = f"To play: in the group, reply to the other owner with {play}."
+    text = f"🔥 <b>Warm-up matches</b> · {escape(tour.name or 'Tournament')}\n{words_}\n<i>{RULES}</i>" if drawn else f"{words(session, tour)}\n\n{words_}"
     return [Post(chat_id=tour.news_chat, text=text, photo=drawn, dms=dms, kind="warmups")]
 
 
@@ -267,7 +274,7 @@ def website(session, tour):
         return None
     found = rows(session, tour.id)
     return dict(rows=found, count=sum(1 for t in teams_of(session, tour.id).values() if t.challenge_team_id), waiting=any(w.post for w in found),
-                fresh=all(w.status == "scheduled" for w in found), begun=begun(session, tour.id))
+                fresh=all(w.status == "scheduled" for w in found), begun=begun(session, tour.id), how=how(session, tour))
 
 
 def is_warmup(session, match_id):
