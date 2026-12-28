@@ -1,4 +1,4 @@
-## Save Team Management asked to log in again (fixed on the branch, not in `main` yet)
+## Save Team Management asked to log in again (pull request 711, merged into `main`)
 
 **Completed:** the form "Save Team Management" on the tournament page had no `csrf_token`, so the website refused every save, ended the login and showed the login page. Token added in `templates/admin_tournament_detail.html`. It was the only POST form of all templates without one.
 
@@ -8,9 +8,9 @@
 
 **Guide:** a picture of how to run both drafts was made for the owner (not in the repo).
 
-**Pending:** the owner's word for a pull request. Asked and not answered: equal home matches in the 1.5 round-robin (`services/partial_round_robin.py`; with 15 teams and 22 games each, home matches now go from 8 to 14, 11 each is possible).
+**Pending:** the owner deploys the website. Asked and not answered: equal home matches in the 1.5 round-robin (`services/partial_round_robin.py`; with 15 teams and 22 games each, home matches now go from 8 to 14, 11 each is possible).
 
-**Exact next step:** open the pull request when the owner says so.
+**Exact next step:** nothing to build until the owner answers about the home matches.
 
 ## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (pull request #710, merged into `main` as `8ca3f87`)
 
