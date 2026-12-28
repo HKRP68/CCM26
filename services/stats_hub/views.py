@@ -1,8 +1,8 @@
 """What each Mini App screen shows, as plain JSON.
 
 Every function here takes a session and returns facts that are safe to publish:
-names, scores and figures. User ids, chat ids, roster ids of private squads and
-unreleased fixtures are left out at the source, not filtered later.
+names, scores and figures. User ids, chat ids and roster ids of private squads
+are left out at the source, not filtered later.
 """
 from collections import defaultdict
 import logging
@@ -662,9 +662,8 @@ def match(session, tour, fixture_id):
         if fx is None or fx.tournament_id != tour.id:
             return None
         from services import league_schedule_service as schedule
-        if not schedule.split_open_round(session, tour.id, [fx])[0]:
-            return None
-        head = dict(tw._fixture(fx, {}, None), t1=_side(book.teams.get(fx.team1_id), fx.slot1_label),
+        locked = not schedule.split_open_round(session, tour.id, [fx])[0]
+        head = dict(tw._fixture(fx, {}, None, locked), t1=_side(book.teams.get(fx.team1_id), fx.slot1_label),
                     t2=_side(book.teams.get(fx.team2_id), fx.slot2_label))
         for key in ("team1", "team2", "slot1_label", "slot2_label"):
             head.pop(key, None)

@@ -103,9 +103,9 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
             "any two entered players can start /lptour."))
         return blocks
     from services import league_schedule_service
-    fixtures, locked, progress = league_schedule_service.split_open_round(
-        session, tour.id, fixtures)
-    banner = league_schedule_service.round_banner(progress, locked, tour)
+    fixtures, waiting, progress = league_schedule_service.with_locked(session, tour.id, fixtures)
+    locked = {id(fx) for fx in waiting}
+    banner = league_schedule_service.round_banner(progress, len(waiting), tour)
     if banner:
         blocks.append(R.paragraph(["🔵 ", R.bold(banner)]))
 
@@ -125,6 +125,8 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
             state = ["✅ ", R.italic(fx.result_text or "done")]
         elif fx.status == "live":
             state = ["🔴 ", R.bold("in progress")]
+        elif id(fx) in locked:
+            state = ["🔒 ", R.italic(league_schedule_service.opening_words(fx))]
         else:
             state = ["⚪ ", R.italic("to play")]
             if (getattr(fx, "venue", None) or "").strip():
@@ -137,7 +139,7 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
     header = [R.cell(R.bold("#"), header=True, align="center"),
               R.cell(R.bold("MATCH"), header=True),
               R.cell(R.bold("STATE"), header=True)]
-    my_rows = [row(fx) for fx in fixtures
+    my_rows = [row(fx) for fx in fixtures + waiting
                if mine and fx.status != "completed"
                and mine in (fx.team1_id, fx.team2_id)][:8]
     if my_rows:
@@ -152,6 +154,9 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
         if all_rows[limit:]:
             blocks.append(R.details(R.bold(f"More {label} matches"),
                 [R.table([header] + all_rows[limit:], bordered=True, striped=True, compact=True)]))
+    if waiting:
+        blocks.append(R.details(R.bold(f"🔒 Still to open · {len(waiting)} {'match' if len(waiting) == 1 else 'matches'}"),
+            [R.table([header] + [row(fx) for fx in waiting], bordered=True, striped=True, compact=True)]))
     return blocks
 
 

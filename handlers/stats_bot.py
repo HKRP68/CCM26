@@ -144,16 +144,23 @@ def table_card(session, tour, _arg=""):
     return card
 
 
+def _opens(f):
+    from datetime import datetime
+    from utils.tournament_time import format_ist
+    return "opens " + format_ist(datetime.fromisoformat(f["opens_at"][:-1]), "%d %b, %H:%M") if f["opens_at"] else "not open yet"
+
+
 def fixtures_card(session, tour, _arg=""):
     from services.stats_hub import views
     left = [f for f in views.overview(session, tour)["fixtures"] if f["status"] != "completed"]
+    left.sort(key=lambda f: f["locked"])            # what can be played now comes first
     card = Card(f"{tour.name}: still to play", f"/t/{tour.id}/matches/upcoming")
     if not left:
         return card.text("Every scheduled match has a result.")
-    card.draw(["#", "MATCH", "STATE"], [[f"M{f['match_no'] or n}", f"{_side(f, 1)} vs {_side(f, 2)}", "Live now" if f["status"] == "live" else " · ".join(filter(None, [
+    card.draw(["#", "MATCH", "STATE"], [[f"M{f['match_no'] or n}", f"{_side(f, 1)} vs {_side(f, 2)}", "Live now" if f["status"] == "live" else "🔒 " + _opens(f) if f["locked"] else " · ".join(filter(None, [
         f["match_id"] and f"Game #{f['match_id']}", f["stage_label"] if f["stage"] != "league" else None, f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch"])) or "To be played"] for n, f in enumerate(left[:10], 1)])
     for f in left[:8]:
-        where = ", ".join(filter(None, [f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch", f["day_night"]]))
+        where = ", ".join(filter(None, [f["locked"] and "🔒 " + _opens(f), f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch", f["day_night"]]))
         name = f"Match {f['match_no']}" if f["stage"] == "league" else f["stage_label"]
         card.text(f"{name}{', Game #' + str(f['match_id']) if f['match_id'] else ''}{' (live now)' if f['status'] == 'live' else ''}: {_side(f, 1)} v {_side(f, 2)}" + (f"\n{where}" if where else ""))
     if len(left) > 8:

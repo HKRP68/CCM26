@@ -28,6 +28,12 @@ goes to the admins with buttons. The bot never simulates a match by itself.
 gets the day's fixtures and results in that design (`services/s7/day.py`), with
 the franchise logos and colours. Every other tournament gets the plain dark card.
 
+In the morning picture a house marks the home team and a plane the away team
+(🏠 and ✈️ where the day is sent as text). A match without a home team has none.
+
+**Matches of later days** are listed everywhere with a lock and the time they
+open. They can be seen, not played.
+
 **Strict daily mode:** the day is the match day, and a team owes each match on
 its last day, not only one match a day. After the last day this goes on for the
 extra days. A match moved to a later day is no longer owed today. When you open

@@ -37,8 +37,8 @@ def _head(image, view):
     B.lean(image, W - 40, 210, view["said"], "figure", 44, B.NAVY, anchor="r", width=760)
 
 
-def _side(image, y, who, words, score, state, right):
-    """One side of a match on its own ice. ``state``: won, lost or open."""
+def _side(image, y, who, words, score, state, home, right):
+    """One side of a match on its own ice. ``state``: won, lost or open. ``home``: at home, away or None."""
     tall, inner = MATCH - 8, W / 2 - HALF
     x0, x1 = (EDGE - 14, inner) if not right else (W - inner, W - EDGE - 12)
     wide = int(x1 - x0) + SLIP
@@ -63,6 +63,9 @@ def _side(image, y, who, words, score, state, right):
         if overs:
             used = max(used, B.lean(image, spot - (0 if right else 8), y + 95, overs, "name", 28, ink, anchor=side))
         room -= used + 14
+    if home is not None:
+        B.ground_mark(image, x0 + 52 if right else x1 - 26, y + tall / 2, home)
+        room -= 46 if right else 58
     town, name = who.lines
     if town:
         B.lean(image, at + (0 if right else 8), y + 38, town, "name", 33, ink, width=room, anchor=anchor, floor=.5)
@@ -70,8 +73,8 @@ def _side(image, y, who, words, score, state, right):
 
 
 def _match(image, y, m):
-    for right, (who, words, score, state) in enumerate(m["sides"]):
-        _side(image, y, who, words, score, state, bool(right))
+    for right, (who, words, score, state, home) in enumerate(m["sides"]):
+        _side(image, y, who, words, score, state, home, bool(right))
     tall, middle = MATCH - 8, W / 2
     B.bar(image, middle - HALF - 5, y, middle + HALF - 21, y + tall, B.FROST, slip=SLIP)
     B.lean(image, middle + 9, y + 32, m["place"], "name", 29, B.BLUE, anchor="m", width=220)
@@ -143,6 +146,14 @@ def _table(image, y, title, rows):
     return y + 12
 
 
+def _legend(image, y):
+    """What the two marks beside the names are, at the ends of the last line."""
+    B.ground_mark(image, 44, y + FOOT / 2, True, 36)
+    B.lean(image, 72, y + 45, "HOME", "name", 34, B.NAVY)
+    B.ground_mark(image, W - 44, y + FOOT / 2, False, 36)
+    B.lean(image, W - 74, y + 45, "AWAY", "name", 34, B.NAVY, anchor="r")
+
+
 def draw(view):
     height = (HEAD + len(view["matches"]) * MATCH + (LONG if view["more"] else 0) + 6 + (STAR if view["star"] else 0)
               + sum(TITLE + LINE * len(rows) + 12 for _t, rows in (*view["notes"], *view["tables"])) + FOOT)
@@ -164,6 +175,8 @@ def draw(view):
     for title, rows in view["tables"]:
         y = _table(image, y, title, rows)
     F.white(image, height - FOOT, FOOT, view["foot"])
+    if any(side[-1] is not None for m in view["matches"] for side in m["sides"]):
+        _legend(image, height - FOOT)
     return image
 
 
@@ -204,7 +217,8 @@ def view_of(session, tour, facts):
                 (a, fx.team1_id, fx.slot1_label, fx.inn1_runs, fx.inn1_wickets, fx.inn1_balls),
                 (b, fx.team2_id, fx.slot2_label, fx.inn2_runs, fx.inn2_wickets, fx.inn2_balls)):
             state = "open" if not played or not fx.winner_team_id else "won" if tid == fx.winner_team_id else "lost"
-            pair.append((who, _upper(words, "TO BE DECIDED"), score(runs, wickets, balls) if played else None, state))
+            pair.append((who, _upper(words, "TO BE DECIDED"), score(runs, wickets, balls) if played else None, state,
+                         tid == fx.home_team_id if fx.home_team_id and not done else None))
         label = STAGE_LABEL.get(fx.stage, "Playoff") if _is_playoff(fx) else f"Round {fx.round_no}" if fx.round_no else ""
         place = "  ·  ".join(filter(None, (f"MATCH {fx.match_no}" if fx.match_no else "", _upper(label))))
         if played:

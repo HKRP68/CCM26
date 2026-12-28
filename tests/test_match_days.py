@@ -170,6 +170,50 @@ class LockTests(Base):
         self.assertEqual((len(shown), locked), (16, 12))
         self.assertIn("Day 2 of 4 · Rounds 3–4 · 0/8 played", self.lss.round_banner(progress, locked, self.tour))
 
+    def test_everybody_sees_what_comes_but_cannot_play_it(self):
+        from services import cl_tournament_rich as rich, cl_tournament_view as view, tournament_webapp
+        from services.stats_hub import views
+        self.turn_on()
+        alpha, s, tour = self.teams["Alpha"], self.session, self.tour
+        first = next(f for f in self.day(1) if alpha.id in (f.team1_id, f.team2_id))
+        opens = self.lss.opening_words(first)
+        self.assertRegex(opens, r"^opens \d\d \w\w\w, \d\d:\d\d IST$")
+        everything, mine = view.render_fixtures(s, tour), view.render_team_schedule(s, tour, alpha)
+        self.assertEqual((everything.count("🔒"), mine.count(f"· {opens}")), (29, 2))       # 28 and their title
+        self.assertIn("Still to open</b> · 28 matches", everything)
+        self.assertIn("(7 to play)", mine)
+        self.assertIn(opens, str(rich.fixtures_blocks(s, tour)))
+        self.assertIn(opens, str(rich.team_schedule_blocks(s, tour, alpha)))
+        self.assertNotIn("Nothing to play this round", str(rich.team_schedule_blocks(s, tour, alpha)))
+        data = tournament_webapp.tournament_payload(s, tour)
+        self.assertEqual((len(data["fixtures"]), {f["locked"] for f in data["fixtures"]}, data["next_fixture_id"]), (28, {True}, None))
+        self.assertEqual(data["fixtures"][0]["opens_at"], self.start.isoformat() + "Z")
+        self.assertTrue(views.match(s, tour, first.id)["head"]["locked"])
+        from handlers import stats_bot
+        self.assertIn(f"🔒 {opens}", str(vars(stats_bot.fixtures_card(s, tour))))
+        self.assertFalse(self.lss.fixture_in_open_round(s, first))
+        self.assertIsNone(self.lss.reserve_fixture(s, tour.id, first.team1_id, first.team2_id))
+        self.go_to(2)
+        data = tournament_webapp.tournament_payload(s, tour)
+        self.assertEqual(sum(f["locked"] for f in data["fixtures"]), 12)
+        self.assertEqual(view.render_team_schedule(s, tour, alpha).count("🔒"), 4)           # 3 and what it means
+
+    def test_the_morning_post_says_who_is_at_home(self):
+        from services import match_day_card
+        from services.s7 import day as season7
+        rows = self.turn_on()
+        fx = self.day(1)[0]
+        self.assertIn(fx.home_team_id, (fx.team1_id, fx.team2_id))
+        text = self.md.opening_post(self.session, self.tour, rows[0], self.now, picture=False).text
+        self.assertEqual((text.count("🏠"), text.count("✈️")), (8, 8))
+        marks = lambda kind: [side[-1] for side in season7.view_of(self.session, self.tour, match_day_card.facts(self.session, self.tour, rows[0], kind))["matches"][0]["sides"]]
+        self.assertEqual(marks("open"), [fx.team1_id == fx.home_team_id, fx.team2_id == fx.home_team_id])
+        self.assertEqual(marks("close"), [None, None])                      # the results have scores there
+        fx.home_team_id = None
+        self.session.commit()
+        self.assertEqual(marks("open"), [None, None])
+        self.assertTrue(match_day_card.render(self.session, self.tour, rows[0], "open").startswith(b"\x89PNG"))
+
     def test_moving_a_match_moves_its_lock(self):
         rows = self.turn_on()
         self.go_to(1)

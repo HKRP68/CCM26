@@ -12,16 +12,6 @@ W, EDGE = F.W, F.EDGE
 HEAD, TOSS, ROW, TITLE, OPTION, FOOT = 408, 74, 66, 62, 58, 66
 ROLES = {"Batsman": "BAT", "Wicket Keeper": "WK", "All-rounder": "AR", "Bowler": "BOWL"}
 INK, FAINT = B.NAVY, (62, 90, 142)
-#: a plane flying up, on a grid 100 wide and high
-_PLANE = [(50, 0), (57, 12), (57, 36), (98, 62), (98, 73), (57, 60), (57, 82), (70, 92), (70, 99), (50, 94), (30, 99), (30, 92), (43, 82), (43, 60), (2, 73), (2, 62), (43, 36), (43, 12)]
-
-
-def _plane(image, x, y, size, fill):
-    """Leaning like the lettering. ``x``, ``y``: its middle."""
-    turn = lambda px, py: ((px - 50) * .82 - (py - 50) * .57, (px - 50) * .57 + (py - 50) * .82)
-    B.shape(image, [(x + a * size / 100, y + b * size / 100) for a, b in (turn(*p) for p in _PLANE)], fill)
-
-
 def _man(image, x0, x1, y, tall, side, p, number=None):
     """One player: place in the order, name, marks, role and overall."""
     slip, lit = 14, number is not None
@@ -44,7 +34,7 @@ def _man(image, x0, x1, y, tall, side, p, number=None):
         B.lean(image, at + 20, base - 2, "C", "figure", 31, B.WHITE, anchor="m")
         at += 50
     if p["overseas"]:
-        _plane(image, at + 13, y + (tall - 7) / 2, 27, B.BLUE if lit else B.STRIP)
+        B.plane(image, at + 13, y + (tall - 7) / 2, 27, B.BLUE if lit else B.STRIP)
 
 
 def draw(view):

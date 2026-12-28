@@ -188,6 +188,30 @@ def snowflake(image, x, y, size, fill=WHITE, alpha=255):
 
 # ── Ice ──────────────────────────────────────────────────────────────
 
+#: Drawn on a grid 100 wide and high: a plane flying up, and a house, with its door left open.
+_PLANE = [(50, 0), (57, 12), (57, 36), (98, 62), (98, 73), (57, 60), (57, 82), (70, 92), (70, 99), (50, 94), (30, 99), (30, 92), (43, 82), (43, 60), (2, 73), (2, 62), (43, 36), (43, 12)]
+_HOUSE = [(50, 4), (98, 50), (84, 50), (84, 96), (60, 96), (60, 64), (40, 64), (40, 96), (16, 96), (16, 50), (2, 50)]
+
+
+def plane(image, x, y, size, fill):
+    """Leaning like the lettering. ``x``, ``y``: its middle."""
+    turn = lambda px, py: ((px - 50) * .82 - (py - 50) * .57, (px - 50) * .57 + (py - 50) * .82)
+    shape(image, [(x + a * size / 100, y + b * size / 100) for a, b in (turn(*p) for p in _PLANE)], fill)
+
+
+def house(image, x, y, size, fill):
+    shape(image, [(x + (px - 50) * size / 100, y + (py - 50) * size / 100) for px, py in _HOUSE], fill)
+
+
+def ground_mark(image, x, y, home, size=44):
+    """Who plays at home (a house on white) and who travels (a plane on navy). ``x``, ``y``: its middle."""
+    half, slip = size / 2, size * .16
+    edge = lambda more, fill: bar(image, x - half - slip / 2 - more, y - half - more, x + half - slip / 2 + more, y + half + more, fill, slip=slip)
+    edge(3, NAVY if home else WHITE)
+    edge(0, WHITE if home else NAVY)
+    (house if home else plane)(image, x, y, size * (.66 if home else .74), NAVY if home else WHITE)
+
+
 def _ramp(stops, t):
     t = max(0, min(.9999, t)) * (len(stops) - 1)
     return mix(stops[int(t)], stops[int(t) + 1], t - int(t))

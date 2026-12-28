@@ -269,8 +269,11 @@
     const side = (t, label) => t && t.id ? t : { id: null, name: label || (t && t.name) || "To be decided", short: "TBD" };
     return { id: f.id, match_id: f.match_id, no: f.match_no, round: f.round_no, stage: f.stage, stage_label: f.stage_label, status: f.status, date: f.completed_at,
       t1: side(f.t1 || f.team1, f.slot1_label), t2: side(f.t2 || f.team2, f.slot2_label), s1: parse(f.score1), s2: parse(f.score2), winner: f.winner_team_id,
-      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id, simulated: f.simulated };
+      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id, simulated: f.simulated, locked: f.locked, opens: f.opens_at };
   }
+  /* What is still to play: matches that can be played now, then those that open later. */
+  const toPlay = (list, id) => { const left = list.map(fixture).filter((f) => f.status !== "completed" && (!id || f.t1.id === id || f.t2.id === id)); return [...left.filter((f) => !f.locked), ...left.filter((f) => f.locked)]; };
+  const opening = (f) => f.opens ? `Opens ${new Date(f.opens).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "Not open yet";
   function matchRow(raw, live) {
     const f = fixture(raw), running = live && live.find((m) => m.fixture === f.id);
     const line = (t, score) => h("span", { class: "m-side" + (f.winner && f.winner === t.id ? " won" : ""), style: { "--c": t.colour || "transparent" } }, crest(t, "s"), h("span", { class: "m-name" }, t.name),
@@ -281,7 +284,7 @@
         h("span", { class: "m-where" }, f.venue)),
       line(f.t1, f.s1), line(f.t2, f.s2),
       h("span", { class: "m-result" }, (running && running.id || f.match_id) ? h("span", { class: "fixture-game-id" }, `Game #${running && running.id || f.match_id} · `) : null,
-        f.status === "completed" ? f.result || "Completed" : running ? chase(running) : [f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ") || "Not played yet"));
+        f.status === "completed" ? f.result || "Completed" : running ? chase(running) : f.locked ? [icon("lock"), " ", opening(f)] : [f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ") || "Not played yet"));
   }
   const overs = (balls, per) => `${Math.floor((balls || 0) / (per || 6))}.${(balls || 0) % (per || 6)}`;
   const chase = (m) => m.target ? `${m.batting_team} need ${Math.max(0, m.target - m.runs)} from ${Math.max(0, m.overs * (m.balls_per_over || 6) - m.balls)} balls` : `Run rate ${m.run_rate == null ? DASH : m.run_rate.toFixed(2)}`;
@@ -306,5 +309,5 @@
   const asTable = (columns, rows) => h("details", { class: "as-table" }, h("summary", null, "Show as a table"), grid(columns, rows));
 
   Object.assign(HQ, { h, s, icon, DASH, show, signed, plural, when, ordinal, best, get, ahead, cached, store, link, T, crest, avatar, picture, inkOn, plates, boardRow, boardHead,
-    section, more, empty, note, segments, choice, select, person, personLine, form, short, parse, fixture, matchRow, overs, chase, liveBoard, grid, asTable, initials, teams: {}, route: {} });
+    section, more, empty, note, segments, choice, select, person, personLine, form, short, parse, fixture, toPlay, opening, matchRow, overs, chase, liveBoard, grid, asTable, initials, teams: {}, route: {} });
 })();

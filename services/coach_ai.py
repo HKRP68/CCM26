@@ -7,8 +7,9 @@ time, each club takes the better coach that helps it most for the money:
 - need: a Spin Coach is worth more to a club with three spinners than to one
   with none (``worth``, from the eleven that would play), and coaches on the
   owner's own list come first;
-- purse: what is left has to pay the match fees of the season, together with
-  what tickets, TV and the sponsor are expected to bring.
+- purse: what every club starts the season with, or what is left when that is
+  switched off, has to pay the match fees of the season, together with what
+  tickets, TV and the sponsor are expected to bring.
 
 The whole run is one entry of the draft's log, so "Take back the last pick"
 takes all of it back.
@@ -82,7 +83,7 @@ def _season(db, w):
 
 def _clubs(db, w, needs):
     """What the plan knows of each club that misses a kind."""
-    out, season = {}, _season(db, w)
+    out, season, same = {}, _season(db, w), w.draft.season_purse if not w.draft.season_at else None
     for i, club in w.clubs.items():
         have = {s.kind for s in club.staff}
         missing = [k for k in KINDS if k not in have]
@@ -92,7 +93,7 @@ def _clubs(db, w, needs):
         gate = C.crowd(sum(club.form[-5:]), club.ticket, seats=club.seats) * club.ticket
         income = home * gate + games * (C.TV + (club.sponsor["match"] if club.sponsor else 0))
         out[i] = SimpleNamespace(purse=club.purse, missing=missing, worth=needs.get(i) or worth(*USUAL), wishes=C.wishes(club.team), home=home,
-                                 spare=club.purse + income - sum(s.owed for s in club.staff) - home * sum(s.fee for s in club.staff))
+                                 same=bool(same), spare=(same or club.purse) + income - sum(s.owed for s in club.staff) - home * sum(s.fee for s in club.staff))
     return out
 
 
@@ -111,7 +112,7 @@ def _over(club, staff):
 
 def _lasts(club, staff):
     """Does the money last for the season with these?"""
-    return sum(c.price + club.home * c.fee for c in staff.values()) <= club.spare
+    return sum((0 if club.same else c.price) + club.home * c.fee for c in staff.values()) <= club.spare
 
 
 def plan(clubs, coaches, order=()):
@@ -194,6 +195,8 @@ def run(tour, rng=random, *, by=None):
             c.set(status="paused")
         if c.w.bid is not None:         # whoever offers the most has him
             C._award(c, now)
+        if c.w.draft.season_at and not c.begun_season():      # the draft goes on, so with the money of the draft
+            c.set(season_at=None)
         w = c.w
         clubs = _clubs(c.db, w, needs)
         if not clubs:

@@ -462,6 +462,18 @@ def _migrate_tournament_prize_corrections():
                 "(honour_id, revision, recipient_tg_id)")
 
 
+def _same_purse_for_every_club():
+    """Tournaments whose clubs hired coaches before every club had the same purse for the season: all of them
+    get it now, unless they have begun to play. Safe to run again."""
+    from datetime import datetime
+    now = datetime.utcnow().isoformat(" ")
+    drafts, begun = "tournament_coach_drafts", "SELECT tournament_id FROM tournament_matches WHERE status IN ('live', 'completed')"
+    _run_isolated([
+        f"UPDATE {drafts} SET season_purse = 5000000 WHERE season_purse IS NULL AND (status <> 'done' OR tournament_id NOT IN ({begun}))",
+        f"UPDATE {drafts} SET season_at = '{now}' WHERE season_at IS NULL AND season_purse > 0 AND status = 'done' AND tournament_id NOT IN ({begun})",
+    ])
+
+
 def _seed_competition_templates():
     """Idempotent seed for default competition templates. Only inserts ones
     that don't already exist (by name). Admin can edit or delete these."""
@@ -1078,6 +1090,9 @@ def _migrate_add_columns():
     _try_add("tournament_teams", "coach_wishes_json", "TEXT")
     _try_add("tournament_coach_drafts", "counter_seconds", "INTEGER DEFAULT 20 NOT NULL")
     _try_add("tournament_coach_drafts", "bid_json", "TEXT")
+    _try_add("tournament_coach_drafts", "season_purse", "BIGINT")
+    _try_add("tournament_coach_drafts", "season_at", "TIMESTAMP")
+    _same_purse_for_every_club()
     _try_add("tournament_club_deals", "note", "VARCHAR(40)")
     _try_add("tournament_matches", "ground_slot", "INTEGER")
     _try_add("tournament_matches", "ground_wear", "INTEGER")

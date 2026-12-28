@@ -97,11 +97,16 @@ def _match(pen, y, fx, teams, crests, outcome):
         won = outcome and done and tid and fx.winner_team_id == tid
         room = middle - half - SIDE - 92
         second = _score(runs, wickets, balls) if outcome and done else (
-            "home" if not outcome and tid and fx.home_team_id == tid else "")
+            ("home" if fx.home_team_id == tid else "away") if not outcome and tid and fx.home_team_id else "")
         pen.text(tx, y + (34 if second else ROW // 2), name, 27,
                  x._GOLD if won else x._WHITE if team else x._MUTED, width=room, anchor=anchor)
         if second:
-            pen.text(tx, y + 69, second, 21, x._GOLD if won else x._MUTED, width=room, anchor=anchor)
+            mark = 0
+            if second in ("home", "away"):      # with its mark, a house or a plane
+                from services.s7 import brand
+                mark = 30
+                (brand.house if second == "home" else brand.plane)(pen.image, tx + (11 if side == 0 else -11), y + 69, 22, x._ACCENT if second == "home" else x._MUTED)
+            pen.text(tx + (mark if side == 0 else -mark), y + 69, second, 21, x._GOLD if won else x._MUTED, width=room - mark, anchor=anchor)
     place = (f"M{fx.match_no}" if fx.match_no else "") + (
         f" · {STAGE_LABEL.get(fx.stage, 'Playoff')}" if match_days._is_playoff(fx)
         else f" · Round {fx.round_no}" if fx.round_no else "")

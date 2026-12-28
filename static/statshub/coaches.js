@@ -9,7 +9,7 @@
   const time = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   const buzz = () => { if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success"); };
   const SAID = { counter: "won with a counter", sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick", ai: "finished the draft" };
-  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees" };
+  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees", season: "Start of the season" };
   /* Crore typed by hand, in rupees. NaN when that isn't a price of whole lakhs. */
   const whole = (text) => { const said = String(text).trim().replace(",", "."); return /^\d{1,5}(\.\d{1,2})?$/.test(said) ? Math.round(+said * 100) * LAKH : NaN; };
   const face = (kind) => h("span", { class: "kind-mark", "aria-hidden": "true" }, { head: "HC", bat: "BAT", pace: "PACE", spin: "SPIN", field: "FLD", mental: "MIND" }[kind]);
@@ -48,7 +48,7 @@
     const left = () => Math.max(0, Math.round((until - Date.now()) / 1000));
     function stage() {
       const t = board.turn;
-      if (board.status === "setup") return h("div", { class: "panel" }, h("p", null, h("b", null, "The coach draft hasn't started. "), `Every club has what was left of its purse, and ${money(board.grant)} on top. The smallest purse picks first.`),
+      if (board.status === "setup") return h("div", { class: "panel" }, h("p", null, h("b", null, "The coach draft hasn't started. "), `Every club has what was left of its purse, and ${money(board.grant)} on top. The smallest purse picks first.${board.start ? ` When the draft is over, every club starts the season with ${money(board.start)}.` : ""}`),
         mine() && mine().staff.length > 0 && h("p", null, "Your coaches from last season stay with you. The draft fills the places that are free."),
         mine() && h("p", { class: "muted" }, "Make your list now: tap the hearts below. When you are away, the draft picks from your list, best first."));
       if (!t) return null;
@@ -115,7 +115,7 @@
         !m.over && section("Stadium", null, h("div", { class: "panel" }, h("p", null, h("b", null, `${m.seats.now.toLocaleString("en")} seats`), m.seats.now >= m.seats.most ? ": as big as it can be." : ""),
           m.seats.now < m.seats.most && [h("p", { class: "muted" }, `${m.seats.more.toLocaleString("en")} more seats cost ${money(m.seats.price)}. They bring about ${money(Math.round(m.seats.brings / LAKH) * LAKH)} more a home match at your ticket price, and they stay for the next season.`),
             h("div", { class: "actions" }, over || board.status === "setup" ? sure("seats", "Build a stand", `${money(m.seats.price)}: sure?`, () => send({ do: "seats", seats: m.seats.now }, "Your stand is built"), m.seats.price > m.purse ? { disabled: true, title: "Your purse is too small" } : null) : h("span", { class: "muted" }, "You can build after the draft."))])),
-        m.book.length > 0 && section("Money", null, h("div", { class: "list" }, (all ? m.book : m.book.slice(0, 8)).map((b) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, BOOK[b.what]), h("small", null, [b.name, b.coaches > 1 ? plural(b.coaches, "coach", "coaches") : b.coach, b.crowd && `${b.crowd.toLocaleString("en")} fans at ${b.ticket}`, HQ.when(b.at)].filter(Boolean).join(" · "))), h("span", { class: b.amount < 0 ? "down" : "up" }, (b.amount > 0 ? "+" : "") + money(b.amount)), h("small", { class: "muted purse" }, money(b.purse))))),
+        m.book.length > 0 && section("Money", null, h("div", { class: "list" }, (all ? m.book : m.book.slice(0, 8)).map((b) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, BOOK[b.what]), h("small", null, [b.name, b.coaches > 1 ? plural(b.coaches, "coach", "coaches") : b.coach, b.crowd && `${b.crowd.toLocaleString("en")} fans at ${b.ticket}`, HQ.when(b.at)].filter(Boolean).join(" · "))), b.what === "season" ? h("span", { class: "muted" }, "Every club") : h("span", { class: b.amount < 0 ? "down" : "up" }, (b.amount > 0 ? "+" : "") + money(b.amount)), h("small", { class: "muted purse" }, money(b.purse))))),
           !all && m.book.length > 8 && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", onclick: () => { all = true; draw(); } }, `All ${m.book.length}`)))];
     }
     const clubs = () => section("Every club", null, grid([["Club", (r) => link(T("team/" + r.team), { class: "cell" }, crest(HQ.teams[r.team], "s"), h("span", null, h("span", { class: "name" }, name(r.team)), h("abbr", { class: "abbr", title: name(r.team), style: { "text-decoration": "none" } }, (HQ.teams[r.team] || {}).short || name(r.team))))],

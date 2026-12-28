@@ -35,7 +35,7 @@ def catalogue():
 
 
 def team(purse, *, missing=tuple(C.KINDS), needs=AI.USUAL, wishes=(), home=7, income=20 * CR):
-    return N(purse=purse, missing=list(missing), worth=AI.worth(*needs), wishes=list(wishes), home=home, spare=purse + income)
+    return N(purse=purse, missing=list(missing), worth=AI.worth(*needs), wishes=list(wishes), home=home, same=False, spare=purse + income)
 
 
 def spent(staff):
@@ -137,6 +137,25 @@ def test_after_the_draft_it_fills_the_gaps_and_can_be_taken_back(clubs):  # noqa
     clubs.db.commit()
     with pytest.raises(C.Refused, match="since the draft"):
         C.undo(clubs.tour)
+
+
+def test_with_the_same_purse_for_every_club(clubs):  # noqa: F811
+    C.settings(clubs.tour, grant=10 * CR, start=50 * C.LAKH, seconds=90, purses={}, counter=0)
+    clubs.draft("Tom Moody")                                                    # over, and nobody else has a coach
+    assert {c.purse for c in clubs.now().clubs.values()} == {50 * C.LAKH}
+    n, _added, short = AI.run(clubs.tour)                                       # it still picks with the money of the draft
+    w = clubs.now()
+    assert (n, short) == (23, []) and all(kinds(c) == ALL and c.purse == 50 * C.LAKH for c in w.clubs.values())
+    C.undo(clubs.tour)
+    assert clubs.now().draft.status == "done" and {c.purse for c in clubs.now().clubs.values()} == {50 * C.LAKH}
+
+
+def test_match_fees_have_to_come_from_the_season_money():
+    some = catalogue()
+    rich = team(14 * CR, income=0)
+    rich.same, rich.spare = True, 3 * CR
+    staff = AI.plan({1: rich}, some)[1]
+    assert set(staff) == ALL and 7 * sum(c.fee for c in staff.values()) <= 3 * CR < spent(staff)
 
 
 def test_a_club_without_money_is_named(clubs):  # noqa: F811

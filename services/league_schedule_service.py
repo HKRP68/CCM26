@@ -1488,6 +1488,23 @@ def split_open_round(session, tournament_id, fixtures):
     return visible, len(fixtures) - len(visible), progress
 
 
+def with_locked(session, tournament_id, fixtures):
+    """``(open, still locked, progress)``: a list shows both, so everybody can see what comes.
+    Only the open ones may be played (:func:`fixture_in_open_round`)."""
+    fixtures = list(fixtures)
+    visible, _count, progress = split_open_round(session, tournament_id, fixtures)
+    there = {id(fx) for fx in visible}
+    waiting = [fx for fx in fixtures if id(fx) not in there]
+    waiting.sort(key=lambda fx: (getattr(fx, "opens_at", None) is None, getattr(fx, "opens_at", None) or 0, fx.match_no or 0))
+    return visible, waiting, progress
+
+
+def opening_words(fx):
+    """What stands behind the 🔒 of a match that isn't open yet."""
+    opens = getattr(fx, "opens_at", None)
+    return f"opens {format_ist(opens, '%d %b, %H:%M')}" if opens else "opens later"
+
+
 def round_banner(progress, locked_count, tour=None):
     """One plain-text line describing the open round, or "" when there is none.
 

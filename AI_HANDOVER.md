@@ -1,3 +1,25 @@
+## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (on the branch, no pull request yet)
+
+**The user asked**: in Your club, teams shouldn't start with what the auction left them but all with 50 lakh; the morning day picture should mark home and away teams with symbols; users should see their fixtures although they aren't open.
+
+**Completed**
+- *Purse*. The cheapest six coaches cost 4 Cr, so 50 lakh can't be the money of the draft. Clubs draft with leftover + extra as before; when the draft is over every purse becomes `TournamentCoachDraft.season_purse` (50 lakh, 0 = off) at `season_at`.
+  - `services/club_coaches.py`: event `season` in `fold`, stamped in `_Change.set` whenever the status becomes `done` (cleared when the draft goes on; left alone once matches were played), `settings(start=)`, `open_for(start=)`, `board["start"]`. `services/coach_ai.py`: run after the draft it uses the draft money again, and plans match fees from the season money.
+  - `models.py`, `database.py` (`_same_purse_for_every_club`: drafts already over get it once at the next start, unless a match is live or completed). Website field in `templates/admin_tournament_detail.html`. Texts: `coach_desk.py`, `coaches.js`; the picture of all staffs shows FEES in place of LEFT (`services/s7/coach.py`); `season_report.py` leaves the event out of earned and spent.
+- *Morning picture*. `services/s7/brand.py` (`house`, `plane`, `ground_mark`; the plane moved here from `lineups.py`), `services/s7/day.py` (mark on each side, legend at the bottom, fixtures only), `services/match_day_card.py` (plain card), `match_days._versus` (🏠 ✈️ in every text list of a day).
+- *Fixtures*. `league_schedule_service.with_locked` and `opening_words`; used by `/ctfixtures`, `/clsd` (`cl_tournament_view.py`, `cl_tournament_rich.py`) and the Lets Play lists. `tournament_webapp.tournament_payload` lists every fixture with `locked` and `opens_at` (the pitch stays out until it opens). Stats HQ: `core.js` (`toPlay`, `opening`), `club.js`, `detail.js`, `pages.js`, `views.match`, `/fixtures`. What may be *played* is unchanged (`fixture_in_open_round`).
+- Docs: `docs/stats-bot.md`, `docs/match-days.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_club_coaches` 66 (6 new; its fixture switches the season purse off, the new tests switch it on), `test_coach_ai` 21 (2 new), `test_match_days` 39 (2 new), `test_club_coaches_hq` 26, `test_franchise_club_drafts` 17, `test_dynamics_admin_web` 13, `test_pitch_draft` 28, `test_coach_stats` 7, `test_stats_club` 21, `test_stats_bot` 16, `test_stats_two_bots` 18, `test_stats_hub` 18, `test_stats_platform` 61, `test_match_days_website` 8, `test_match_days_stages` 2, `test_tournament_rounds_and_sim` 58, `test_rich_text_surfaces` 40, `test_lp_tournament` 72, `test_team_sheet` 43, `test_team_sheet_hq` 13, `test_s7_graphics` 62, `test_tournament_team_schedule` 26, `test_partial_round_robin_admin` 20, `test_league_seasons` 31, `test_tournament_intelligence` 20, `test_database_startup` 4, `test_competition_universe` 13. The pages and pictures were looked at on a copy of the demo data with Day 1 still to open.
+
+**Known bugs**: `test_webapp_tournament` 1 (`el.querySelector is not a function`) and `test_tournament_studio` 2 fail; the first fails the same on a clean checkout of the commit before, the other two were on the list of older failures. The rest is in the entries below.
+
+**Balance to know**: 50 lakh is tight. In a trial (15 clubs, 28 matches, 14 at home, half won, "Safe" sponsor, cheapest upkeep not chosen on purpose) 88% of clubs miss a fee at some point with staffs drafted before this, 54% when the AI knows the amount; with 2 Cr 41% and 10%. The amount is a field on the website.
+
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot, before the first match so that finished drafts still get the 50 lakh. Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
 ## 2026-12-28: My club without drafts that are over (pull request #717, merged into `main` as `69791f8`)
 
 **The user asked**: after the coach draft and the pitch draft are done, don't show them in My club, and no extra things.

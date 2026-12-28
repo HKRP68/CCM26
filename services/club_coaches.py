@@ -5,6 +5,9 @@ auction left it plus the same grant, and picks coaches in a draft: Head Coaches
 first, then one of each other kind. A coach costs a price once and a fee after
 every home match. Home matches bring ticket money, every match TV money.
 
+When the draft is over, every club has the same for the season (``season_purse``),
+whatever the auction and the draft left it. ``season_at`` is when that was.
+
 A club that can't pay a fee has an angry coach: he helps no more and unsettles
 the team. When his next fee can't be paid either he leaves, and any club can
 sign him. ``power`` is all the coaches do in a match; it goes into the frozen
@@ -39,7 +42,7 @@ from services import club_business as Biz
 from services.team_sheet import Refused, _still_theirs
 
 LAKH, CRORE = 100_000, 10_000_000
-GRANT = 10 * CRORE
+GRANT, START = 10 * CRORE, 50 * LAKH     # to draft with, on top of what the auction left; to play the season with
 SECONDS = 90
 SEATS, TV = Biz.SEATS, 3 * LAKH
 TICKETS = (50, 75, 100, 125, 150, 200)
@@ -117,7 +120,7 @@ def crowd(form, ticket, playoff=False, seats=SEATS):
 
 def fold(opening, events, team_id=0):
     """A club after ``events``, in order: ``("sign", coach, price, fee)``, ``("go", id)``, ``("pay", id)``,
-    ``("ticket", price)``, ``("seats", price, how many)``, ``("pitch", price, note)``, ``("sponsor", key[, name])``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
+    ``("ticket", price)``, ``("seats", price, how many)``, ``("pitch", price, note)``, ``("sponsor", key[, name])``, ``("season", what everybody has now)``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
     playoff, final, counts. ``team_id``: whose sponsors they are.
 
     ``work``: what each coach did here, ``{id: coach, games, price, fees, since, left}``; ``left`` is None while he is
@@ -162,6 +165,8 @@ def fold(opening, events, team_id=0):
             move(at, "pay", -c.owed, coach=c.name)
             paid(c, c.owed)
             c.owed = 0
+        elif what == "season":
+            move(at, "season", given[0] - club.purse)
         elif what == "ticket":
             club.ticket = given[0]
         elif what == "seats":
@@ -290,6 +295,9 @@ def world(db, tour_id):
             events[team].append((at, 1, "match", SimpleNamespace(
                 id=g.id, at=at, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
                 playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", nr=g.result_type == "no_result", counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
+    if draft.season_purse and draft.season_at:
+        for rows in events.values():
+            rows.append((draft.season_at, .5, "season", draft.season_purse))
     clubs = {}
     for team in teams:
         rows = sorted(events[team.id], key=lambda e: e[:2])     # stable: deals of one moment stay in order
@@ -470,8 +478,13 @@ class _Change:
     def look(self):
         self.w = world(self.db, self.tour_id)
 
+    def begun_season(self):
+        return any(club.played or club.on_now for club in self.w.clubs.values())
+
     def set(self, **values):
         d = _tables().draft
+        if "status" in values and not (self.w.draft.season_at and self.begun_season()):     # the draft is over, or goes on after all
+            values.setdefault("season_at", datetime.utcnow() if values["status"] == "done" else None)
         self.db.execute(d.update().where(d.c.tournament_id == self.tour_id).values(rev=d.c.rev + 1, **values))
         self.look()
 
@@ -541,7 +554,7 @@ def last_season(session, tour):
     return before if on(session, before) else None
 
 
-def open_for(session, tour, *, grant=None, seconds=None, counter=None, fresh=False):
+def open_for(session, tour, *, grant=None, start=None, seconds=None, counter=None, fresh=False):
     """Switch it on: the catalogue, and what each club had left. Coaches and sponsors of last season stay
     with their club, unless ``fresh``. Returns ``(coaches, sponsors)`` that stayed. The caller commits."""
     from models import Tournament, TournamentCoach, TournamentCoachDraft, TournamentTeam
@@ -552,9 +565,11 @@ def open_for(session, tour, *, grant=None, seconds=None, counter=None, fresh=Fal
         session.query(Tournament.id).filter_by(id=before.id).with_for_update().first()
     was = world(session, before.id) if before else None
     grant = grant if grant is not None else was.draft.grant if was else GRANT
+    if start is None:
+        start = was.draft.season_purse if was and was.draft.season_purse is not None else START
     seconds = seconds if seconds is not None else was.draft.seconds if was else SECONDS
     counter = counter if counter is not None else was.draft.counter_seconds if was else COUNTER
-    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, counter_seconds=counter, turn=0, rev=0, created_at=now))
+    session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, season_purse=start, seconds=seconds, counter_seconds=counter, turn=0, rev=0, created_at=now))
     if was:
         stayed = _carry(session, tour, was, now)
         _add_extra_coaches(session, tour.id)
@@ -1100,9 +1115,9 @@ def longest(w):
     return picks * w.draft.seconds + min(picks, sum(contested(w, c) for c in free(w))) * w.draft.counter_seconds
 
 
-def settings(tour, *, grant, seconds, purses, counter=None):
-    """The grant, the seconds for a pick and to counter one, and what each club had left, in rupees."""
-    if not 0 <= grant <= 1000 * CRORE or any(not 0 <= v <= 1000 * CRORE for v in purses.values()):
+def settings(tour, *, grant, seconds, purses, start=None, counter=None):
+    """The grant, what every club starts the season with (0: what the draft left it), the seconds for a pick and to counter one, and what each club had left, in rupees."""
+    if not 0 <= grant <= 1000 * CRORE or not 0 <= (start or 0) <= 1000 * CRORE or any(not 0 <= v <= 1000 * CRORE for v in purses.values()):
         raise Refused("A purse is between 0 and 1,000 crore.")
     _timing(seconds, counter)
     with _Change(tour.id) as c:
@@ -1110,6 +1125,8 @@ def settings(tour, *, grant, seconds, purses, counter=None):
         for team_id, value in purses.items():
             if team_id in c.w.clubs:
                 c.db.execute(t.update().where(t.c.id == team_id).values(club_purse=value))
+        if start is not None:
+            c.set(season_purse=start, **(dict(season_at=datetime.utcnow()) if start and c.w.draft.status == "done" and not c.w.draft.season_at else {}))
         c.set(grant=grant, seconds=seconds, **({} if counter is None else dict(counter_seconds=counter)))
         poor = next((club.team.name for club in c.w.clubs.values() if club.purse < 0), None)
         if poor and c.w.draft.status != "setup":
@@ -1181,7 +1198,7 @@ def board(session, tour, now=None):
     d, up = w.draft, on_turn(w) if w.draft.status in ("live", "paused") else None
     n, bid = len(w.order) or len(w.clubs), w.bid
     return dict(
-        status=d.status, grant=d.grant, seconds=d.seconds, rounds=ROUNDS, rev=d.rev, seats=SEATS, tv=TV,
+        status=d.status, grant=d.grant, start=d.season_purse or 0, seconds=d.seconds, rounds=ROUNDS, rev=d.rev, seats=SEATS, tv=TV,
         left=max(0, round((d.ends_at - (now or datetime.utcnow())).total_seconds())) if d.ends_at else d.left,
         counter=d.counter_seconds, bid=bid and dict(n=bid.n, coach=bid.c, price=bid.p, team=bid.t, by=bid.o, least=least(bid), waiting=len(waiting(w))),
         turn=dict(n=d.turn, team=up, round=d.turn // n + 1, pick=d.turn % n + 1) if up else None,
@@ -1336,7 +1353,7 @@ def from_website(session, tour, form):
         coach, club, price = sell(tour, n=form.get("n"))
         return f"{coach.name} is sold to {club} for {money(price)}."
     if what == "settings":
-        settings(tour, grant=_amount(form, "grant", CRORE), seconds=read_time(form, "seconds") or 0, counter=read_time(form, "counter"),
+        settings(tour, grant=_amount(form, "grant", CRORE), start=_amount(form, "start", LAKH) if "start" in form else None, seconds=read_time(form, "seconds") or 0, counter=read_time(form, "counter"),
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
         return "Purses saved."
     if what == "coach":
@@ -1360,7 +1377,7 @@ def website(session, tour):
         return dict(on=False, before=getattr(last_season(session, tour), "name", None), found=len(remaining(session, tour)), spirit=tournament_dynamics.is_enabled(session, tour.id))
     signed = {d.coach_id for d in w.deals if d.what in ("sign", "keep")}
     up = on_turn(w) if w.draft.status in ("live", "paused") else None
-    return dict(on=True, table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
+    return dict(on=True, table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, start=money(w.draft.season_purse or 0), up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
                 kept=sum(s.kept for c in w.clubs.values() for s in c.staff), missing=sum(len(KINDS) - len({s.kind for s in c.staff}) for c in w.clubs.values()), ai=bool(w.log and w.log[-1]["w"] == "ai"), picks=sum(len(e.get("k", (0,))) for e in w.log if e["w"] in ("sign", "list", "counter", "ai")))

@@ -4080,6 +4080,8 @@ class TournamentCoachDraft(Base):
     turn = Column(Integer, default=0, nullable=False)
     ends_at = Column(DateTime, nullable=True)           # of the pick that is on
     left = Column(Integer, nullable=True)               # seconds it had left when paused
+    season_purse = Column(BigInteger, nullable=True)    # what every club has when the draft is over; 0 or None: what is left
+    season_at = Column(DateTime, nullable=True)         # when it was over, and they got it
     counter_seconds = Column(Integer, default=20, nullable=False)   # for other clubs to offer more; 0: they can't
     bid_json = Column(Text, nullable=True)              # the coach they can offer more for now
     log_json = Column(Text, nullable=True)              # what happened on every turn

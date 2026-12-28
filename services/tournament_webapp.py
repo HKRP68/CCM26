@@ -213,7 +213,7 @@ def _table_rows(session, ranked_teams, mine, marks, spots):
     return rows
 
 
-def _fixture(fx, teams, next_id):
+def _fixture(fx, teams, next_id, locked=False):
     from services.tournament_match_settings import day_night
     t1 = teams.get(fx.team1_id)
     t2 = teams.get(fx.team2_id)
@@ -227,7 +227,9 @@ def _fixture(fx, teams, next_id):
         "slot1_label": fx.slot1_label or ("TBD" if t1 is None else None),
         "slot2_label": fx.slot2_label or ("TBD" if t2 is None else None),
         "home_team_id": fx.home_team_id, "venue": fx.venue,
-        "pitch_type": fx.pitch_type,
+        # Everybody sees what comes. The pitch is told when the match opens.
+        "pitch_type": None if locked else fx.pitch_type,
+        "locked": locked, "opens_at": fx.opens_at.isoformat() + "Z" if locked and fx.opens_at else None,
         "day_night": day_night(fx),
         "score1": _score(fx.inn1_runs, fx.inn1_wickets, fx.inn1_balls),
         "score2": _score(fx.inn2_runs, fx.inn2_wickets, fx.inn2_balls),
@@ -259,14 +261,15 @@ def tournament_payload(session, tour, tg_id=None):
     fixtures = (session.query(TournamentMatch).filter_by(tournament_id=tid)
                 .order_by(TournamentMatch.match_no, TournamentMatch.round_no,
                           TournamentMatch.id).all())
-    # The schedule is released one league round at a time: later rounds are
-    # held back (and counted) until the open round is finished.
+    # The schedule opens one league round or day at a time. Later matches are
+    # listed too, marked as locked: they can be seen but not played.
     from services import league_schedule_service
     from services.tournament_match_settings import fixture_sections
     fixtures = [fx for _label, group in fixture_sections(fixtures) for fx in group]
     all_fixtures = fixtures
     fixtures, locked, progress = league_schedule_service.split_open_round(
         session, tid, all_fixtures)
+    visible_ids = {f.id for f in fixtures}
     next_id = next((f.id for f in fixtures
                     if f.status == "scheduled" and f.team1_id and f.team2_id), None)
 
@@ -319,20 +322,18 @@ def tournament_payload(session, tour, tg_id=None):
         bracket = stage.config["format"] in studio.BRACKET_FORMATS
         bracket_rows = []
         if bracket:
-            visible_ids = {f.id for f in fixtures}
             for fixture in stage_fixtures:
-                row = _fixture(fixture, teams, next_id)
-                row.update(locked=fixture.id not in visible_ids,
-                           winner_to=fixture.feeds_winner_to_id, loser_to=fixture.feeds_loser_to_id)
+                row = _fixture(fixture, teams, next_id, fixture.id not in visible_ids)
+                row.update(winner_to=fixture.feeds_winner_to_id, loser_to=fixture.feeds_loser_to_id)
                 bracket_rows.append(row)
         stage_payload.append(dict(id=stage.id, position=stage.position, name=stage.name, state=stage.state,
                                   format=stage.config["format"], table=rows, fixtures=len(stage_fixtures),
                                   combined=stage.config.get("standings_mode") == "combined",
                                   completed=sum(f.status == "completed" for f in stage_fixtures),
                                   bracket=bracket, bracket_fixtures=bracket_rows))
-    fixture_rows = [_fixture(f, teams, next_id) for f in fixtures]
+    fixture_rows = [_fixture(f, teams, next_id, f.id not in visible_ids) for f in all_fixtures]
     if stage_list:
-        for row, fixture in zip(fixture_rows, fixtures):
+        for row, fixture in zip(fixture_rows, all_fixtures):
             row.update(tournament_stage_id=fixture.tournament_stage_id,
                        tournament_stage_name=stage_names.get(fixture.tournament_stage_id),
                        winner_to=fixture.feeds_winner_to_id, loser_to=fixture.feeds_loser_to_id)

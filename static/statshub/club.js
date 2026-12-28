@@ -1,7 +1,7 @@
 /* Stats HQ: the club you run, and every team's dressing room. */
 (function () {
   "use strict";
-  const { h, icon, get, link, T, crest, section, more, empty, note, segments, form, matchRow, fixture, grid, plural, ordinal, DASH, pages } = HQ;
+  const { h, icon, get, link, T, crest, section, more, empty, note, segments, form, matchRow, grid, plural, ordinal, DASH, pages } = HQ;
   const C = HQ.charts;
   const points = (v) => (v < 0 ? "−" : "+") + Math.abs(v || 0).toFixed(1);
 
@@ -60,7 +60,7 @@
     const other = f.t1.id === own ? f.t2 : f.t1, us = HQ.teams[own], half = (t) => h("div", { class: "half", style: { "--c": t.colour || "#0f2a6b" } }, crest(t, "l"), h("b", null, t.name));
     const row = (id) => (ov.table || []).find((r) => r.team_id === id) || {}, spirit = (id) => (ov.rooms || []).find((r) => r.id === id) || {}, a = row(own), b = row(other.id), x = spirit(own), y = spirit(other.id);
     const where = [f.home === own ? "At home" : f.home && f.home === other.id ? "Away" : null, f.venue, f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ");
-    return [h("div", { class: "duel" }, half(us), h("span", { class: "mid" }, "V"), half(other)), h("div", { class: "panel" }, h("p", null, h("b", null, f.stage === "league" ? `Match ${f.no}` : f.stage_label), where && ` · ${where}`),
+    return [h("div", { class: "duel" }, half(us), h("span", { class: "mid" }, "V"), half(other)), h("div", { class: "panel" }, h("p", null, h("b", null, f.stage === "league" ? `Match ${f.no}` : f.stage_label), where && ` · ${where}`), f.locked && h("p", { class: "muted" }, icon("lock"), ` ${HQ.opening(f)}`),
       other.id && h("div", { class: "versus", style: { "margin-top": "12px" } }, HQ.vs("Points", a.points, b.points), x.morale != null && HQ.vs("Morale", x.morale, y.morale), x.unity != null && HQ.vs("Unity", x.unity, y.unity)),
       h("div", { class: "actions" }, link(T("m/" + f.id), { class: "btn" }, "Match details"), other.id && link(T("team/" + other.id), { class: "btn soft" }, "Scout them")))];
   }
@@ -81,13 +81,12 @@
     const own = (HQ.mine || []).filter((m) => m.t === ov.tournament.id), id = +route.args[0] || (own[0] || {}).id, me = own.find((m) => m.id === id), names = me && me.captain ? me : null;
     if (!id) return HQ.initData && !HQ.mine ? h("div", { class: "sk tall" }) : empty("No club here yet", "This page is for the owners of a team in this tournament. The tournament's admin sets who owns which team.", link(T("table"), { class: "btn" }, "See every team"));
     const x = await get(`/api/t/${HQ.tid}/team/${id}`), t = x.team, st = x.stands, mine = own.some((m) => m.id === id), row = ov.table.find((r) => r.team_id === id);
-    const all = ov.fixtures.map(fixture).filter((f) => f.t1.id === id || f.t2.id === id), next = all.filter((f) => f.status !== "completed"), hurt = ov.injuries.filter((i) => i.team === t.name);
+    const next = HQ.toPlay(ov.fixtures, id), hurt = ov.injuries.filter((i) => i.team === t.name);
     const heads = [[st.place ? ordinal(st.place) : DASH, st.group || "place"], [st.points, "points"], [`${x.record.w}-${x.record.l}`, "won, lost"], [st.left, "to play"]];
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("club/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
       HQ.sheet.reminder(me), HQ.captain.reminder(me, x.room), HQ.ground.reminder(me), HQ.coaches.reminder(me),
       coat(t, row && row.form.length ? h("span", { class: "form-line", style: { margin: 0 } }, form(row.form)) : null, heads), need(st, ov.tournament), shortcuts(me, x.room),
       next.length > 0 && section("Next match", next.length > 1 && more(T(`team/${id}/results`), `${next.length} to play`), duel(next[0], id, ov)),
-      !next.length && st.left > 0 && section("Next match", null, h("div", { class: "panel" }, `${plural(st.left, "league match", "league matches")} to play. The next one shows here when its round opens.`)),
       hurt.length > 0 && section("Injured", null, h("div", { class: "list" }, hurt.map((i) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, i.player_name), h("small", null, i.injury_type)), h("span", null, plural(i.matches_remaining, "match", "matches")))))),
       x.room ? room(x.room, names) : note("Morale, unity and fans are not used in this tournament."),
       !mine && HQ.coaches.show(x.staff), !mine && HQ.ground.show(x.ground),
