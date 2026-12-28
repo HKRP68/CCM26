@@ -1,3 +1,15 @@
+## Save Team Management asked to log in again (fixed on the branch, not in `main` yet)
+
+**Completed:** the form "Save Team Management" on the tournament page had no `csrf_token`, so the website refused every save, ended the login and showed the login page. Token added in `templates/admin_tournament_detail.html`. It was the only POST form of all templates without one.
+
+**Tests:** `tests/test_dynamics_admin_web.py`: 13 passed. Two are new: the save with the form check on, and a look through every template for a POST form without its token. Both fail without the fix. The other tests of the website switch the check off, which is why nobody saw it. Until this is deployed, `/dynamics on` and `/dynamics tour on #id` in the main bot do the same.
+
+**Guide:** a picture of how to run both drafts was made for the owner (not in the repo).
+
+**Pending:** the owner's word for a pull request. Asked and not answered: equal home matches in the 1.5 round-robin (`services/partial_round_robin.py`; with 15 teams and 22 games each, home matches now go from 8 to 14, 11 each is possible).
+
+**Exact next step:** open the pull request when the owner says so.
+
 ## 2026-12-27 — Counters in the coach draft, a pitch draft, bigger stadiums (pull request #710, merged into `main` as `8ca3f87`)
 
 **Asked for:** a pitch draft (7 types x 7 = 49 pitches, three for each of 15 teams; "Dead" is out), changing pitches during the season for club money, more seats for club money, and `/counter 21` on a coach another club picks. A club can also name its own price when it picks. The owner saw and answered this proposal: counters for Head Coaches and 3-star coaches, 20 seconds, 25 lakh a step, two picks of others in a draft; pitch picks are free, a first change costs 50 lakh, the second 1 crore, two at most; 5,000 seats for 40 lakh, up to 60,000.

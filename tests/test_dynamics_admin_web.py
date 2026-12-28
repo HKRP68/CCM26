@@ -134,6 +134,36 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.session.rollback()
         self.session.close()
 
+    def test_saving_works_with_the_form_check_on(self):
+        """As on the real site: a form without its token ends the login."""
+        import html
+        import re
+        from models import Tournament
+        address = f"/tournaments/{self.tour.id}"
+        self.admin.app.config["WTF_CSRF_ENABLED"] = True
+        try:
+            page = self.client.get(address).get_data(as_text=True)
+            form = next(f for f in re.findall(r"<form.*?</form>", page, re.S) if 'value="save_dynamics"' in f)
+            sent = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form)}
+            reply = self.client.post(address, data={**sent, "dynamics_master": "on", "dynamics_enabled": "on", "dynamics_strength": "normal"})
+        finally:
+            self.admin.app.config["WTF_CSRF_ENABLED"] = False
+        self.assertNotIn("login", reply.location)
+        self.session.expire_all()
+        self.assertTrue(self.session.get(Tournament, self.tour.id).dynamics_enabled)
+
+    def test_every_form_of_the_website_carries_its_token(self):
+        import re
+        from pathlib import Path
+        missing = []
+        for path in sorted((Path(__file__).parents[1] / "templates").rglob("*.html")):
+            text = path.read_text(encoding="utf-8")
+            macros = [m[1] for m in re.finditer(r"{%-?\s*macro (\w+)\(.*?endmacro", text, re.S) if "csrf_token" in m[0]]
+            for form in re.finditer(r"<form\b[^>]*method\s*=\s*[\"']?post.*?</form>", text, re.S | re.I):
+                if "csrf_token" not in form[0] and not any(re.search(rf"{{{{\s*{name}\(", form[0]) for name in macros):
+                    missing.append(f"{path.name}:{text[:form.start()].count(chr(10)) + 1}")
+        self.assertEqual(missing, [])
+
     def test_the_strength_is_chosen_here(self):
         from models import Tournament
         self.assertEqual(self.tour.dynamics_strength, "normal")
