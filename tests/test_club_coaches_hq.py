@@ -44,7 +44,7 @@ def until_mine(clubs):  # noqa: F811
 def test_an_owner_in_the_app(clubs, web):  # noqa: F811
     first = web(clubs.owner)
     assert first.status_code == 200 and first.headers["Cache-Control"] == "private, no-store"
-    assert first.json["status"] == "setup" and first.json["mine"]["purse"] == 14 * C.CRORE and len(first.json["coaches"]) == 81
+    assert first.json["status"] == "setup" and first.json["mine"]["purse"] == 14 * C.CRORE and len(first.json["coaches"]) == 110
     fleming, hussey = (clubs.coach(n).id for n in ("Stephen Fleming", "Michael Hussey"))
     assert web(clubs.owner, dict(do="list", coaches=[hussey, fleming])).json["mine"]["wishes"] == [hussey, fleming]
     clubs.start()
@@ -125,7 +125,7 @@ def test_picking_with_the_buttons(clubs):  # noqa: F811
     assert "over" in press(clubs, sure, "Sign Stephen Fleming")[0]                       # the second owner's tap
     until_mine(clubs)
     rows = H.turn_rows(clubs.now())
-    assert [b.text for row in rows for b in row][:2] == ["Batting Coach (15)", "Pace Coach (15)"]
+    assert [b.text for row in rows for b in row][:2] == ["Batting Coach (18)", "Pace Coach (18)"]
     _, batting = press(clubs, rows, "Batting Coach")
     assert "Hussey" in str(batting) and "Steyn" not in str(batting)
     _, sure = press(clubs, rows, "Pass")

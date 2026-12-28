@@ -72,6 +72,19 @@ NAMES = {
               "Jonty Rhodes, R. Sridhar, T. Dilip, Mohammad Kaif"),
     "mental": ("Steve Bull, Mark Bawden", "Jeremy Snape, Rudi Webster, Sandy Gordon", "Paddy Upton, Mike Horn"),
 }
+# Keep the additions separate so an existing or returning tournament can gain
+# these coaches without restoring other defaults an admin deliberately removed.
+EXTRA_NAMES = {
+    "head": ("", "", "Charlotte Edwards, Lisa Keightley"),
+    "bat": ("", "Anju Jain", "Amol Muzumdar, Devieka Palshikaar"),
+    "pace": ("", "Umar Gul, Catherine Dalton", "Jhulan Goswami"),
+    "spin": ("Richard Dawson", "Peter Such, Alex Hartley", "Saeed Ajmal, Carl Crowe, Kristen Beams"),
+    "field": ("", "Nic Pothas, Grant Bradburn, Shane McDermott", "Paul Collingwood, Sarah Taylor, Lydia Greenway"),
+    "mental": ("William Winstone, Joce Brooks, Bill Filby, Tom Cross, Sion Thomas",
+               "Tom Dawson-Squibb, Mugdha Bavare, Rebecca Symes", "David Young"),
+}
+NAMES = {kind: tuple(", ".join(filter(None, (base, extra))) for base, extra in zip(by_stars, EXTRA_NAMES[kind]))
+         for kind, by_stars in NAMES.items()}
 WISHES = 30
 LATE = timedelta(seconds=60)    # a pick the bot slept through for this long, or a tenth of its time, starts again
 COUNTER, STEP, COUNTERS = 20, 25 * LAKH, 2      # seconds to offer more, how much more at least, and for how many picks of others in a draft
@@ -522,6 +535,7 @@ def open_for(session, tour, *, grant=None, seconds=None, counter=None, fresh=Fal
     session.add(TournamentCoachDraft(tournament_id=tour.id, status="setup", grant=grant, seconds=seconds, counter_seconds=counter, turn=0, rev=0, created_at=now))
     if was:
         stayed = _carry(session, tour, was, now)
+        _add_extra_coaches(session, tour.id)
     else:
         for kind, by_stars in NAMES.items():
             for stars, names in enumerate(by_stars, 1):
@@ -958,6 +972,33 @@ def set_ticket(tour, team_id, price, *, by=None, only=None):
 
 # ── What an admin does ───────────────────────────────────────────────
 
+def _add_extra_coaches(db, tour_id):
+    """Append missing additions, keeping existing names, ids and terms. Caller locks and commits."""
+    t = _tables().coach
+    key = lambda name: " ".join(name.casefold().split())
+    have = {key(name) for name in db.execute(select(t.c.name).where(t.c.tournament_id == tour_id)).scalars()}
+    rows = []
+    for kind, by_stars in EXTRA_NAMES.items():
+        for stars, names in enumerate(by_stars, 1):
+            price, fee = cost(kind, stars)
+            for name in filter(None, names.split(", ")):
+                if key(name) not in have:
+                    rows.append(dict(tournament_id=tour_id, name=name, kind=kind, stars=stars, price=price, fee=fee))
+                    have.add(key(name))
+    if rows:
+        db.execute(t.insert(), rows)
+    return len(rows)
+
+
+def add_extra_coaches(tour):
+    """An admin adds the new catalogue entries to this tournament, once per name."""
+    with _Change(tour.id) as c:
+        added = _add_extra_coaches(c.db, tour.id)
+        if added:
+            c.set()
+        return added
+
+
 def close(session, tour):
     """Switch it off. Everything the clubs did with it goes too. ``session``: or a connection."""
     t = _tables()
@@ -1205,6 +1246,9 @@ def from_website(session, tour, form):
         stayed = open_for(session, tour, fresh=bool(form.get("fresh")))
         return " ".join(filter(None, ["Clubs have a purse now.", stayed_words(stayed), "Check what each had left, then start the draft."]))
     session.commit()        # what follows has its own transaction
+    if what == "extra_coaches":
+        added = add_extra_coaches(tour)
+        return f"Added {added} extra {'coach' if added == 1 else 'coaches'}." if added else "The extra coaches are in the list already."
     if what == "off":
         with _Change(tour.id) as c:
             close(c.db, tour)

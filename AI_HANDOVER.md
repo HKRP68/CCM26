@@ -8600,3 +8600,52 @@ every button, and the launched match).
 4 known failures. `tests/test_ispl_challenge_data.py` → 19 passed.
 
 **Next step:** none pending. Play one `/cispl` match on a Telegram test bot.
+
+
+---
+
+## 2026-12-28 — Expanded men and women coach catalogue
+
+**Completed:** added the 29 unique requested coaches with the agreed stars and
+existing lakh-based price/fee tiers. The default pool is now 110: Head 22,
+Batting 18, Pace 18, Spin 18, Fielding 18, Mental 16. The original 81 entries
+remain intact; Mugdha Bavare and Rebecca Symes appear only once. The request to
+add the women is additive, so no incumbent Head Coach was removed to enforce
+an earlier suggested 20-coach cap.
+
+New/fresh tournaments seed the full pool. Returning seasons append missing
+extras after carrying contracts forward. Existing tournaments have an admin
+**Add extra coaches** button under **Clubs and coaches → All coaches**. It uses
+the tournament/draft lock, skips names case-insensitively with normalized
+whitespace, preserves IDs, edited terms, signed contracts, purse, current bid
+and draft clock, and does not restore unrelated defaults an admin removed.
+No automatic production database backfill, merge or deployment was performed.
+
+**Modified files:** `services/club_coaches.py` (catalogue and additive sync),
+`templates/admin_tournament_detail.html` (admin import button),
+`tests/test_club_coaches.py` (terms, duplicate-safe sync and season carry-over),
+`tests/test_club_coaches_hq.py` (new catalogue/button counts),
+`tests/test_dynamics_admin_web.py` (admin import flow), and this handover.
+
+**Setup:** installed `pytest`, `pytest-asyncio<1` and
+`python -m pip install -r requirements.txt --ignore-installed blinker`.
+Local Git HTTPS required the environment's trusted CA bundle via
+`http.sslCAInfo=/opt/codex/browser-runtime/acs-proxy-ca-bundle.pem`.
+
+**Baseline at e417b327:**
+- `python -m pytest --asyncio-mode=auto -q tests/test_club_coaches.py tests/test_club_coaches_hq.py` → 78 passed.
+- `python -m pytest --asyncio-mode=auto -q tests/test_dynamics_admin_web.py` → 13 passed.
+
+**Final validation:**
+- `python -m pytest --asyncio-mode=auto -q --disable-warnings tests/test_club_coaches.py tests/test_club_coaches_hq.py` → 82 passed (4 added tests).
+- `python -m pytest --asyncio-mode=auto -q --disable-warnings tests/test_dynamics_admin_web.py` → 13 passed.
+- `git diff --check e417b327500634963c6bac7f4193b3aa9103a6d2..HEAD` → passed.
+
+All 95 scoped tests pass. No pre-existing failures were observed in the scoped
+baseline; existing datetime deprecation warnings remain. All implementation
+and verification work is complete and pushed to `codex/expand-coach-catalogue`.
+Draft PR: https://github.com/HKRP68/CCM26/pull/713.
+
+**Next step:** review PR #713. Merge and deployment still need the owner's
+approval. After deployment, an admin can press **Add extra coaches** in an
+existing tournament; new seasons receive the additions automatically.
