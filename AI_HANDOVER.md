@@ -1,9 +1,9 @@
 ## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (on the branch, no pull request yet)
 
-**The user asked**: in Your club, teams shouldn't start with what the auction left them but all with 50 lakh; the morning day picture should mark home and away teams with symbols; users should see their fixtures although they aren't open.
+**The user asked**: in Your club, teams shouldn't start with what the auction left them but all with 50 lakh; the morning day picture should mark home and away teams with symbols; users should see their fixtures although they aren't open. After the trial numbers below the user chose **3 crore** in place of 50 lakh.
 
 **Completed**
-- *Purse*. The cheapest six coaches cost 4 Cr, so 50 lakh can't be the money of the draft. Clubs draft with leftover + extra as before; when the draft is over every purse becomes `TournamentCoachDraft.season_purse` (50 lakh, 0 = off) at `season_at`.
+- *Purse*. The cheapest six coaches cost 4 Cr, so the season's purse can't be the money of the draft. Clubs draft with leftover + extra as before; when the draft is over every purse becomes `TournamentCoachDraft.season_purse` (`START`, 3 crore; 0 = off; the website field is in crore) at `season_at`.
   - `services/club_coaches.py`: event `season` in `fold`, stamped in `_Change.set` whenever the status becomes `done` (cleared when the draft goes on; left alone once matches were played), `settings(start=)`, `open_for(start=)`, `board["start"]`. `services/coach_ai.py`: run after the draft it uses the draft money again, and plans match fees from the season money.
   - `models.py`, `database.py` (`_same_purse_for_every_club`: drafts already over get it once at the next start, unless a match is live or completed). Website field in `templates/admin_tournament_detail.html`. Texts: `coach_desk.py`, `coaches.js`; the picture of all staffs shows FEES in place of LEFT (`services/s7/coach.py`); `season_report.py` leaves the event out of earned and spent.
 - *Morning picture*. `services/s7/brand.py` (`house`, `plane`, `ground_mark`; the plane moved here from `lineups.py`), `services/s7/day.py` (mark on each side, legend at the bottom, fixtures only), `services/match_day_card.py` (plain card), `match_days._versus` (🏠 ✈️ in every text list of a day).
@@ -14,9 +14,9 @@
 
 **Known bugs**: `test_webapp_tournament` 1 (`el.querySelector is not a function`) and `test_tournament_studio` 2 fail; the first fails the same on a clean checkout of the commit before, the other two were on the list of older failures. The rest is in the entries below.
 
-**Balance to know**: 50 lakh is tight. In a trial (15 clubs, 28 matches, 14 at home, half won, "Safe" sponsor, cheapest upkeep not chosen on purpose) 88% of clubs miss a fee at some point with staffs drafted before this, 54% when the AI knows the amount; with 2 Cr 41% and 10%. The amount is a field on the website.
+**Why 3 crore**: in a trial (15 clubs, 28 matches, 14 at home, half won, "Safe" sponsor, cheapest upkeep not chosen on purpose) with staffs drafted before this 88% of clubs miss a fee at some point with 50 lakh, 41% with 2 Cr and 4% with 3 Cr; when the AI knows the amount 54%, 10% and 2%.
 
-**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot, before the first match so that finished drafts still get the 50 lakh. Not tried in real Telegram yet.
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot, before the first match so that finished drafts still get the 3 crore. Not tried in real Telegram yet.
 
 **Exact next step**: ask the user whether to open and merge the pull request.
 

@@ -1025,7 +1025,7 @@ def test_new_clubs_get_it_unless_an_admin_says_no(next_season):
     tour, _teams = s.go("Alpha", "Bravo")
     C.open_for(s.db, tour)
     s.db.commit()
-    assert s.then().draft.season_purse == 50 * LAKH and s.then().draft.season_at is None
+    assert s.then().draft.season_purse == C.START == 3 * CR and s.then().draft.season_at is None
 
 
 def test_when_the_draft_is_over_every_purse_is_the_same(even):
@@ -1078,7 +1078,7 @@ def test_tournaments_from_before_get_it_once(clubs):
     old()
     assert len({c.purse for c in clubs.now().clubs.values()}) == 4
     database._same_purse_for_every_club()
-    assert {c.purse for c in clubs.now().clubs.values()} == {50 * LAKH}
+    assert {c.purse for c in clubs.now().clubs.values()} == {3 * CR}
     since = clubs.now().draft.season_at
     assert abs(datetime.utcnow() - since) < timedelta(seconds=30)
     clubs.play()
@@ -1087,9 +1087,9 @@ def test_tournaments_from_before_get_it_once(clubs):
     assert clubs.now().draft.season_at == since and clubs.club().purse == after
     old()                                                               # it has begun: its money stays
     database._same_purse_for_every_club()
-    assert clubs.now().draft.season_purse is None and clubs.club().purse > CR
+    assert clubs.now().draft.season_purse is None and clubs.club().purse > 9 * CR
 
 
 def test_the_website_asks_for_it(clubs):
-    assert C.from_website(clubs.db, clubs.tour, {"do": "settings", "grant": "10", "start": "50", "seconds": "90", "counter": "0"}) == "Purses saved."
-    assert clubs.now().draft.season_purse == 50 * LAKH and C.website(clubs.db, clubs.tour)["start"] == "50 lakh"
+    assert C.from_website(clubs.db, clubs.tour, {"do": "settings", "grant": "10", "start": "3", "seconds": "90", "counter": "0"}) == "Purses saved."
+    assert clubs.now().draft.season_purse == 3 * CR and C.website(clubs.db, clubs.tour)["start"] == "3 Cr"

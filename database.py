@@ -469,7 +469,7 @@ def _same_purse_for_every_club():
     now = datetime.utcnow().isoformat(" ")
     drafts, begun = "tournament_coach_drafts", "SELECT tournament_id FROM tournament_matches WHERE status IN ('live', 'completed')"
     _run_isolated([
-        f"UPDATE {drafts} SET season_purse = 5000000 WHERE season_purse IS NULL AND (status <> 'done' OR tournament_id NOT IN ({begun}))",
+        f"UPDATE {drafts} SET season_purse = 30000000 WHERE season_purse IS NULL AND (status <> 'done' OR tournament_id NOT IN ({begun}))",
         f"UPDATE {drafts} SET season_at = '{now}' WHERE season_at IS NULL AND season_purse > 0 AND status = 'done' AND tournament_id NOT IN ({begun})",
     ])
 

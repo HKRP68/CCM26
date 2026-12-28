@@ -42,7 +42,7 @@ from services import club_business as Biz
 from services.team_sheet import Refused, _still_theirs
 
 LAKH, CRORE = 100_000, 10_000_000
-GRANT, START = 10 * CRORE, 50 * LAKH     # to draft with, on top of what the auction left; to play the season with
+GRANT, START = 10 * CRORE, 3 * CRORE     # to draft with, on top of what the auction left; to play the season with
 SECONDS = 90
 SEATS, TV = Biz.SEATS, 3 * LAKH
 TICKETS = (50, 75, 100, 125, 150, 200)
@@ -1353,7 +1353,7 @@ def from_website(session, tour, form):
         coach, club, price = sell(tour, n=form.get("n"))
         return f"{coach.name} is sold to {club} for {money(price)}."
     if what == "settings":
-        settings(tour, grant=_amount(form, "grant", CRORE), start=_amount(form, "start", LAKH) if "start" in form else None, seconds=read_time(form, "seconds") or 0, counter=read_time(form, "counter"),
+        settings(tour, grant=_amount(form, "grant", CRORE), start=_amount(form, "start", CRORE) if "start" in form else None, seconds=read_time(form, "seconds") or 0, counter=read_time(form, "counter"),
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
         return "Purses saved."
     if what == "coach":
