@@ -1,4 +1,4 @@
-## 2026-12-28: warm-ups start with the tournament command (on the branch, no pull request yet)
+## 2026-12-28: warm-ups start with the tournament command (pull request #722, merged into `main` as `20889d7`)
 
 **The user reported**: "This button is not for you. Please use your own command" on a warm-up button, and asked to start warm-ups like tournament matches, with `warmup` added to the command.
 
@@ -13,9 +13,9 @@
 
 **Known bugs**: `test_challenge_league_commands` 1 and `test_bot_menu_commands` 1, both on the list of older failures.
 
-**Pending**: merge and deploy of the main bot (Stats HQ only for a changed sentence).
+**Pending**: deploy of the main bot (Stats HQ only for a changed sentence).
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: a channel for the tournament's pictures and news (pull request #721, merged into `main` as `4031115`)
 
