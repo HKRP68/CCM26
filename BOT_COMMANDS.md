@@ -433,7 +433,7 @@ Admin commands for running one: [Appendix B](#appendix-b--admin--owner-commands)
 | `/ctfixtures` | `/ctfix` | The schedule, one round at a time — played matches struck through |
 | `/ctteams` | — | The participating teams and who owns them |
 | `/clsquad [league \| team]` | `/csquad` `/ctsquad` | Challenge League squad: player name, category, Overall, Bat and Bowl, plus the squad's average ratings. With no arguments, shows your tournament team or a picker; otherwise browse leagues or search any team |
-| `/warmup` | `/warmups` | Warm-up matches of the tournament: the list, and in a group the button to play yours. They count for nothing |
+| `/warmup` | `/warmups` | Warm-up matches of the tournament. To play yours, reply to the other owner with the tournament command and the word `warmup`, or with `/warmup`. They count for nothing |
 | `/ctinjuries` | `/ctinjury` | Who is ruled out injured, and for how many more matches 🚑 |
 | `/clsd` | `/clschedule` `/ctsd` | One team's schedule: standing, form, next matches, results |
 | `/teamowner` | `/teamowners` `/towner` | Who owns and co-owns each team (all teams, or one by name) — names shown, nobody tagged |

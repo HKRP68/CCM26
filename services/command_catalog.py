@@ -138,7 +138,7 @@ COMMAND_CATEGORIES = (
         '/dtrade /dtrades - Trade players with another franchise once the draft is done',
         '/ctour - Challenge League Tournament hub: table, fixtures, teams',
         '/cttable /ctfixtures /ctteams - Tournament table, schedule (done matches struck through), field',
-        '/warmup - Tournament warm-up matches: see them and play yours. They count for nothing',
+        '/warmup - Tournament warm-up matches: see them. Play yours: reply to the other owner with the tournament command and the word warmup',
         '/ctinjuries - Who is ruled out injured, and for how many more matches 🚑',
         "/clsd <team> - One team's schedule: standing, form, next matches, results",
         "/teamowner [team] - Who owns and co-owns each tournament team (names shown, nobody tagged)",
