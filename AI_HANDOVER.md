@@ -1,4 +1,4 @@
-## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up
+## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up (pull request #714, merged into `main` as `7ea93ba`)
 
 **The user asked**: with a counter time of 1 hour, how to sell a coach nobody wants to counter; and counters for all kinds of coaches, not only Head Coaches.
 
@@ -13,9 +13,11 @@
 
 **Known bugs**: none new; the older ones are in the entry below.
 
-**Pending**: a pull request when the user says so. Unanswered: 11 home and 11 away matches in the 1.5 round-robin.
+**With pull request #713** (29 more coaches, merged just before): the files above were run again on the merged `main`, all passed (`test_club_coaches` is 60 now).
 
-**Exact next step**: open the pull request if the user says yes. For the home matches: `services/partial_round_robin.py::build_schedule`.
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet. Equal home matches need no work: see **Balance home matches** in the entry below.
+
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours (pull request #712, merged into `main` as `e417b32`)
 
