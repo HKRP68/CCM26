@@ -3222,6 +3222,14 @@ class Tournament(Base):
     # alerts, the bracket, the awards ceremony). Set from the first recorded
     # match's chat, or by an admin with /tsetchat. See services.tournament_watch.
     announce_chat_id = Column(BigInteger, nullable=True)
+    # A channel for the pictures and news, when they shouldn't go to that group. The group stays
+    # the place where people play and use commands. See services.news_place.
+    news_chat_id = Column(BigInteger, nullable=True)
+
+    @property
+    def news_chat(self):
+        """Where the bots post: the channel, else the group."""
+        return self.news_chat_id or self.announce_chat_id
     # Hours each league round gets (NULL = no deadline), and when the open
     # round's time runs out. A passed deadline only alerts admins — nothing is
     # ever simulated automatically.

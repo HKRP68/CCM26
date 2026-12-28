@@ -50,7 +50,7 @@ About half a minute after a tournament match ends, however its result was record
 - in the playoffs, the bracket in place of the table;
 - in a CMU Season 7 tournament also season milestones (500 runs, 20 wickets, ...) and, after the final, the champions.
 
-To set it up, **add the Stats HQ bot to that group** and let it send photos. The group is the one where the main bot posts the tournament's news: where its first match was played, or where an admin sent `/tsetchat`. A tournament without a group gets no posts.
+To set it up, **add the Stats HQ bot to that group** and let it send photos. The group is the one where the main bot posts the tournament's news: where its first match was played, or where an admin sent `/tsetchat`. If the tournament has a channel (website, Match days, *Where pictures and news go*), the posts go there: add the Stats HQ bot to that channel as an admin. A tournament without either gets no posts.
 
 `STATS_POST_CHAT` changes the place: `group` (the default), an `@channel` where the bot is an admin, a chat ID, several with commas, or `off`.
 

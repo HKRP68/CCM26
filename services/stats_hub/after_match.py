@@ -90,12 +90,12 @@ def mark_of(fixture):
 
 def _beat(engine, chats, also=()):
     """Tell the main bot, for each running tournament, that we are here to post."""
-    from sqlalchemy import select
+    from sqlalchemy import func, select
     from sqlalchemy.exc import IntegrityError
     from models import Tournament
     notes, T, now = _notes(), Tournament.__table__, datetime.utcnow()
     with engine.connect() as db:
-        rows = db.execute(select(T.c.id, T.c.announce_chat_id).where(T.c.status.in_(("active", "paused")) | T.c.id.in_(tuple(also)))).all()
+        rows = db.execute(select(T.c.id, func.coalesce(T.c.news_chat_id, T.c.announce_chat_id)).where(T.c.status.in_(("active", "paused")) | T.c.id.in_(tuple(also)))).all()
         held = dict(db.execute(select(notes.c.tournament_id, notes.c.caption).where(notes.c.event_key == ALIVE)).all())
     for tid, group in rows:
         places = " ".join(_places(chats, group))
@@ -384,7 +384,7 @@ class Desk:
         """Send what is still missing. True when nothing is left to try again."""
         import database
         engine, first, trouble, went = database.engine, True, None, False
-        group = await asyncio.to_thread(self._open, tournament_id, lambda session, tour: tour.announce_chat_id) if GROUP in self.chats else None
+        group = await asyncio.to_thread(self._open, tournament_id, lambda session, tour: tour.news_chat) if GROUP in self.chats else None
         # Without a group yet, look again later: /tsetchat may name one.
         fine = bool(group) or GROUP not in self.chats
         for chat in _places(self.chats, group):

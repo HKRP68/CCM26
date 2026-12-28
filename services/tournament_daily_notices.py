@@ -103,7 +103,7 @@ def _mention(contact):
 
 def tick(session, tour, now):
     from services.tournament_watch import Post
-    if not daily.enabled(tour) or not tour.is_active or tour.status != "active" or not tour.announce_chat_id:
+    if not daily.enabled(tour) or not tour.is_active or tour.status != "active" or not tour.news_chat:
         return []
     from services import match_days
     if match_days.enabled(tour):
@@ -155,7 +155,7 @@ def tick(session, tour, now):
         chunks = [group_lines[i:i+5] for i in range(0,len(group_lines),5)]
         for i, chunk in enumerate(chunks):
             dms = [(uid, head+"\n\n"+"\n".join(lines)+foot) for uid, lines in dm_lines.items()] if i == 0 else []
-            posts.append(Post(chat_id=tour.announce_chat_id,
+            posts.append(Post(chat_id=tour.news_chat,
                               text=head+"\n\n"+"\n\n".join(chunk)+foot,
                               dms=dms, kind="strict_"+stage))
     return posts

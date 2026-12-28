@@ -1252,7 +1252,7 @@ TOURNAMENT_RULE_FIELDS = (
     "pitch_mode", "preferred_pitches_json", "preferred_pitch_pct",
     "preferred_pitch_limit",
     "injuries_enabled", "injury_chance", "injury_max_matches",
-    "announce_chat_id", "round_hours", "tiebreak", "stadiums_json", "prizes_json",
+    "announce_chat_id", "news_chat_id", "round_hours", "tiebreak", "stadiums_json", "prizes_json",
     "playoff_conditions_json", "channels_json",
     "league_match_target", "fixture_release_mode", "fixture_batch_hours",
     "workload_injuries_enabled", "injury_gentle", "strict_daily_enabled", "mid_match_injury_chance",

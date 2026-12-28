@@ -1027,6 +1027,7 @@ def _migrate_add_columns():
     _try_add("tournament_matches", "venue", "VARCHAR(120)")
     # Round watch, tiebreak, stadiums and prizes (services.tournament_watch).
     _try_add("tournaments", "announce_chat_id", "BIGINT")
+    _try_add("tournaments", "news_chat_id", "BIGINT")
     _try_add("tournaments", "round_hours", "INTEGER")
     _try_add("tournaments", "round_deadline_at", "TIMESTAMP")
     _try_add("tournaments", "round_tracked", "INTEGER DEFAULT 0")

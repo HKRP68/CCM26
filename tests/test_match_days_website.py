@@ -52,6 +52,24 @@ class PageTests(F.FourTeamCase):
         from models import TournamentMatch
         return self.md.fixtures(self.session, self.tour, TournamentMatch.match_day == no)
 
+    def test_the_channel_for_the_pictures(self):
+        self.tour.announce_chat_id = None
+        self.session.commit()
+        self.turn_on()
+        self.assertIn("Nothing is set.", self.client.get(self.url).get_data(as_text=True))
+        answers = dict(getChat=dict(ok=True, result=dict(id=-1001234567890, title="CMU <News>", type="channel")), sendMessage=dict(ok=False, description="not enough rights"))
+        with mock.patch.object(self.admin, "_tg_call", side_effect=lambda method, **_more: answers[method]):
+            self.assertIn("not enough rights", self.post("news_place", place="@cmunews"))
+            self.assertIsNone(self.tour.news_chat_id)
+            answers["sendMessage"] = dict(ok=True)
+            page = self.post("news_place", place="@cmunews")
+        self.assertIn("go to CMU &lt;News&gt; now", page)
+        self.assertIn("They go to <strong>CMU &lt;News&gt;</strong>", page)
+        self.assertIn("Send now", page)
+        self.assertEqual(-1001234567890, self.tour.news_chat)
+        self.assertIn("nowhere to go", self.post("news_place", remove="1"))
+        self.assertIsNone(self.tour.news_chat)
+
     def go_live(self):
         from models import TournamentMatch
         self.session.query(TournamentMatch).filter_by(tournament_id=self.tour.id).first().status = "completed"
@@ -69,7 +87,7 @@ class PageTests(F.FourTeamCase):
         self.assertEqual(self.session.query(W).count(), 4)
         group, self.tour.announce_chat_id = self.tour.announce_chat_id, None
         self.session.commit()
-        self.assertIn("group first", self.post("warmup_post"))
+        self.assertIn("Choose the channel or group", self.post("warmup_post"))
         self.tour.announce_chat_id = group
         self.session.commit()
         self.assertIn("within two minutes", self.post("warmup_post"))
@@ -155,7 +173,7 @@ class PageTests(F.FourTeamCase):
         self.session.expire_all()
         self.assertIsNone(self.md.days(self.session, self.tour)[0].closed_posted_at)
         with mock.patch.object(self.admin, "_tg_send_photo_now", return_value=True) as send:
-            self.assertIn("sent to the tournament group", self.post("post", day_no=1, kind="close"))
+            self.assertIn("Day 1 sent.", self.post("post", day_no=1, kind="close"))
         payload, photo = send.call_args.args
         self.assertEqual(payload["chat_id"], -100555)
         self.assertIn("3/8 played", payload["caption"])

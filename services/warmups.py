@@ -230,8 +230,8 @@ def picture(session, tour):
 
 def ask_to_post(session, tour):
     """The bot posts them in the group and writes to the owners within two minutes. Caller commits."""
-    if not tour.announce_chat_id:
-        raise Refused("Set the tournament's group first.")
+    if not tour.news_chat:
+        raise Refused("Choose the channel or group for the tournament's news first.")
     if not session.query(W).filter_by(tournament_id=tour.id).update({W.post: True}, synchronize_session="fetch"):
         raise Refused("Draw the warm-up matches first.")
 
@@ -258,7 +258,7 @@ def posts(session, tour):
         drawn = None
     how = "Both owners there? Send /warmup and press your match."
     text = f"🔥 <b>Warm-up matches</b> · {escape(tour.name or 'Tournament')}\n{how}\n<i>{RULES}</i>" if drawn else f"{words(session, tour)}\n\n{how}"
-    return [Post(chat_id=tour.announce_chat_id, text=text, photo=drawn, dms=dms, kind="warmups")]
+    return [Post(chat_id=tour.news_chat, text=text, photo=drawn, dms=dms, kind="warmups")]
 
 
 def website(session, tour):

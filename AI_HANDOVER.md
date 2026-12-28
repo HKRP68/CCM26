@@ -1,3 +1,22 @@
+## 2026-12-28: a channel for the tournament's pictures and news (on the branch, no pull request yet)
+
+**The user reported** the note "No tournament group is set. The daily pictures have nowhere to go" and said "It should be channel". Until now only `/tsetchat` inside a group could set the place, and a bot gets no commands in a channel.
+
+**Completed**
+- `models.py`, `database.py`: `Tournament.news_chat_id` (new column, added at start) and the property `news_chat` (the channel, else `announce_chat_id`). The group stays in `announce_chat_id`, because `/cttoday`, availability and the tournament commands compare the chat they run in with it.
+- `services/news_place.py`: `read` (@name, t.me link, link of a private post, -100 ID), `found` (asks Telegram and posts a hello; nothing is saved when that fails), `use`, `name`.
+- Website: section "Where pictures and news go" on Match days (`admin.py` action `news_place`). Bot: `/tsetchat @channel` (`handlers/tournament_admin.py`).
+- Every post reads `news_chat` now: `tournament_watch.py`, `match_days.py`, `warmups.py`, `tournament_daily_notices.py`, `team_of_tournament.py`, `tournament_channels.simulation_destinations`, Stats HQ (`after_match.py`, `coach_desk.py`). The drafts of the Draft-auction bot stay in the group. A new season takes the channel over.
+- Docs: `docs/match-days.md`, `docs/stats-bot.md`, `BOT_COMMANDS.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_news_place` 17 (new), `test_match_days_website` 10 (1 new), `test_stats_after_match` 21 (1 new), `test_warmups` 18, `test_match_days` 39, `test_match_days_stages` 2, `test_match_day_stats` 15, `test_tournament_watch` 15, `test_tournament_daily_notices` 3, `test_tournament_today` 3, `test_tournament_strict_panel` 4, `test_tournament_intelligence` 20, `test_cmu_gpt_evidence` 6, `test_club_coaches_hq` 26, `test_franchise_club_drafts` 17, `test_pitch_draft` 28, `test_dynamics_admin_web` 13, `test_league_seasons` 31, `test_database_startup` 4, `test_s7_graphics` 62, `test_stats_bot` 16, `test_stats_two_bots` 18, `test_stats_platform` 61, `test_tournament_match_delivery` 2, `test_tournament_rounds_and_sim` 58, `test_tournament_channels` and `test_team_of_tournament`. The section was looked at in a browser.
+
+**Known bugs**: `test_bot_menu_commands` 1, the older one. Never tried with a real channel.
+
+**Pending**: merge, then deploy the main bot with the website first (it adds the column), then Stats HQ and the Draft-auction bot. The user adds the bots to the channel as admins and types its name.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
 ## 2026-12-28: warm-ups at the top of Match days, and two menu links (pull request #720, merged into `main` as `54a31d4`)
 
 **The user reported**: "I can't see warmup".

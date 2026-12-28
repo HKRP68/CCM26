@@ -509,7 +509,7 @@ def opening_post(session, tour, day, now, *, picture=True):
         text = (f"🛌 <b>Day {day.day_no}: catch-up day</b> · {escape(tour.name)}\nNo new matches today. "
                 + (f"{len(waiting)} earlier match{'es' if len(waiting) != 1 else ''} can still be played."
                    if waiting else "Everybody is up to date."))
-        return Post(chat_id=tour.announce_chat_id, text=text, kind="match_day")
+        return Post(chat_id=tour.news_chat, text=text, kind="match_day")
     state = "is open" if day.opens_at <= now else f"opens {format_ist(day.opens_at)}"
     text = (f"📅 <b>Day {day.day_no} {state}</b> · {escape(tour.name)}\n"
             f"{_rounds_text(today)} · {len(today)} match{'es' if len(today) != 1 else ''}\n"
@@ -518,7 +518,7 @@ def opening_post(session, tour, day, now, *, picture=True):
     if png is None:
         teams = _names(session, tour)
         text += "\n\n" + "\n".join(f"<code>M{f.match_no}</code> {_versus(f, teams)}" for f in today)
-    return Post(chat_id=tour.announce_chat_id, text=text, photo=png, kind="match_day")
+    return Post(chat_id=tour.news_chat, text=text, photo=png, kind="match_day")
 
 
 def closing_post(session, tour, day, now, *, picture=True):
@@ -533,7 +533,7 @@ def closing_post(session, tour, day, now, *, picture=True):
     else:
         text = f"✅ <b>Day {day.day_no} complete</b> · {len(today)}/{len(today)} played"
     text += f"\n{escape(tour.name)}"
-    return Post(chat_id=tour.announce_chat_id, text=text, kind="match_day",
+    return Post(chat_id=tour.news_chat, text=text, kind="match_day",
                 photo=_picture(session, tour, day, "close") if picture else None)
 
 
@@ -556,7 +556,7 @@ def _reminder(session, tour, day, now):
         group.append(line + ("\n" + " ".join(people.values()) if people else ""))
         for tg in people:
             private.setdefault(tg, []).append(line)
-    return [Post(chat_id=tour.announce_chat_id, text=head + "\n\n".join(group), kind="match_day_reminder",
+    return [Post(chat_id=tour.news_chat, text=head + "\n\n".join(group), kind="match_day_reminder",
                  dms=[(tg, head + "\n".join(lines)) for tg, lines in private.items()])]
 
 
@@ -579,7 +579,7 @@ def _overdue(session, tour, rows, now):
             + [f"<code>M{f.match_no}</code> {_versus(f, teams)}" for f in waiting]
             + ["", "Nothing is simulated automatically. An admin can settle a match here or on the "
                    "website, or move it to another day. The teams can still play it."])
-        posts.append(Post(chat_id=tour.announce_chat_id, text=text, dm_buttons=True, kind="match_day_overdue",
+        posts.append(Post(chat_id=tour.news_chat, text=text, dm_buttons=True, kind="match_day_overdue",
                           buttons=sim_buttons(waiting, {i: t.name for i, t in teams.items()}),
                           dms=[(tg, text) for tg in _admin_ids()]))
     return posts
@@ -595,7 +595,7 @@ def tick(session, tour, now):
     day = current(rows, now)
     if day is None:
         return []
-    posts, cards = [], bool(tour.match_day_cards and tour.announce_chat_id)
+    posts, cards = [], bool(tour.match_day_cards and tour.news_chat)
     for row in rows:
         if row.closed_posted_at is not None or row.opens_at > now:
             continue

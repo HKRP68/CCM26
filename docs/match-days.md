@@ -34,6 +34,14 @@ In the morning picture a house marks the home team and a plane the away team
 **Matches of later days** are listed everywhere with a lock and the time they
 open. They can be seen, not played.
 
+**A channel for the pictures** (website, Match days, "Where pictures and news go"):
+add the main bot to the channel as an admin who may post, type `@channelname` and
+press *Use this channel*. A private channel is named with the link of any post in
+it. The bot saves it only after it has really posted there. Daily pictures,
+reminders, warm-ups, recaps, the bracket and the posts of Stats HQ then go to the
+channel. The group stays the place for matches and commands. `/tsetchat @channel`
+does the same.
+
 **Warm-up matches** (website, Match days, "Warm-up matches"; match days can be
 off): *Draw* gives every team one friendly; with an odd number of teams one team
 plays twice, once at home and once away. *Send to group and owners* posts the
