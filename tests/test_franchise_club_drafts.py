@@ -76,6 +76,16 @@ def test_an_admin_runs_the_coach_draft_from_the_private_chat(cup):
     assert "It is over" in words and cup.now().draft.status == "done" and not [k for k in keys if "Pause" in k or "Start" in k]
 
 
+def test_the_page_says_who_can_still_counter(cup):
+    C.times(cup.tour, counter=3600)
+    cup.start()
+    C.pick(cup.tour, C.on_turn(cup.now()), C.options(cup.now(), C.on_turn(cup.now()))[0].id)
+    words, keys = send(H.coachdraft, ADMIN)
+    assert "when these clubs say <b>Not for us</b>: " in words and "Alpha" in words.split("Not for us")[1] and "🔨 Sold now (admin)" in keys
+    C.decline(cup.tour, cup.team.id)
+    assert "Alpha" not in send(H.coachdraft, ADMIN)[0].split("Not for us")[1]
+
+
 def test_an_admin_runs_the_pitch_draft(cup):
     words, keys = send(H.pitchdraft, ADMIN)
     assert list(keys) == ["▶️ Start the pitch draft", "🔄 Refresh"]

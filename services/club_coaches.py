@@ -14,9 +14,10 @@ Only what clubs do is kept (``TournamentClubDeal``). Purses, unpaid fees and who
 has left are worked out from that and the completed matches, so taking a result
 back also takes its money back. Money is in whole rupees.
 
-A Head Coach or a coach with three stars who is picked in the draft is not signed at
-once: for some seconds any club can offer more (``counter``). The highest price gets
-him. A club that loses its pick that way picks again.
+A coach who is picked in the draft is not signed at once: for some time any club can
+offer more (``counter``). The highest price gets him, when the time is up, when no
+club is left that could offer more or hasn't said no (``decline``), or when an admin
+says so (``sell``). A club that loses its pick that way picks again.
 
 A new season of a league starts with the coaches and the sponsor each club had
 at the end of the last one (``_carry``). The draft then fills the empty places.
@@ -331,7 +332,7 @@ def in_units(seconds):
 
 def contested(w, coach):
     """Can other clubs offer more for this coach when he is picked?"""
-    return bool(w.draft.counter_seconds) and (coach.kind == "head" or coach.stars == 3)
+    return bool(w.draft.counter_seconds)
 
 
 def counters(w, team_id):
@@ -342,6 +343,11 @@ def counters(w, team_id):
 def _whole(price):
     """An admin can price a coach in parts of a lakh. Clubs offer whole ones."""
     return -(-price // LAKH) * LAKH
+
+
+def waiting(w):
+    """The clubs that can still offer more for the coach on the table and haven't said no."""
+    return [i for i, club in w.clubs.items() if i not in getattr(w.bid, "out", ()) and _run_by(club.team) and no_counter(w, i) is None] if w.bid else []
 
 
 def least(bid):
@@ -650,7 +656,7 @@ def _offer(c, team_id, coach, price, what, now, by=None):
     bid = dict(n=c.w.draft.rev + 1, c=coach.id, p=price, t=team_id, o=team_id, q=None, x=[], w=what, by=by)
     if contested(c.w, coach):
         c.w.bid = SimpleNamespace(**bid)
-        if any(_run_by(club.team) and no_counter(c.w, i) is None for i, club in c.w.clubs.items() if i != team_id):
+        if waiting(c.w):
             c.set(bid_json=json.dumps(bid), ends_at=now + timedelta(seconds=c.w.draft.counter_seconds))
             return
     _sign(c, team_id, coach, by=by, turn=c.w.draft.turn, price=price)
@@ -687,9 +693,48 @@ def counter(tour, team_id, price, *, by=None, only=None, n=None):
         no = no_counter(c.w, team_id, price)
         if no:
             raise Refused(no)
-        new = dict(vars(bid), p=price, t=team_id, q=bid.t, x=sorted({*bid.x, team_id} - {bid.o}), by=by)
-        c.set(bid_json=json.dumps(new), ends_at=now + timedelta(seconds=c.w.draft.counter_seconds))
-        return c.w.coaches[bid.c]
+        new = dict(vars(bid), p=price, t=team_id, q=bid.t, x=sorted({*bid.x, team_id} - {bid.o}), by=by, out=[i for i in getattr(bid, "out", ()) if i != team_id])
+        c.set(bid_json=json.dumps(new), ends_at=now + timedelta(seconds=c.w.draft.counter_seconds or COUNTER))
+        coach = c.w.coaches[bid.c]
+        if not waiting(c.w):
+            _award(c, now)
+        return coach
+
+
+def _on_table(c, n):
+    """The coach on the table, who can be sold now. ``n``: the pick they were looking at."""
+    if c.w.draft.status != "live":
+        raise Refused("The draft is paused." if c.w.draft.status == "paused" else "The draft isn't running.")
+    if c.w.bid is None:
+        raise Refused("There is no coach on the table now.")
+    if n is not None and str(n) != str(c.w.bid.n):
+        raise Refused("Too late: that pick is over.")
+    return c.w.bid
+
+
+def decline(tour, team_id, *, only=None, n=None):
+    """A club doesn't want the coach on the table. When no club is left that could, he is sold at once.
+    Returns the names of the clubs that can still offer more."""
+    with _Change(tour.id) as c:
+        _team(c, team_id, only)
+        team_id, bid = int(team_id), _on_table(c, n)
+        no = no_counter(c.w, team_id)
+        if no:
+            raise Refused(no)
+        c.set(bid_json=json.dumps(dict(vars(bid), out=sorted({*getattr(bid, "out", ()), team_id}))))
+        left = [c.w.clubs[i].team.name for i in waiting(c.w)]
+        if not left:
+            _award(c, datetime.utcnow())
+        return left
+
+
+def sell(tour, *, n=None):
+    """An admin: nobody else wants him, so the highest offer gets him now. Returns ``(coach, club, price)``."""
+    with _Change(tour.id) as c:
+        bid = _on_table(c, n)
+        sold = c.w.coaches[bid.c], c.w.clubs[bid.t].team.name, bid.p
+        _award(c, datetime.utcnow())
+        return sold
 
 
 def _sign(c, team_id, coach, *, by=None, turn=None, price=None):
@@ -1071,7 +1116,7 @@ def board(session, tour, now=None):
     return dict(
         status=d.status, grant=d.grant, seconds=d.seconds, rounds=ROUNDS, rev=d.rev, seats=SEATS, tv=TV,
         left=max(0, round((d.ends_at - (now or datetime.utcnow())).total_seconds())) if d.ends_at else d.left,
-        counter=d.counter_seconds, bid=bid and dict(n=bid.n, coach=bid.c, price=bid.p, team=bid.t, by=bid.o, least=least(bid)),
+        counter=d.counter_seconds, bid=bid and dict(n=bid.n, coach=bid.c, price=bid.p, team=bid.t, by=bid.o, least=least(bid), waiting=len(waiting(w))),
         turn=dict(n=d.turn, team=up, round=d.turn // n + 1, pick=d.turn % n + 1) if up else None,
         order=w.order or sorted(w.clubs, key=lambda i: w.clubs[i].purse),
         next=[i for i in (on_turn(w, d.turn + k) for k in range(1, 6)) if i] if up else [],
@@ -1106,7 +1151,7 @@ def desk(session, tour, team):
         fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" and not over else [],
         seats=dict(now=club.seats, more=Biz.MORE_SEATS, price=Biz.STAND, most=Biz.MOST_SEATS,
                    brings=(crowd(0, club.ticket, seats=club.seats + Biz.MORE_SEATS) - crowd(0, club.ticket, seats=club.seats)) * club.ticket),
-        counter=dict(no=no_counter(w, team.id), left=COUNTERS - counters(w, team.id)) if w.bid and w.draft.status == "live" else None,
+        counter=dict(no=no_counter(w, team.id), left=COUNTERS - counters(w, team.id), out=team.id in getattr(w.bid, "out", ())) if w.bid and w.draft.status == "live" else None,
         staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, price=s.price, fee=s.fee, owed=s.owed, kept=s.kept) for s in _sorted(club.staff)],
         book=_book(club)))
 
@@ -1213,6 +1258,9 @@ def from_website(session, tour, form):
     if what in ("start", "pause", "resume", "undo", "finish"):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
         return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
+    if what == "sell":
+        coach, club, price = sell(tour, n=form.get("n"))
+        return f"{coach.name} is sold to {club} for {money(price)}."
     if what == "settings":
         settings(tour, grant=_amount(form, "grant", CRORE), seconds=read_time(form, "seconds") or 0, counter=read_time(form, "counter"),
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
@@ -1238,7 +1286,7 @@ def website(session, tour):
         return dict(on=False, before=getattr(last_season(session, tour), "name", None), found=len(remaining(session, tour)), spirit=tournament_dynamics.is_enabled(session, tour.id))
     signed = {d.coach_id for d in w.deals if d.what in ("sign", "keep")}
     up = on_turn(w) if w.draft.status in ("live", "paused") else None
-    return dict(on=True, spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
+    return dict(on=True, table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
                 kept=sum(s.kept for c in w.clubs.values() for s in c.staff), picks=len([e for e in w.log if e["w"] in ("sign", "list", "counter")]))

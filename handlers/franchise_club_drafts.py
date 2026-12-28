@@ -85,13 +85,17 @@ def _state(w, what):
         return "⏸ It is paused." + (f" <b>{escape(w.clubs[up].team.name)}</b> pick next." if up in w.clubs else "")
     if RULES[what].on_turn(w) is None:
         return "The next team is being called."
-    return (coach_desk if what == COACH else pitch_desk).clock(w)
+    words = (coach_desk if what == COACH else pitch_desk).clock(w)
+    if getattr(w, "bid", None):
+        names = [escape(w.clubs[i].team.name) for i in C.waiting(w)]
+        words += f"\nHe is sold when the time is up, or when these clubs say <b>Not for us</b>: {', '.join(names)}."
+    return words
 
 
 def _timing(w, what):
     words = f"Time for a pick: <b>{C.span(w.draft.seconds)}</b>."
     if what == COACH:
-        words += f" Then others have <b>{C.span(w.draft.counter_seconds)}</b> to offer more for a Head Coach or a 3-star coach." if w.draft.counter_seconds else " Nobody can counter a pick."
+        words += f" Then others have <b>{C.span(w.draft.counter_seconds)}</b> to offer more for him." if w.draft.counter_seconds else " Nobody can counter a pick."
     return words
 
 

@@ -153,6 +153,10 @@ run in this bot. What they are about, prices and purses are in
 - **Times**: buttons from 60 seconds to 8 hours for a pick, and none to 4 hours
   to counter. The website takes any time up to 24 hours, in seconds, minutes or
   hours. A change counts from the next pick on.
+- **Sold before the time is up**: every coach can be countered, so with a long
+  counter time nobody has to wait for all of it. Clubs press **Not for us** under
+  the coach; when no club is left that could offer more, he is sold at once. A
+  Draft Admin can press **Sold now** there, on the bot's page or on the website.
 - With a pick of 30 minutes or more, the owner gets a second private message
   shortly before it ends, and messages also give the time of day, in IST.
 - A long time makes a long draft. 15 clubs make 90 coach picks and 45 pitch

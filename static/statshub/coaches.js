@@ -68,13 +68,14 @@
         mayI ? h("div", { class: "panel bid" }, h("p", null, h("b", null, "Offer more. "), `At least ${money(b.least)}, you have ${money(m.purse)}.`),
           h("div", { class: "actions" }, [0, 5e6, 1e7].map((x) => b.least + x).filter((v) => v <= m.purse).map((v) => h("button", { type: "button", class: "btn", disabled: busy, "data-at": "c" + v, onclick: () => go(v) }, money(v)))),
           h("div", { class: "actions" }, price("bid" + b.n, b.least, "Your offer in crore"), h("span", { class: "muted" }, "Cr"), h("button", { type: "button", class: "btn soft", disabled: busy, "data-at": "cown", onclick: () => go(typed("bid" + b.n, b.least)) }, "Offer this")),
+          m.counter.out ? h("p", { class: "muted" }, "You said you don't want him. You can still change your mind.") : h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", disabled: busy, "data-at": "cout", onclick: () => send({ do: "decline", n: b.n }, "OK, not for you") }, "Not for us")),
           b.by !== m.team && h("p", { class: "muted" }, `You can counter ${plural(m.counter.left, "more pick")} of other clubs in this draft.`))
           : m && m.counter && !me && h("p", { class: "note" }, m.counter.no)];
     }
     const turnNo = () => board.turn ? board.turn.n : undefined;
     function row(c) {
       const m = mine(), can = m && m.can.includes(c.id), up = can && !board.bid && (board.status === "done" || (board.status === "live" && board.turn && board.turn.team === m.team)), place = wants ? wants.indexOf(c.id) : -1;
-      const fight = up && board.status === "live" && board.counter > 0 && (c.kind === "head" || c.stars === 3), key = "p" + c.id, open = fight && armed === "s" + c.id;
+      const fight = up && board.status === "live" && board.counter > 0, key = "p" + c.id, open = fight && armed === "s" + c.id;
       return h("div", { class: "row coach" + (open ? " open" : "") + (c.team ? " gone" : "") + (up ? " can" : "") }, h("span", { class: "who" }, h("b", null, c.name, " ", stars(c.stars)), h("small", null, c.team ? name(c.team) : `${money(c.price)} · ${money(c.fee)} a home match`)),
         !c.team && m && !m.over && board.status !== "done" && h("button", { type: "button", class: "wish" + (place >= 0 ? " on" : ""), "data-at": "w" + c.id, "aria-pressed": String(place >= 0), "aria-label": place >= 0 ? `${c.name}: number ${place + 1} on your list` : `Put ${c.name} on your list`, onclick: () => { if (place >= 0) wants.splice(place, 1); else wants.push(c.id); draw(); } }, place >= 0 ? `♥ ${place + 1}` : "♡"),
         open && h("span", { class: "own" }, price(key, c.price, `Your price for ${c.name}, in crore`), h("small", null, "Cr. Offer more to keep others away.")),

@@ -71,7 +71,7 @@ def clock(w, names=None):
     return "\n".join(filter(None, [
         f"⏱ <b>{_team(w, team_id)}</b>, it's your turn!" + (f" {names}" if names else ""),
         f"Round {w.draft.turn // n + 1} of {C.ROUNDS}, pick {w.draft.turn % n + 1} · {C.span(left)}{C.until(w.draft.ends_at)} · purse {C.money(w.clubs[team_id].purse)}",
-        what, f"Others can offer more for a Head Coach or a 3-star coach. To name a higher price at once: /sign {escape(own)} 5.5" if own else None, f"Next: {', '.join(after)}" if after else None]))
+        what, f"Others can offer more for the coach you pick. To name a higher price at once: /sign {escape(own)} 5.5" if own else None, f"Next: {', '.join(after)}" if after else None]))
 
 
 def offer(w):
