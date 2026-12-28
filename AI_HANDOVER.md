@@ -1,4 +1,4 @@
-## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (branch only, not in `main` yet)
+## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (pull request #724, merged into `main` as `f5be539`)
 
 **The user asked** for a 16:10 movie intro of Season 7 (action, drama, a twist, every team with its own story), made from the info file of the live website and a list of the captains.
 
@@ -15,9 +15,9 @@
 
 **Seen in the live file, for the admin to check**: Hyderabad Lions has no owner name; Rajasthan Obsidian has no head coach.
 
-**Pending**: a pull request for the captain fix, only when the user says yes. Then deploy: main bot with the website, then Stats HQ.
+**Pending**: deploy by the user: main bot with the website, then Stats HQ.
 
-**Exact next step**: wait for the user's answer about that pull request.
+**Exact next step**: none in the code. If the user sends the owner name of Hyderabad Lions, it goes into the movie credits (a scratch job, not in the repo).
 
 ## 2026-12-28: Top 8 Double Chance Playoffs, and one file with all tournament info (pull request #723, merged into `main` as `022d617`)
 
