@@ -71,7 +71,6 @@
         section("Pitches", null, h("div", { class: "pitches" }, board.pitches.map((p) => card(p, jobs(p))))),
         h("p", { class: "note" }, h("b", null, "Groundstaff. "), job),
         board.new && relay(board.new),
-        board.draft === "done" && h("p", { class: "note" }, link(T("pitches"), {}, "Who has which pitches")),
         board.matches.length > 0 && section("Your home matches", null, h("div", { class: "games" }, board.matches.map(game)), note("Your opponent sees your choice. It can't change once both captains are told, before the toss.")),
       ].flat().filter(Boolean));
       if (at) { const again = box.querySelector(`[data-at="${at}"]`); if (again) again.focus({ preventScroll: true }); }
@@ -89,12 +88,13 @@
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("ground/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
       HQ.club.coat(team, board.stadium || "Home ground"), editor(board, team, ov.tournament)];
   };
-  /* On My club: what there is to do at the ground. */
+  /* On My club: only what has to be decided. Without a choice for a match the freshest pitch is used, so that is no panel. */
   function reminder(own) {
     if (!own || !own.ground) return null;
-    const { state, words } = own.ground, todo = state === "types" || state === "draft" || state === "match";
-    return h("div", { class: "panel switch team-set " + (todo ? "none" : "ready") }, h("div", null, h("b", null, { draft: "The pitch draft is on", types: "Choose your home pitches", match: "Choose the pitch for your next home match", job: "Your groundstaff are waiting", ok: "Your home ground" }[state]), h("p", null, words)),
-      link(T(state === "draft" ? "pitches" : "ground/" + own.id), { class: "btn" + (todo ? "" : " soft") }, state === "draft" ? "Open the draft" : "Open ground"));
+    const { state, words } = own.ground, draft = state === "draft";
+    if (!draft && state !== "types") return null;
+    return h("div", { class: "panel switch team-set none" }, h("div", null, h("b", null, { draft: "The pitch draft is on", types: "Choose your home pitches" }[state]), h("p", null, words)),
+      link(T(state === "draft" ? "pitches" : "ground/" + own.id), { class: "btn" }, state === "draft" ? "Open the draft" : "Open ground"));
   }
   HQ.ground = { show, reminder, art, SOIL };
 })();

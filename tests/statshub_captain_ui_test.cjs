@@ -13,7 +13,7 @@ global.HQ = { pages: {}, h, mine: [own], T: (x) => "/t/1/" + x, link: (to, props
 require("../static/statshub/captain.js");
 (async () => {
   assert.match(words(HQ.captain.reminder(own, {})), /Name your captain/); assert.equal(HQ.captain.reminder({ ...own, captain: { name: "A", words: null } }, {}), null);
-  assert.match(words(HQ.captain.reminder({ ...own, captain: { name: "A", words: null } }, null)), /Captain: A/); assert.equal(HQ.captain.reminder({}, {}), null);
+  assert.match(words(HQ.captain.reminder({ ...own, captain: { name: "A", words: "A is injured" } })), /needs a look/); assert.equal(HQ.captain.reminder({}, {}), null);
   const page = HQ.captain.editor(board, { id: 5 }, { id: 1 });
   assert.ok(words(page).includes("is your captain") && words(page).includes("A captain from here gives") && !find(page, "save"));
   assert.ok(!/undefined|null|NaN/.test(words(page)), words(page));
