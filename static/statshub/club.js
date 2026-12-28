@@ -70,6 +70,13 @@
       h("button", { type: "button", class: "btn" + (state === "off" ? "" : " soft"), onclick: async (e) => { const next = state === "off" || state === "blocked" ? "on" : "off"; e.currentTarget.disabled = true; try { HQ.news = await HQ.choose(next); } catch (x) { HQ.toast(x.message); } draw(HQ.news); } }, state === "off" || state === "blocked" ? "Turn on" : "Turn off"));
     draw(HQ.news); return box;
   }
+  /* Pages of the club with nothing to decide now: one line of buttons, no panels. */
+  function shortcuts(me, room) {
+    if (!me) return null;
+    const ground = me.ground && me.ground.state !== "draft" && !HQ.ground.reminder(me), to = [me.sheet && !HQ.sheet.reminder(me) && ["xi/", "Playing XI"], me.captain && !room && !HQ.captain.reminder(me, room) && ["captain/", "Captain"],
+      me.coaches && !HQ.coaches.reminder(me) && ["coaches/", "Coaches and money"], ground && ["ground/", { job: "Home ground: 1 job", match: "Home ground: choose pitch" }[me.ground.state] || "Home ground"]].filter(Boolean);
+    return to.length > 0 && h("div", { class: "actions shortcuts" }, to.map(([page, words]) => link(T(page + me.id), { class: "btn soft" }, words)));
+  }
   pages.club = async (route, ov) => {
     const own = (HQ.mine || []).filter((m) => m.t === ov.tournament.id), id = +route.args[0] || (own[0] || {}).id, me = own.find((m) => m.id === id), names = me && me.captain ? me : null;
     if (!id) return HQ.initData && !HQ.mine ? h("div", { class: "sk tall" }) : empty("No club here yet", "This page is for the owners of a team in this tournament. The tournament's admin sets who owns which team.", link(T("table"), { class: "btn" }, "See every team"));
@@ -78,7 +85,7 @@
     const heads = [[st.place ? ordinal(st.place) : DASH, st.group || "place"], [st.points, "points"], [`${x.record.w}-${x.record.l}`, "won, lost"], [st.left, "to play"]];
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("club/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
       HQ.sheet.reminder(me), HQ.captain.reminder(me, x.room), HQ.ground.reminder(me), HQ.coaches.reminder(me),
-      coat(t, row && row.form.length ? h("span", { class: "form-line", style: { margin: 0 } }, form(row.form)) : null, heads), need(st, ov.tournament),
+      coat(t, row && row.form.length ? h("span", { class: "form-line", style: { margin: 0 } }, form(row.form)) : null, heads), need(st, ov.tournament), shortcuts(me, x.room),
       next.length > 0 && section("Next match", next.length > 1 && more(T(`team/${id}/results`), `${next.length} to play`), duel(next[0], id, ov)),
       !next.length && st.left > 0 && section("Next match", null, h("div", { class: "panel" }, `${plural(st.left, "league match", "league matches")} to play. The next one shows here when its round opens.`)),
       hurt.length > 0 && section("Injured", null, h("div", { class: "list" }, hurt.map((i) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, i.player_name), h("small", null, i.injury_type)), h("span", null, plural(i.matches_remaining, "match", "matches")))))),
@@ -88,5 +95,5 @@
       mine && HQ.news && section("Messages from the bot", null, news()),
       h("div", { class: "actions" }, link(T("team/" + id), { class: "btn soft" }, "Team figures"), link(T(`stats/whatif/${id}`), { class: "btn soft" }, "What happens when…"))];
   };
-  HQ.club = { coat, need, room, rooms };
+  HQ.club = { coat, need, room, rooms, shortcuts };
 })();

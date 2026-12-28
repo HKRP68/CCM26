@@ -26,6 +26,15 @@ require("../static/statshub/sheet.js"); require("../static/statshub/captain.js")
   assert.ok(!text.includes("Playing XI"));                                      // teams aren't named ahead here
   HQ.mine[0].sheet = { state: "fix", words: "Injured: Someone." };
   assert.match(words(await ownPage()), /needs a change.*Injured: Someone/s);
+  /* Once the drafts are over, what needs no decision is one line of buttons and no panel. */
+  const quiet = (states) => { Object.assign(HQ.mine[0], states); return ownPage().then(words); };
+  const over = await quiet({ sheet: { state: "ready" }, captain: { name: "A", words: null }, coaches: { state: "ok", words: "6 coaches." }, ground: { state: "match", words: "On pitch 1." } });
+  for (const part of ["Playing XI", "Coaches and money", "Home ground: choose pitch"]) assert.ok(over.includes(part), part);
+  assert.ok(!/draft|6 coaches|On pitch 1|XI is set/i.test(over), over);
+  const on = await quiet({ coaches: { state: "draft", words: "The coach draft is on." }, ground: { state: "draft", words: "The pitch draft is on." } });
+  assert.ok(on.includes("The coach draft") && on.includes("The pitch draft is on") && !on.includes("Coaches and money"));
+  assert.match(await quiet({ coaches: { state: "unpaid", words: "You owe 1 Cr." } }), /A coach is angry/);
+  for (const key of ["sheet", "captain", "coaches", "ground"]) delete HQ.mine[0][key];
   const button = find(page, (n) => n.tag === "button")[0], press = (now) => button.props.onclick({ currentTarget: {} });
   await press(); assert.equal(HQ.news, "off"); assert.ok(words(page).includes("Messages are off"));
   route.args = [String(ov.teams.find((t) => t.id !== id).id)];                 // someone else's club has no switch

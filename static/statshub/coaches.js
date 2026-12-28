@@ -20,7 +20,7 @@
   /* The whole page. `board` is replaced whenever the server says something new. */
   function screen(board, team, ov) {
     const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
-    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false, reads = 0;
+    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false, browse = false, reads = 0;
     const mine = () => board.mine, sum = () => JSON.stringify({ ...board, left: 0, state: 0 }); // all but the clock
     const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
     let saved = JSON.stringify(wants);
@@ -82,10 +82,13 @@
         up && sure("s" + c.id, "Sign", fight ? "Offer this" : `${money(c.price)}: sure?`, () => send({ do: "sign", coach: c.id, price: fight ? typed(key, c.price) : undefined, turn: board.status === "live" ? turnNo() : undefined }, fight ? `Your offer for ${c.name} is in` : `${c.name} signed`)));
     }
     function market() {
-      const m = mine(), kinds = board.kinds, now = kind || (m && m.can.length ? board.coaches.find((c) => m.can.includes(c.id)).kind : "head"), about = kinds.find((k) => k.key === now), list = board.coaches.filter((c) => c.kind === now), free = list.filter((c) => !c.team), gone = list.filter((c) => c.team);
+      const m = mine(), done = board.status === "done", lacks = done && m ? board.kinds.filter((k) => !m.staff.some((s) => s.kind === k.key)) : [];
+      /* After the draft: only for a club that misses someone, or that asks who is free. */
+      if (done && (!m || m.over || !lacks.length && !browse)) return null;
+      const kinds = done && !browse ? lacks : board.kinds, now = kinds.some((k) => k.key === kind) && kind || (m && m.can.length ? board.coaches.find((c) => m.can.includes(c.id)).kind : kinds[0].key), about = kinds.find((k) => k.key === now), list = board.coaches.filter((c) => c.kind === now), free = list.filter((c) => !c.team), gone = list.filter((c) => c.team);
       const me = m && !board.bid && board.status === "live" && board.turn && board.turn.team === m.team;
-      return section(board.status === "done" ? "Coaches" : "Choose a coach", null, choice(kinds.map((k) => [k.key, k.name.replace(" Coach", "")]), now, (k) => { kind = k; armed = null; draw(); }, "Kind of coach"),
-        h("p", { class: "note about" }, about.about), h("div", { class: "list" }, free.map(row), gone.map(row)),
+      return section(done ? "Free coaches" : "Choose a coach", null, choice(kinds.map((k) => [k.key, k.name.replace(" Coach", "")]), now, (k) => { kind = k; armed = null; draw(); }, "Kind of coach"),
+        h("p", { class: "note about" }, about.about), h("div", { class: "list" }, free.map(row), !done && gone.map(row)), done && !free.length && note("Nobody of this kind is free."),
         me && h("div", { class: "actions" }, sure("pass", "Pass this round", "Pass: sure?", () => send({ do: "pass", turn: turnNo() }, "You passed"))));
     }
     function saver() {
@@ -101,7 +104,9 @@
         m.staff.length > 0 && section("Your coaches", null, h("div", { class: "list" }, m.staff.map((s) => h("div", { class: "row coach" + (s.owed ? " angry" : "") }, face(s.kind), h("span", { class: "who" }, h("b", null, s.name, " ", stars(s.stars)), h("small", null, s.owed ? `😡 You owe ${money(s.owed)}` : `${money(s.fee)} a home match` + (s.kept ? " · stayed from last season" : ""))),
           over && s.owed > 0 && sure("p" + s.id, "Pay", `${money(s.owed)}: sure?`, () => send({ do: "pay", coach: s.id }, "Paid"), s.owed > m.purse ? { disabled: true, title: "Your purse is too small" } : null),
           over && sure("r" + s.id, "Let go", `Costs ${money(s.owed || s.fee)}: sure?`, () => send({ do: "release", coach: s.id }, `${s.name} has left`), (s.owed || s.fee) > m.purse ? { disabled: true, title: "Your purse is too small" } : null)))),
+          board.status === "done" && !m.over && m.staff.length >= board.kinds.length && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", "data-at": "browse", onclick: () => { browse = !browse; draw(); } }, browse ? "Hide free coaches" : "See free coaches")),
           !m.over && note("A coach you can't pay gets angry: no help, a slightly weaker team, lower morale. If the next fee can't be paid either, the coach leaves.")),
+        board.status === "done" && market(),
         (m.sponsor || !m.over) && section("Shirt sponsor", null, [m.sponsor && h("div", { class: "panel" }, h("p", null, h("b", null, m.sponsor.name), " is on your shirt this season."), h("p", { class: "muted" }, terms(m.sponsor))),
           m.offers.length > 0 && [m.sponsor && note("Your sponsor stayed from last season. Until your first match you can still change to one of these."), h("div", { class: "offers" }, m.offers.map((o) => h("div", { class: "panel offer" }, h("small", null, o.title), h("b", null, o.name), h("p", null, terms(o)), h("p", { class: "muted" }, o.about), sure("o" + o.key, "Take this offer", "For the season: sure?", () => send({ do: "sponsor", sponsor: o.key }, `${o.name} is your sponsor`))))), note("One sponsor for the whole season. It pays for every match after you sign.")]]),
         section("Targets", null, h("div", { class: "list" }, m.targets.map((t) => h("div", { class: "row" + (t.done ? " reached" : "") }, h("span", { class: "who" }, h("b", null, t.title), h("small", null, t.done ? "Reached" : t.need > 1 ? `${t.now.toLocaleString("en")} of ${t.need.toLocaleString("en")}` : "Not yet")), h("span", { class: t.done ? "up" : "muted" }, `${t.done ? "✓ " : ""}+${money(t.bonus)}`))))),
@@ -124,7 +129,7 @@
     function draw() {
       const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.at : null, live = board.status === "live" || board.status === "paused";
       drawn = sum();
-      box.replaceChildren(...[said && h("p", { class: "ribbon bad", role: "alert" }, said), stage(), live || board.status === "setup" ? [market(), club(), story(), clubs()] : [club(), market(), clubs(), story()], saver()].flat(3).filter(Boolean));
+      box.replaceChildren(...[said && h("p", { class: "ribbon bad", role: "alert" }, said), stage(), live || board.status === "setup" ? [market(), club(), story(), clubs()] : board.status === "done" ? [club(), clubs()] : [club(), market(), clubs(), story()], saver()].flat(3).filter(Boolean));
       if (at) { const again = box.querySelector(`[data-at="${at}"]`); if (again) again.focus({ preventScroll: true }); }
     }
     take(board); draw();
@@ -156,11 +161,12 @@
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("coaches/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
       mine ? HQ.club.coat(HQ.teams[id], "Club and coaches") : h("div", { class: "block-head" }, h("h1", null, "Clubs and coaches")), screen(board, mine ? HQ.teams[id] : null, ov)];
   };
-  /* On My club: what there is to do. */
+  /* On My club: only what there is to do. */
   function reminder(own) {
     if (!own || !own.coaches) return null;
     const { state, words } = own.coaches, todo = ["pick", "unpaid", "hire", "setup", "sponsor"].includes(state);
-    return h("div", { class: "panel switch team-set " + (todo ? "none" : "ready") }, h("div", null, h("b", null, { setup: "The coach draft is coming", pick: "Your turn in the coach draft", draft: "The coach draft", unpaid: "A coach is angry", hire: "You have no Head Coach", sponsor: "Choose your shirt sponsor", ok: "Your coaches and money", over: "Your club's season" }[state]), h("p", null, words)),
+    if (state === "ok" || state === "over") return null;
+    return h("div", { class: "panel switch team-set " + (todo ? "none" : "ready") }, h("div", null, h("b", null, { setup: "The coach draft is coming", pick: "Your turn in the coach draft", draft: "The coach draft", unpaid: "A coach is angry", hire: "You have no Head Coach", sponsor: "Choose your shirt sponsor" }[state]), h("p", null, words)),
       link(T("coaches/" + own.id), { class: "btn" + (todo ? "" : " soft") }, "Open"));
   }
   HQ.coaches = { show, reminder, money, screen, face, stars };

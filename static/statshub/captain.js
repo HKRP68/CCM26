@@ -51,12 +51,12 @@
       HQ.club.coat(team, "Your captain"), editor(board, team, ov.tournament),
       note("Your captain leads every match until you change it. The bonus counts only when he is in the starting eleven.")];
   };
-  /* On My club, when something is wrong with the captain, or when there is no dressing room to show him in. */
-  function reminder(own, room) {
-    if (!own || !own.captain || (room && !own.captain.words)) return null;
+  /* On My club, only when something is wrong with the captain. */
+  function reminder(own) {
+    if (!own || !own.captain || !own.captain.words) return null;
     const { name, words } = own.captain;
-    return h("div", { class: "panel switch team-set " + (words ? "none" : "ready") }, h("div", null, h("b", null, !name ? "Name your captain" : words ? "Your captain needs a look" : `Captain: ${name}`), h("p", null, words || "Leads your team in every match.")),
-      link(T("captain/" + own.id), { class: "btn" + (words ? "" : " soft") }, name ? "Change" : "Choose"));
+    return h("div", { class: "panel switch team-set none" }, h("div", null, h("b", null, !name ? "Name your captain" : "Your captain needs a look"), h("p", null, words)),
+      link(T("captain/" + own.id), { class: "btn" }, name ? "Change" : "Choose"));
   }
   HQ.captain = { editor, reminder };
 })();

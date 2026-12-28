@@ -253,6 +253,8 @@ Answers with figures come with a picture, except `/statstour`, `/seasons` and `/
 The look follows the CMU Season 7 graphics package: navy ground, faceted ice, cyan strips, leaning plates, and each team's own colour. The question mark, then Display, has a light version. The 15 Season 7 teams show the package's colour and logo when none is set on the website.
 
 - **My club** (only for people who own a team in the tournament): place and what is needed, the next match against that opponent, injuries, morale, unity and captain form, how each match moved them and why, fans and reputation, and the switch for private messages.
+  - Panels at the top show only what needs a decision: no Playing XI, a captain who doesn't count, a draft that is coming or on, an unpaid coach, no sponsor. The rest is one line of buttons (Playing XI, Coaches and money, Home ground).
+  - After the coach draft, **Coaches and money** no longer lists the market and the last picks. **See free coaches** opens the list; a club that misses a kind sees those coaches at once.
 - **Home**: live scoreboard or latest result, the story so far, table, leaders, fixtures, injuries and news.
 - **Table**: standings with form and what each team needs, every dressing room side by side (each team's own page has its details too), position after every round, net run rate, playoffs.
 - **Matches**: scorecards, over-by-over charts, partnerships, fall of wickets, scorecard pictures, live scores.

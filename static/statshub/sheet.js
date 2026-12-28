@@ -98,12 +98,13 @@
       HQ.club.coat(team, "Your team for every match, until you change it"), editor(board, team, ov.tournament),
       note("Right after the toss the bot posts this team by itself. Nobody else can see it before. If someone is injured by then, one of your Impact options takes the place.")];
   };
-  /* On My club: is the team named, and the way to it. */
+  /* On My club: only when the team isn't named or can't play like that. */
   function reminder(own) {
     if (!own || !own.sheet) return null;
     const { state, words } = own.sheet;
-    return h("div", { class: "panel switch team-set " + state }, h("div", null, h("b", null, state === "ready" ? "Your Playing XI is set" : state === "none" ? "Name your Playing XI" : "Your Playing XI needs a change"),
-      h("p", null, state === "ready" ? "It plays by itself after the toss, with your Impact options." : state === "none" ? "After the toss nobody picks any more. Name your eleven and the Impact options now." : words)), link(T("xi/" + own.id), { class: "btn" + (state === "ready" ? " soft" : "") }, state === "ready" ? "Change" : "Set team"));
+    if (state === "ready") return null;
+    return h("div", { class: "panel switch team-set " + state }, h("div", null, h("b", null, state === "none" ? "Name your Playing XI" : "Your Playing XI needs a change"),
+      h("p", null, state === "none" ? "After the toss nobody picks any more. Name your eleven and the Impact options now." : words)), link(T("xi/" + own.id), { class: "btn" }, "Set team"));
   }
   HQ.sheet = { checks, swapped, reminder };
 })();

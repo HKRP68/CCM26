@@ -1,4 +1,22 @@
-## 2026-12-28: no daily duty before Day 1 (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: My club without drafts that are over (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+
+**The user asked**: after the coach draft and the pitch draft are done, don't show them in My club, and no extra things.
+
+**Completed** (Mini App of Stats HQ only, `static/statshub/`)
+- `club.js` `shortcuts`: one line of buttons (Playing XI, Captain when there is no Captain section, Coaches and money, Home ground) in place of the panels that asked for nothing.
+- The `reminder` of `sheet.js`, `captain.js`, `coaches.js` and `ground.js` gives a panel only when something needs a decision. The pitch for the next match is a button now, because the freshest one is used without a choice.
+- `coaches.js`: after the draft no Last picks and no market. A club that misses a kind sees those coaches; the others press "See free coaches". `ground.js`: no link to the finished pitch draft.
+- Docs: `docs/stats-bot.md`. Tests: `statshub_club_ui_test.cjs`, `statshub_coaches_ui_test.cjs`, `statshub_captain_ui_test.cjs`, `statshub_ground_ui_test.cjs`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_club_coaches_hq` 26, `test_home_ground_hq` 19, `test_team_sheet_hq` 13, `test_team_captain` 9, `test_stats_hub` 18, `test_coach_stats` 7, `test_stats_platform` 61, `test_stats_club` 21. The pages were opened in a browser on a copy of the demo data with both drafts over.
+
+**Known bugs**: none new; the older ones are in the entries below.
+
+**Pending**: a pull request when the user says so, then the user deploys Stats HQ. Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
+## 2026-12-28: no daily duty before Day 1 (pull request #716, merged into `main` as `7cd7a31`)
 
 **The user reported** (picture of `/cttoday`): a daily deadline tonight and "obligation 0/1", while Day 1 opens on 1 January.
 
@@ -12,9 +30,9 @@
 
 **Known bugs**: none new; the older ones are in the entries below.
 
-**Pending**: a pull request when the user says so, then the user deploys the main bot and the website. Not tried in real Telegram yet.
+**Pending**: the user deploys the main bot and the website. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: the AI finishes the coach draft (pull request #715, merged into `main` as `8caaa5b`)
 

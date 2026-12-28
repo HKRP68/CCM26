@@ -12,6 +12,7 @@ assert.ok(shown.includes("Stephen Fleming") && shown.includes("Head Coach") && s
 assert.equal(HQ.coaches.show(null), null); assert.equal(HQ.coaches.reminder({}), null);
 assert.ok(text(HQ.coaches.show([])).includes("No coach yet"));
 const line = HQ.coaches.reminder({ id: 7, coaches: mine.state });
+for (const state of ["ok", "over"]) assert.equal(HQ.coaches.reminder({ id: 7, coaches: { state, words: "x" } }), null);
 assert.ok(text(line).includes(mine.state.words) && JSON.stringify(line).includes("/t/1/coaches/7"));
 
 /* An open page is drawn again for whatever is new, and not for the clock alone. */
