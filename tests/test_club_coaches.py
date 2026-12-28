@@ -426,6 +426,57 @@ def test_paying_and_letting_go(clubs):
         C.let_go(clubs.tour, clubs.team.id, him)
 
 
+def test_coaches_let_go_by_mistake_come_back(clubs):
+    """One of them has been signed by another club, and one signed again and paid for a second time."""
+    tour, alpha, (_a, bravo, *_rest) = clubs.tour, clubs.team, clubs.everyone
+    names = ["Stephen Fleming", "Paddy Upton", "Rahul Dravid"]
+    bravo.club_purse = 20 * CR
+    clubs.db.commit()
+    clubs.draft(*names[:2])
+    purses = [clubs.club(t).purse for t in (alpha, bravo)]
+    staff = lambda team=None: {s.name: (s.price, s.fee) for s in clubs.club(team).staff}
+    had = staff()
+    for name in names[:2]:
+        C.let_go(tour, alpha.id, clubs.coach(name).id)
+    C.pick(tour, bravo.id, clubs.coach("Stephen Fleming").id)
+    C.pick(tour, alpha.id, clubs.coach(names[2]).id)                 # another Head Coach in the empty place
+    C.pick(tour, alpha.id, clubs.coach("Paddy Upton").id)
+    gone = C.website(clubs.db, tour)["gone"]
+    assert [(t.name, {r["name"].rstrip("⭐ "): r["now"] for r in rows}) for t, rows in gone] == [("Alpha", {"Stephen Fleming": "now with Bravo", "Paddy Upton": "signed again, and paid for again"})]
+    back, lost = C.give_back(tour, str(alpha.id))
+    assert back == names[:2] and lost == {"Bravo": ["Stephen Fleming (4 Cr back)"]}
+    assert staff() == had and not staff(bravo) and [clubs.club(t).purse for t in (alpha, bravo)] == purses
+    assert C.website(clubs.db, tour)["gone"] == [] and clubs.coach(names[2]).id not in clubs.now().hired
+    with pytest.raises(C.Refused, match="nothing to give back"):
+        C.give_back(tour, alpha.id)
+
+
+def test_one_goodbye_is_undone_and_only_until_a_match(clubs):
+    clubs.draft("Stephen Fleming", "Paddy Upton")
+    ids = [clubs.coach(n).id for n in ("Stephen Fleming", "Paddy Upton")]
+    for i in ids:
+        C.let_go(clubs.tour, clubs.team.id, i)
+    assert C.give_back(clubs.tour, clubs.team.id, str(ids[1])) == (["Paddy Upton"], {})
+    assert [s.id for s in clubs.club().staff] == [ids[1]]
+    clubs.play()
+    purse = clubs.club().purse
+    with pytest.raises(C.Refused, match="Alpha have played since Stephen Fleming was let go"):
+        C.give_back(clubs.tour, clubs.team.id)
+    assert clubs.club().purse == purse and [s.id for s in clubs.club().staff] == [ids[1]]
+
+
+def test_a_goodbye_before_the_draft_is_not_undone_after_it(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    tour, (alpha, _bravo) = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    s.db.commit()
+    C.let_go(tour, alpha.id, s.then().clubs[alpha.id].staff[0].id)
+    C.start(tour, random.Random(1))
+    C.finish(tour)
+    assert C.website(s.db, tour)["gone"] == []
+
+
 def test_a_mental_coach_softens_a_defeat(clubs):
     clubs.draft("Stephen Fleming", "Paddy Upton")
     clubs.play(won=False)

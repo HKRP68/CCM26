@@ -1033,6 +1033,49 @@ def let_go(tour, team_id, coach_id, *, by=None, only=None):
         return held.name
 
 
+def let_gone(w):
+    """The coaches clubs let go of since the draft, newest first, each club and coach once: what ``give_back`` can undo."""
+    first = {}
+    for d in w.deals:
+        if d.what == "go" and d.turn is None and d.tournament_team_id in w.clubs and d.coach_id in w.coaches:
+            first.setdefault((d.tournament_team_id, d.coach_id), d)
+    return sorted(first.values(), key=lambda d: -d.id)
+
+
+def _follows(w, d):
+    """What happened because of this goodbye: everything later about the coach, and who the club signed in that place."""
+    kind = w.coaches[d.coach_id].kind
+    return [o for o in w.deals if o.id > d.id and o.what in ("sign", "go", "pay") and (
+        o.coach_id == d.coach_id or o.tournament_team_id == d.tournament_team_id and o.coach_id in w.coaches and w.coaches[o.coach_id].kind == kind)]
+
+
+def give_back(tour, team_id, coach_id=None):
+    """An admin undoes a goodbye that was a mistake (no ``coach_id``: every one of this club). The coach is back with the same
+    contract and the club has its money again. A club that signed the coach since gets its price back.
+    Only while none of these clubs has played since. Returns the coaches' names and the clubs that lost one."""
+    with _Change(tour.id) as c:
+        _not_now(c)
+        chosen = [d for d in let_gone(c.w) if str(d.tournament_team_id) == str(team_id) and coach_id in (None, str(d.coach_id), d.coach_id)]
+        if not chosen:
+            raise Refused("There is nothing to give back. Open the page again.")
+        t, names, lost = _tables(), [], {}
+        for d in sorted(chosen, key=lambda d: d.id):
+            coach, rows = c.w.coaches[d.coach_id], [d, *_follows(c.w, d)]
+            for i in {o.tournament_team_id for o in rows}:
+                club = c.w.clubs.get(i)
+                if club and (club.on_now or any(game.at >= d.at for game in club.played)):
+                    raise Refused(f"{club.team.name} have played since {coach.name} was let go, so that can't be undone any more.")
+            for o in rows[1:]:
+                if o.what == "sign" and o.tournament_team_id != d.tournament_team_id and o.tournament_team_id in c.w.clubs:
+                    lost.setdefault(c.w.clubs[o.tournament_team_id].team.name, []).append(f"{coach.name} ({money(o.price)} back)")
+            c.db.execute(t.deal.delete().where(t.deal.c.id.in_([o.id for o in rows])))
+            c.look()
+            names.append(coach.name)
+        c.set()
+        c.moods()
+        return names, lost
+
+
 def sign_sponsor(tour, team_id, key, *, by=None, only=None):
     """One of the club's three offers, for the whole season. One that stayed can be changed until the first match."""
     with _Change(tour.id) as c:
@@ -1349,6 +1392,9 @@ def from_website(session, tour, form):
     if what == "ai":
         from services import coach_ai
         return coach_ai.said(coach_ai.run(tour))
+    if what == "give_back":
+        names, lost = give_back(tour, form.get("team"), form.get("coach") or None)
+        return " ".join([f"{', '.join(names)}: back with the same contract.", *(f"{club} no longer have {', '.join(gone)}. Tell their owner." for club, gone in lost.items())])
     if what == "sell":
         coach, club, price = sell(tour, n=form.get("n"))
         return f"{coach.name} is sold to {club} for {money(price)}."
@@ -1377,7 +1423,12 @@ def website(session, tour):
         return dict(on=False, before=getattr(last_season(session, tour), "name", None), found=len(remaining(session, tour)), spirit=tournament_dynamics.is_enabled(session, tour.id))
     signed = {d.coach_id for d in w.deals if d.what in ("sign", "keep")}
     up = on_turn(w) if w.draft.status in ("live", "paused") else None
-    return dict(on=True, table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, start=money(w.draft.season_purse or 0), up=w.clubs[up].team.name if up in w.clubs else None,
+    gone = {}
+    for d in let_gone(w) if w.draft.status == "done" else ():
+        now = w.hired.get(d.coach_id)
+        gone.setdefault(d.tournament_team_id, []).append(dict(id=d.coach_id, name=f"{w.coaches[d.coach_id].name} {stars(w.coaches[d.coach_id].stars)}", kind=KINDS[w.coaches[d.coach_id].kind][0], at=d.at + IST,
+                                                            now="free" if now is None else "signed again, and paid for again" if now == d.tournament_team_id else f"now with {w.clubs[now].team.name}", other=now not in (None, d.tournament_team_id)))
+    return dict(on=True, gone=[(w.clubs[i].team, rows) for i, rows in gone.items()], table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, start=money(w.draft.season_purse or 0), up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
                 kept=sum(s.kept for c in w.clubs.values() for s in c.staff), missing=sum(len(KINDS) - len({s.kind for s in c.staff}) for c in w.clubs.values()), ai=bool(w.log and w.log[-1]["w"] == "ai"), picks=sum(len(e.get("k", (0,))) for e in w.log if e["w"] in ("sign", "list", "counter", "ai")))

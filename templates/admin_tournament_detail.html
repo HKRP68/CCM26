@@ -779,6 +779,12 @@
     </tbody></table></div>
     <br><button class="btn" type="submit">Save purses</button>
   </form>
+  {% if club_coaches.gone %}<details style="margin-top:1.2rem" id="let-go"><summary>Coaches let go: undo a mistake</summary>
+    <p>The coach comes back with the same contract, and the money the club paid for the goodbye comes back too. A club that has signed the coach since loses the coach and gets its price back. This works until one of these clubs has played a match.</p>
+    {% for team, rows in club_coaches.gone %}<p style="margin-top:1rem"><strong>{{ team.name }}</strong>{% if rows | length > 1 %} {% call coach_form('give_back') %}<input type="hidden" name="team" value="{{ team.id }}"><button class="btn btn-primary" type="submit" onclick="return confirm('Give all {{ rows | length }} coaches back to this club? Clubs that signed one of them since lose that coach and get their money back.')">Give all {{ rows | length }} back</button>{% endcall %}{% endif %}</p>
+    <div class="table-wrap"><table><tbody>{% for r in rows %}<tr><td><strong>{{ r.name }}</strong><br><small>{{ r.kind }}, let go {{ r.at.strftime('%d %b, %H:%M') }}</small></td><td>{% if r.other %}⚠️ {% endif %}{{ r.now }}</td>
+      <td>{% call coach_form('give_back') %}<input type="hidden" name="team" value="{{ team.id }}"><input type="hidden" name="coach" value="{{ r.id }}"><button class="btn" type="submit" onclick="return confirm('{{ 'Take the coach from the club that has them now, give that club its money back, and put the coach back here?' if r.other else 'Put this coach back with the same contract?' }}')">Give back</button>{% endcall %}</td></tr>{% endfor %}</tbody></table></div>{% endfor %}
+  </details>{% endif %}
   <details style="margin-top:1.2rem"><summary>All {{ club_coaches.coaches | length }} coaches: change, add or remove</summary>
     <p>Add the extra men and women coaches to this tournament. Existing contracts, prices and draft progress stay as they are.</p>
     {% call coach_form('extra_coaches') %}<button class="btn" type="submit">Add extra coaches</button>{% endcall %}

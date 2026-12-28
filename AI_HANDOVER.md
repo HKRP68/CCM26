@@ -1,4 +1,21 @@
-## 2026-12-28: warm-up matches (on the branch, no pull request yet)
+## 2026-12-28: coaches let go by mistake can be given back (on the branch, no pull request yet)
+
+**The user reported**: a team let go of all its coaches by mistake, and another team signed one of them. There was no way to undo that; "Take back the last pick" is refused after such deals.
+
+**Completed**
+- `services/club_coaches.py`: `let_gone` (goodbyes after the draft, first one of each club and coach), `_follows` (later deals about that coach, and who the club signed in that place), `give_back(tour, team_id, coach_id=None)`: deletes those deals in one locked transaction, so contract and purses are what they were. Refused when one of the clubs concerned has played since or is playing. `from_website` does `give_back`; `website` has `gone`.
+- Website: list "Coaches let go: undo a mistake" in Clubs and coaches (`templates/admin_tournament_detail.html`), one coach or all of a club. The answer names the club that lost a coach; no message is sent to that owner.
+- Docs: `docs/stats-bot.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_club_coaches` 69 (3 new), `test_dynamics_admin_web` 13 (more in one), `test_club_coaches_hq` 26, `test_coach_ai` 21, `test_franchise_club_drafts` 17, `test_coach_stats` 7, `test_pitch_draft` 28, `test_warmups` 18. Tried on a copy of the demo data; the list was looked at in a browser.
+
+**Known bugs**: none new; the older ones are in the entries below.
+
+**Pending**: merge, deploy of the website (only the website is needed), then the user presses *Give all back* for that team, before it plays a real match.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
+## 2026-12-28: warm-up matches (pull request #718, merged into `main` as `4dccf0c`)
 
 **The user asked**: before the tournament "8 warm-up matches (7x2) and one team plays another team. Pure warm-up", so that the new features get tried in real Telegram.
 
@@ -17,9 +34,9 @@
 
 **Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot before the first match, then draws the warm-ups. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request (this entry and the one below).
+**Exact next step**: nothing to build until the user asks.
 
-## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (on the branch, no pull request yet)
+## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (pull request #718, merged into `main` as `4dccf0c`)
 
 **The user asked**: in Your club, teams shouldn't start with what the auction left them but all with 50 lakh; the morning day picture should mark home and away teams with symbols; users should see their fixtures although they aren't open. After the trial numbers below the user chose **3 crore** in place of 50 lakh.
 
@@ -39,7 +56,7 @@
 
 **Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot, before the first match so that finished drafts still get the 3 crore. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: My club without drafts that are over (pull request #717, merged into `main` as `69791f8`)
 
