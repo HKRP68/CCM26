@@ -1,4 +1,4 @@
-## 2026-12-28: the AI finishes the coach draft (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: the AI finishes the coach draft (pull request #715, merged into `main` as `8caaa5b`)
 
 **The user asked**: "Coaches draft can we sim to the end. And everyone will get the all type of coaches as their need and according to the purse left (AI draft)."
 
@@ -16,11 +16,11 @@ With 15 clubs and random purses that together are 20% above the cheapest 90 coac
 
 **Known bugs**: none new. A run made after the draft was already over and then taken back isn't told in the group.
 
-**Pending**: one pull request with the captain choice, coach stats and this, when the user says so. Not tried in real Telegram yet.
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge that pull request.
+**Exact next step**: nothing to build until the user asks.
 
-## 2026-12-28: owners name their captain, and coach stats (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: owners name their captain, and coach stats (pull request #715, merged into `main` as `8caaa5b`)
 
 **The user asked**: "Team can name their captain itself. Also have coaches stats too."
 
@@ -38,9 +38,9 @@ With 15 clubs and random purses that together are 20% above the cheapest 90 coac
 **Known bugs**: none new; the older ones are in the entries below.
 **To know**: a franchise has one captain. If it plays two unfinished tournaments with different owners, both can change it.
 
-**Pending**: a pull request when the user says so; the user deploys (this needs only Stats HQ). Not tried in real Telegram yet.
+**Pending**: the user deploys (this needs only Stats HQ). Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: see the entry above.
 
 ## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up (pull request #714, merged into `main` as `7ea93ba`)
 
