@@ -267,7 +267,7 @@ def website(session, tour):
         return None
     found = rows(session, tour.id)
     return dict(rows=found, count=sum(1 for t in teams_of(session, tour.id).values() if t.challenge_team_id), waiting=any(w.post for w in found),
-                fresh=all(w.status == "scheduled" for w in found))
+                fresh=all(w.status == "scheduled" for w in found), begun=begun(session, tour.id))
 
 
 def is_warmup(session, match_id):

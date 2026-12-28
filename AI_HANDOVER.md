@@ -1,4 +1,22 @@
-## 2026-12-28: coaches let go by mistake can be given back (on the branch, no pull request yet)
+## 2026-12-28: warm-ups at the top of Match days, and two menu links (on the branch, no pull request yet)
+
+**The user reported**: "I can't see warmup".
+
+**Cause**: the section was below the calendar on the website's Match days page, so under every day of a 15-team season, and no menu pointed to it. Stats HQ and `/warmup` show nothing until the matches are drawn there. The live Stats HQ already serves the warm-up code; whether the website is deployed is not known.
+
+**Completed**
+- `templates/admin_tournament_match_days.html`: the section comes first until a real match is live or completed, then it goes back below the calendar (`begun` in `services/warmups.website`).
+- `templates/_tournament_studio_nav.html`: links "Warm-up matches" and "Clubs & coaches" (that one had no link either).
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_match_days_website` 9, `test_warmups` 18, `test_match_days_stages` 2, `test_dynamics_admin_web` 13, `test_tournament_studio_v2_templates` 4, `test_partial_round_robin_admin` 20, `test_league_schedule` 6, all passed. The page was looked at in a browser.
+
+**Known bugs**: `test_tournament_studio` 2 fail, on the list of older failures.
+
+**Pending**: merge and deploy of the website.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
+## 2026-12-28: coaches let go by mistake can be given back (pull request #719, merged into `main` as `efb7c0d`)
 
 **The user reported**: a team let go of all its coaches by mistake, and another team signed one of them. There was no way to undo that; "Take back the last pick" is refused after such deals.
 
@@ -11,9 +29,9 @@
 
 **Known bugs**: none new; the older ones are in the entries below.
 
-**Pending**: merge, deploy of the website (only the website is needed), then the user presses *Give all back* for that team, before it plays a real match.
+**Pending**: deploy of the website (only the website is needed), then the user presses *Give all back* for that team, before it plays a real match.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: warm-up matches (pull request #718, merged into `main` as `4dccf0c`)
 
