@@ -1,4 +1,4 @@
-## 2026-12-28: My club without drafts that are over (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: My club without drafts that are over (pull request #717, merged into `main` as `69791f8`)
 
 **The user asked**: after the coach draft and the pitch draft are done, don't show them in My club, and no extra things.
 
@@ -12,9 +12,9 @@
 
 **Known bugs**: none new; the older ones are in the entries below.
 
-**Pending**: a pull request when the user says so, then the user deploys Stats HQ. Not tried in real Telegram yet.
+**Pending**: the user deploys Stats HQ. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: no daily duty before Day 1 (pull request #716, merged into `main` as `7cd7a31`)
 
