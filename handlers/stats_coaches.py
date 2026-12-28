@@ -13,8 +13,9 @@ from services import club_coaches as C, draft_bot
 
 logger = logging.getLogger(__name__)
 #: ``co:<what>:<tournament>:<turn, team, or pick on the table>``. A button of an earlier pick is told so.
-#: ``y<coach>-<lakh>``: at the club's own price, ``c<lakh>``: a counter.
-PRESS = r"^co:(x|q|Q|k(?:head|bat|pace|spin|field|mental)|[pf]\d{1,9}|y\d{1,9}(?:-\d{1,6})?|c\d{1,6}):\d{1,9}:\d{1,9}$"
+#: ``y<coach>-<lakh>``: at the club's own price, ``c<lakh>``: a counter,
+#: ``o``: this club doesn't want him, ``z``: an admin sells him now.
+PRESS = r"^co:(x|q|Q|o|z|k(?:head|bat|pace|spin|field|mental)|[pf]\d{1,9}|y\d{1,9}(?:-\d{1,6})?|c\d{1,6}):\d{1,9}:\d{1,9}$"
 
 
 def _short(name):
@@ -31,7 +32,8 @@ def turn_rows(w, act="x"):
     if w.bid:
         least = C.least(w.bid)
         buttons = [Button(f"Counter: {C.money(price)}", callback_data=f"co:c{price // C.LAKH}:{w.draft.tournament_id}:{w.bid.n}") for price in (least, *C.raises(least))]
-        return [buttons[:2], buttons[2:]]
+        table = lambda words, what: Button(words, callback_data=f"co:{what}:{w.draft.tournament_id}:{w.bid.n}")
+        return [buttons[:2], buttons[2:], [table("🙅 Not for us", "o"), table("🔨 Sold now (admin)", "z")]]
     can, back = C.options(w, team_id), press("‹ Back", "x")
     if act[0] == "p":
         coach = next((c for c in can if str(c.id) == act[1:]), None)
@@ -146,12 +148,22 @@ async def pressed(update, context):
                 C.pay(tour, int(given), act[1:], by=me, only=me)
                 return "Paid. Your coach is happy again.", True, pay_rows(_now(tour), int(given))
             w = _now(tour)
-            if act[0] == "c":
+            if act == "z":
+                from services.franchise_draft import is_draft_admin
+                if not is_draft_admin(session, me):
+                    return "Only Draft Admins can do that. If your club doesn't want him, press Not for us.", True, None
+                coach, club_name, price = C.sell(tour, n=given)
+                return f"{coach.name} is sold to {club_name} for {C.money(price)}.", False, []
+            if act[0] in "co":
                 if w is None or w.bid is None or w.bid.n != int(given):
                     return "Too late: that pick is over.", True, []
                 mine = [i for i in own if i in w.clubs]
                 if not mine:
                     return "Only the owner and co-owners of a team can do that.", True, None
+                if act == "o":
+                    for team_id in [i for i in mine if i in C.waiting(w)] or mine[:1]:
+                        left = C.decline(tour, team_id, only=me, n=int(given))
+                    return (f"OK. {len(left)} other club{'' if len(left) == 1 else 's'} can still offer more." if left else "Nobody else wants him, so he is sold."), False, None if left else []
                 team_id, price = next((i for i in mine if C.no_counter(w, i, int(act[1:]) * C.LAKH) is None), mine[0]), int(act[1:]) * C.LAKH
                 coach = C.counter(tour, team_id, price, by=me, only=me, n=int(given))
                 return f"You offer {C.money(price)} for {coach.name}.", False, []
@@ -185,7 +197,7 @@ async def pressed(update, context):
     await query.answer(said, show_alert=loud)
     if rows is None:
         return
-    links = [r for r in getattr(query.message.reply_markup, "inline_keyboard", ()) if not r[0].callback_data] if query.message else []
+    links = [r for r in getattr(query.message.reply_markup, "inline_keyboard", ()) if not (r[0].callback_data or "").startswith("co:")] if query.message else []
     try:
         await query.edit_message_reply_markup(InlineKeyboardMarkup([*rows, *links]))
     except Exception as exc:
@@ -287,5 +299,5 @@ async def moved(update, context):
 
 def register(application):
     application.add_handler(CommandHandler("coaches", coaches))
-    application.add_handler(CommandHandler(["coachdraft", "pitchdraft", "sign", "counter"], moved, filters=filters.ChatType.PRIVATE))
+    application.add_handler(CommandHandler(["coachdraft", "pitchdraft", "sign", "counter", "sold"], moved, filters=filters.ChatType.PRIVATE))
     application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))      # "Pay", and the buttons of a draft told before it moved

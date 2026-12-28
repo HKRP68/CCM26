@@ -2,6 +2,7 @@
 
 ``/coachdraft`` and ``/pitchdraft`` show how a draft stands, with the buttons to
 pick. Draft Admins start, pause and end it there, and set the time for a pick.
+``/sold`` sells the coach on the table at once.
 Owners pick with those buttons, or with ``/sign`` and ``/counter``. The rules
 are in ``club_coaches`` and ``pitch_draft``, the posts in ``coach_desk`` and
 ``pitch_desk``. Turning clubs and coaches on, and the purses, are on the website.
@@ -85,13 +86,17 @@ def _state(w, what):
         return "⏸ It is paused." + (f" <b>{escape(w.clubs[up].team.name)}</b> pick next." if up in w.clubs else "")
     if RULES[what].on_turn(w) is None:
         return "The next team is being called."
-    return (coach_desk if what == COACH else pitch_desk).clock(w)
+    words = (coach_desk if what == COACH else pitch_desk).clock(w)
+    if getattr(w, "bid", None):
+        names = [escape(w.clubs[i].team.name) for i in C.waiting(w)]
+        words += f"\nHe is sold when the time is up, or when these clubs say <b>Not for us</b>: {', '.join(names)}."
+    return words
 
 
 def _timing(w, what):
     words = f"Time for a pick: <b>{C.span(w.draft.seconds)}</b>."
     if what == COACH:
-        words += f" Then others have <b>{C.span(w.draft.counter_seconds)}</b> to offer more for a Head Coach or a 3-star coach." if w.draft.counter_seconds else " Nobody can counter a pick."
+        words += f" Then others have <b>{C.span(w.draft.counter_seconds)}</b> to offer more for him." if w.draft.counter_seconds else " Nobody can counter a pick."
     return words
 
 
@@ -191,6 +196,35 @@ def _in_this_group(run):
 
 
 sign, counter = _in_this_group(coach_buttons.sign), _in_this_group(coach_buttons.counter)
+
+
+def _sell(session, person, chat_id):
+    """/sold: the coach on the table goes to the highest offer now. Returns what to say."""
+    from services.franchise_draft import is_draft_admin
+    if not is_draft_admin(session, person):
+        return "Only Draft Admins can do that. If your club doesn't want him, press Not for us under the coach."
+    rows = _held(session, chat_id) if chat_id < 0 else _choices(session, COACH, person, chat_id)
+    on = [t for t in rows if (w := C.world(session, t.id)) and w.draft.status == "live" and w.bid]
+    if len(on) > 1:
+        return f"More than one coach is on the table: {', '.join(t.name for t in on)}. Send /sold in the group of the tournament you mean."
+    if not on:
+        return "No coach is on the table now. /sold works in the coach draft, after a club has picked a coach. For the player auction use /asold."
+    session.commit()        # what follows has its own transaction
+    coach, club, price = C.sell(on[0])
+    return f"🔨 {coach.name} is sold to {club} for {C.money(price)}."
+
+
+async def sold(update, context):
+    if update.effective_message is None or update.effective_user is None:
+        return
+    try:
+        words = await S._read(lambda session: _sell(session, update.effective_user.id, update.effective_chat.id))
+    except C.Refused as no:
+        words = str(no)
+    except Exception:
+        logger.exception("/sold failed")
+        words = SORRY
+    await update.effective_message.reply_text(words)
 
 
 # ── Buttons ──────────────────────────────────────────────────────────
@@ -293,7 +327,7 @@ def home_rows():
 
 
 def register(application):
-    for name, run in (("coachdraft", coachdraft), ("pitchdraft", pitchdraft), ("sign", sign), ("counter", counter)):
+    for name, run in (("coachdraft", coachdraft), ("pitchdraft", pitchdraft), ("sign", sign), ("counter", counter), ("sold", sold)):
         application.add_handler(CommandHandler(name, run))
     application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))
     application.add_handler(CallbackQueryHandler(coach_buttons.pressed, pattern=coach_buttons.PRESS))

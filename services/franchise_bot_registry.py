@@ -33,6 +33,7 @@ NATIVE_COMMANDS = (
     (('pitchdraft',), 'The pitch draft of your tournament: whose turn it is, and the buttons to pick. Draft Admins start, pause and time it here.'),
     (('sign',), 'In the coach draft: pick a coach at your own price, in crore. /sign Fleming 5.5'),
     (('counter',), 'In the coach draft: offer more for the coach another club picked, in crore. /counter 5'),
+    (('sold',), 'In the coach draft, for Draft Admins: sell the coach on the table to the highest offer now, without waiting for the time to counter.'),
     (('commands', 'cmds'), 'Search commands and aliases with /commands retention or /commands trade.'),
 )
 

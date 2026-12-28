@@ -876,17 +876,74 @@ def test_a_coach_nobody_can_counter_is_signed_at_once(fight):
         C.pick(tour, C.on_turn(fight.now()), next(c for c in C.options(fight.now(), C.on_turn(fight.now())) if c.stars == 3).id)
         fight.late()
     team = C.on_turn(fight.now())
-    small = next(c for c in C.options(fight.now(), team) if c.stars == 2)
+    small = next(c for c in C.options(fight.now(), team) if c.stars == 1)
+    C.pick(tour, team, small.id)
+    assert fight.now().bid.c == small.id                                                # every kind, and one star too
+    C.undo(tour)
+    C.settings(tour, grant=20 * CR, seconds=90, purses={t.id: 0 for t in fight.everyone}, counter=0)
+    C.resume(tour)
     with pytest.raises(C.Refused, match="Nobody can counter"):
         C.pick(tour, team, small.id, price=small.price + CR)
     C.pick(tour, team, small.id)
     assert fight.now().bid is None and fight.now().hired[small.id] == team
-    C.settings(tour, grant=20 * CR, seconds=90, purses={t.id: 0 for t in fight.everyone}, counter=20)
+    C.times(tour, counter=20)
     fight.db.query(Deal).filter(Deal.tournament_team_id != C.on_turn(fight.now())).update(dict(price=20 * CR))      # nobody else has money
     fight.db.commit()
     big = next(c for c in C.options(fight.now(), C.on_turn(fight.now())) if c.stars == 3)
     C.pick(tour, C.on_turn(fight.now()), big.id)
     assert fight.now().bid is None and big.id in fight.now().hired
+
+
+def test_sold_at_once_when_nobody_else_wants_him(fight):
+    tour, (one, two, three) = fight.tour, fight.others
+    C.times(tour, counter=3600)
+    with pytest.raises(C.Refused, match="no coach on the table"):
+        C.decline(tour, one)
+    C.pick(tour, fight.picker, fight.fleming.id)
+    n = fight.now().bid.n
+    assert sorted(C.waiting(fight.now())) == sorted(fight.others)
+    with pytest.raises(C.Refused, match="your own offer"):
+        C.decline(tour, fight.picker)
+    with pytest.raises(C.Refused, match="Too late"):
+        C.decline(tour, one, n=n + 1)
+    assert len(C.decline(tour, one, n=n)) == 2 and len(C.decline(tour, one, n=n)) == 2 and len(C.decline(tour, two, n=n)) == 1
+    ends = fight.now().draft.ends_at
+    assert ends - datetime.utcnow() > timedelta(minutes=59)                             # saying no doesn't move the clock
+    C.counter(tour, one, 5 * CR, n=n)                                                   # they changed their mind
+    w = fight.now()
+    assert w.bid.out == [two] and sorted(C.waiting(w)) == sorted([fight.picker, three])
+    C.decline(tour, three)
+    assert C.decline(tour, fight.picker) == []
+    w = fight.now()
+    assert w.bid is None and w.hired == {fight.fleming.id: one} and C.on_turn(w) == fight.picker and w.draft.turn == 0
+
+
+def test_an_admin_sells_him_now(fight):
+    tour = fight.tour
+    C.times(tour, counter=3600)
+    with pytest.raises(C.Refused, match="no coach on the table"):
+        C.sell(tour)
+    C.pick(tour, fight.picker, fight.fleming.id)
+    n = fight.now().bid.n
+    with pytest.raises(C.Refused, match="Too late"):
+        C.sell(tour, n=n + 1)
+    C.pause(tour)
+    with pytest.raises(C.Refused, match="paused"):
+        C.sell(tour, n=n)
+    C.resume(tour)
+    coach, club, price = C.sell(tour, n=str(n))
+    w = fight.now()
+    assert (coach.name, club, price) == ("Stephen Fleming", w.clubs[fight.picker].team.name, 4 * CR)
+    assert w.hired == {fight.fleming.id: fight.picker} and w.draft.turn == 1 and w.bid is None
+
+
+def test_a_last_offer_wins_at_once_when_no_club_is_left(fight):
+    tour, (one, two, three) = fight.tour, fight.others
+    C.pick(tour, fight.picker, fight.fleming.id)
+    C.decline(tour, two)
+    C.decline(tour, three)
+    C.counter(tour, one, fight.now().clubs[fight.picker].purse)                         # the club that picked him can't go higher
+    assert fight.now().hired == {fight.fleming.id: one}
 
 
 def test_two_picks_of_others_in_a_draft(fight):

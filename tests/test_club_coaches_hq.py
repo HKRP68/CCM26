@@ -513,7 +513,7 @@ def test_countering_by_button_command_and_app(fight, web):  # noqa: F811
     mine = web(s.owner).json
     assert mine["bid"]["team"] == s.team.id and "highest" in mine["mine"]["counter"]["no"] and mine["bid"]["least"] == 525 * C.LAKH
     C.counter(tour, s.picker, 6 * C.CRORE)
-    assert web(s.owner).json["mine"]["counter"] == dict(no=None, left=1)
+    assert web(s.owner).json["mine"]["counter"] == dict(no=None, left=1, out=False)
     assert web(s.owner, dict(do="counter", price=6 * C.CRORE, n=bid.n)).status_code == 400
     done = web(s.owner, dict(do="counter", price=7 * C.CRORE, n=bid.n))
     assert done.status_code == 200 and done.json["bid"]["price"] == 7 * C.CRORE
@@ -525,6 +525,44 @@ def test_countering_by_button_command_and_app(fight, web):  # noqa: F811
     pick = next(c for c in C.options(s.now(), s.team.id) if c.stars == 3)
     assert "on the table" not in command(H.sign, s.owner, "Nobody") and "No free coach" in said[-1]
     assert "seconds to offer more" in command(H.sign, s.owner, *pick.name.split(), "5", "cr") and s.now().bid.p == 5 * C.CRORE
+
+
+def test_not_for_us_and_sold(fight, web):  # noqa: F811
+    s, tour = fight, fight.tour
+    C.times(tour, counter=3600)
+
+    def tap(who, data, *under):
+        assert re.fullmatch(H.PRESS, data)
+        query = SimpleNamespace(data=data, from_user=SimpleNamespace(id=who), answer=AsyncMock(), edit_message_reply_markup=AsyncMock(),
+                                message=SimpleNamespace(reply_markup=SimpleNamespace(inline_keyboard=[[SimpleNamespace(callback_data=d)] for d in under])))
+        asyncio.run(H.pressed(SimpleNamespace(callback_query=query), None))
+        s.db.expire_all()
+        new = query.edit_message_reply_markup.await_args
+        return query.answer.await_args.args[0], new and new.args[0]
+    C.pick(tour, s.picker, s.fleming.id)
+    keys = {b.text: b.callback_data for row in H.turn_rows(s.now()) for b in row}
+    out, sold = keys["🙅 Not for us"], keys["🔨 Sold now (admin)"]
+    said, buttons = tap(s.owner, out)
+    assert said == "OK. 2 other clubs can still offer more." and buttons is None        # the others still need the buttons
+    assert web(s.owner).json["mine"]["counter"]["out"] is True and web(s.owner).json["bid"]["waiting"] == 2
+    assert web(s.owner, dict(do="decline", n=0)).status_code == 400 and web(s.owner, dict(do="decline", n=s.now().bid.n)).status_code == 200
+    assert "Only the owner" in tap(987654321, out)[0]
+    with patch("services.franchise_draft.is_draft_admin", return_value=False):
+        assert "Only Draft Admins" in tap(s.owner, sold)[0] and s.now().bid
+    with patch("services.franchise_draft.is_draft_admin", return_value=True):
+        said, buttons = tap(5, sold, "co:c425:1:1", f"cd:c:{tour.id}:show")
+        assert "Stephen Fleming is sold to Delta for 4 Cr." == said and s.now().hired[s.fleming.id] == s.picker
+        assert [r[0].callback_data for r in buttons.inline_keyboard] == [f"cd:c:{tour.id}:show"]      # the admin's page keeps its own buttons
+        assert "no coach on the table" in tap(5, sold)[0]
+    assert "over" in tap(s.owner, out)[0]
+    C.pick(tour, C.on_turn(s.now()), C.options(s.now(), C.on_turn(s.now()))[0].id)
+    n = s.now().bid.n
+    left = C.waiting(s.now())
+    for i in left[:-1]:
+        C.decline(tour, i)
+    with patch("services.stats_hub.club.run_by", return_value=[SimpleNamespace(id=left[-1])]), patch.object(C, "_team"):
+        said, buttons = tap(1, f"co:o:{tour.id}:{n}")
+    assert "so he is sold" in said and buttons is not None and s.now().bid is None
 
 
 def test_the_app_draws_it(clubs, web):  # noqa: F811

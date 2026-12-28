@@ -1,4 +1,23 @@
-## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours
+## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up
+
+**The user asked**: with a counter time of 1 hour, how to sell a coach nobody wants to counter; and counters for all kinds of coaches, not only Head Coaches.
+
+**Completed**
+- `services/club_coaches.py`: `contested` is true for every coach while there is a counter time (before: Head Coaches and three stars). `waiting` lists the clubs that can still offer more and haven't said no. `decline` ("Not for us"): when no such club is left the coach is sold at once. `sell`: an admin sells to the highest offer now. `counter` also sells at once when nobody could answer. Who said no is in `bid_json["out"]`; a club can change its mind while he is on the table.
+- Buttons "Not for us" and "Sold now (admin)" under the coach on the table: `handlers/stats_coaches.py` (`co:o:` and `co:z:`, the second checked with `is_draft_admin`). `/coachdraft` lists the clubs that are still waited for (`handlers/franchise_club_drafts.py`).
+- `/sold` in the Draft-auction bot (`handlers/franchise_club_drafts.py::_sell`), for Draft Admins: the same as the button. In a group it is about that group's tournament. `/asold` stays the player auction's.
+- Website: "Sold to <club>" and who can still offer more (`templates/admin_tournament_detail.html`). Mini App: "Not for us" (`static/statshub/coaches.js`, `services/stats_hub/web.py`, `do: "decline"`).
+- Unchanged: a club can go after two picks of others in a draft (`COUNTERS`).
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_club_coaches` 56, `test_club_coaches_hq` 26, `test_franchise_club_drafts` 17, `test_dynamics_admin_web` 13, `test_pitch_draft` 28, `test_stats_bot` 16, `test_stats_club` 21, `test_stats_two_bots` 18, `test_auction_bot_handoff` 13, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_ban_access` 34, all passed. The Mini App button was also pressed in a browser on a copy of the demo data.
+
+**Known bugs**: none new; the older ones are in the entry below.
+
+**Pending**: a pull request when the user says so. Unanswered: 11 home and 11 away matches in the 1.5 round-robin.
+
+**Exact next step**: open the pull request if the user says yes. For the home matches: `services/partial_round_robin.py::build_schedule`.
+
+## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours (pull request #712, merged into `main` as `e417b32`)
 
 **The user asked**: both drafts belong in the Draft-auction bot, easy to find, with a counter there, and the time for a pick in hours.
 
@@ -23,10 +42,10 @@
 - `test_franchise_command_migration` 1, `test_auction_focus` 1 (`abestXI` has a capital, so Telegram commands can't match it), `test_bot_menu_commands` 1, `test_challenge_league_commands` 1, `test_franchise_auction` 1 (`gender` in the details), `test_league_seasons_command` 4, `test_stats_fairness` 1.
 
 **Pending**
-- A pull request, when the user says so. Then they deploy the main bot, the website, Stats HQ and the Draft-auction bot.
-- Unanswered: 11 home and 11 away matches for every team in the 1.5 round-robin.
+- The user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet.
+- Nothing to build for equal home matches: the button **Balance home matches** on the Match days page (`league_schedule_service.balance_homes`) already gives 11 home and 11 away. Tried with 15 teams and a target of 22: 8 to 14 home matches before, 11 for every team after.
 
-**Exact next step**: if the user says yes to the home and away question, change `services/partial_round_robin.py::build_schedule`; tests are in `tests/test_partial_round_robin_admin.py`.
+**Exact next step**: nothing to build until the user asks.
 
 ## Save Team Management asked to log in again (pull request 711, merged into `main`)
 

@@ -383,6 +383,8 @@ def create_app(token=None, health=None, bot=None):
                 C.pick(tour, team.id, coach, price=asked.get("price"), by=user, only=user, turn=turn)
             elif what == "counter":
                 C.counter(tour, team.id, asked.get("price"), by=user, only=user, n=asked.get("n"))
+            elif what == "decline":
+                C.decline(tour, team.id, only=user, n=asked.get("n"))
             elif what == "pass":
                 C.skip(tour, team.id, only=user, turn=turn)
             elif what == "list":
