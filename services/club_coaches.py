@@ -983,7 +983,7 @@ def times(tour, *, seconds=None, counter=None):
 
 
 def longest(w):
-    """At most how many seconds the whole draft takes: every pick and every first counter to the last second."""
+    """How many seconds the draft takes when every pick and one offer for each coach run to the last second. More offers take longer."""
     picks = max(0, len(w.clubs) * ROUNDS - sum(len(c.staff) for c in w.clubs.values() if w.draft.status == "setup"))
     return picks * w.draft.seconds + min(picks, sum(contested(w, c) for c in free(w))) * w.draft.counter_seconds
 

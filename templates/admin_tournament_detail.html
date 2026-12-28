@@ -768,7 +768,7 @@
     <p><label>Extra for every club, in crore <input type="number" name="grant" min="0" max="1000" step="0.01" value="{{ d.grant / club_coaches.crore }}" required></label>
     <label>Time for a pick {{ time_field('seconds', club_coaches.pick_time) }}</label>
     <label>Time for others to offer more for a Head Coach or a 3-star coach (0 = never) {{ time_field('counter', club_coaches.counter_time) }}</label></p>
-    {% if d.status == 'setup' %}<p>With these times the draft takes {{ club_coaches.longest }} at most, when everyone uses all their time.</p>{% endif %}
+    {% if d.status == 'setup' %}<p>With these times the draft takes about {{ club_coaches.longest }} if everyone uses all their time. More than one offer for the same coach makes it longer.</p>{% endif %}
     <div class="table-wrap"><table><thead><tr><th>Club</th><th>Left from the player auction, in crore</th><th>Purse now</th><th>Coaches</th></tr></thead><tbody>
     {% for c in club_coaches.clubs %}<tr><td><strong>{{ c.team.name }}</strong>{% if not c.owner %}<br><small>⚠️ no owner, so the draft passes it over</small>{% endif %}</td><td><input type="number" name="purse_{{ c.team.id }}" min="0" max="1000" step="0.01" style="width:8em" value="{{ (c.had or 0) / club_coaches.crore }}" aria-label="Left from the player auction, {{ c.team.name }}"></td><td>{{ c.purse }}</td><td style="min-width:13em">{{ c.staff | join(', ') or '–' }}</td></tr>{% endfor %}
     </tbody></table></div>

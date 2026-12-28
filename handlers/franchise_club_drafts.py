@@ -204,7 +204,7 @@ def _act(session, what, tour, act, seconds, private):
         if what == PITCH:
             return "How long for each pick? The first team is on the clock at once.", [*_grid([_press(C.span(s), what, tour.id, f"go-{s}") for s in TIMES]), back]
         w = C.world(session, tour.id)
-        return f"The first club is on the clock at once. With these times the draft takes {C.span(C.longest(w))} at most." if w else None, ask("✅ Start now", "go")
+        return f"The first club is on the clock at once. With these times the draft takes about {C.span(C.longest(w))} if everyone uses all their time." if w else None, ask("✅ Start now", "go")
     if act in ("undo", "end"):
         words = "The draft stops there until you press Go on." if act == "undo" else "Picks that are left are made for the teams." if what == PITCH else "No more picks. Free coaches can still be signed in Stats HQ."
         return words, ask("✅ Take back the last pick" if act == "undo" else "✅ End the draft now", f"{act}ok")

@@ -57,7 +57,7 @@ def test_an_admin_runs_the_coach_draft_from_the_private_chat(cup):
     said, words, keys = tap(cup, ADMIN, choice["30 minutes"])
     assert said == "Time to counter: 30 minutes." and cup.now().draft.counter_seconds == 1800
     _, words, sure = tap(cup, ADMIN, keys["▶️ Start the coach draft"])
-    assert "at most" in words and cup.now().draft.status == "setup"
+    assert "if everyone uses all their time" in words and cup.now().draft.status == "setup"
     said, words, keys = tap(cup, ADMIN, sure["✅ Start now"])
     assert "has started" in said and "it's your turn" in words and cup.now().draft.status == "live"
     assert re.search(r"1 hour 59 minutes|1 hour 60 minutes|2 hours", words) and "IST" in words

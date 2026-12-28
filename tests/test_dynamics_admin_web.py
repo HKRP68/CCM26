@@ -330,7 +330,7 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.assertEqual((3600, 1200), (world().draft.seconds, world().draft.counter_seconds))
         self.assertIn('<option value="3600" selected>hours</option>', page)
         self.assertIn('<option value="60" selected>minutes</option>', page)
-        self.assertIn("the draft takes 16 hours at most", page)       # 12 picks of an hour, and 20 minutes for each to counter
+        self.assertIn("the draft takes about 16 hours if", page)       # 12 picks of an hour, and 20 minutes for each to counter
         self.assertIn("Draft-auction bot isn't running", page)
         self.assertIn("/tsetchat", page)
         from services import draft_bot

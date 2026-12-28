@@ -156,7 +156,7 @@ run in this bot. What they are about, prices and purses are in
 - With a pick of 30 minutes or more, the owner gets a second private message
   shortly before it ends, and messages also give the time of day, in IST.
 - A long time makes a long draft. 15 clubs make 90 coach picks and 45 pitch
-  picks. The website shows how long the coach draft takes at most.
+  picks. The website shows how long the coach draft takes if everyone uses all their time.
 - The clock goes on at night. Press **Pause** in the evening and **Go on** in the
   morning if you don't want that.
 - Both are also buttons in the `/auction` menu. The website can do all of this too.
