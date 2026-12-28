@@ -1,10 +1,12 @@
 """The coach draft in the chats: it watches the clock, and tells what happens.
 
-Every few seconds: a pick whose time is up is made from the club's list, or
+The Draft-auction bot runs this (``CoachDesk``, and ``pitch_desk``). Every few seconds: a pick whose time is up is made from the club's list, or
 passed (``club_coaches.tick``). Then the group gets one message with what is new
 and whose turn it is, with the buttons to pick, and that club's owner gets the
-same in private. Free coaches signed after the draft are told too, and after the
-final every owner gets their club's season report.
+same in private, and once more shortly before a long pick is over.
+
+Stats HQ runs what comes after (``ClubDesk``): it tells of free coaches who are
+signed later, and after the final every owner gets their club's season report.
 
 What was posted is noted like the posts after a match (``after_match``), so a
 restart or two copies during a deploy never post twice.
@@ -16,11 +18,12 @@ import logging
 import time
 from types import SimpleNamespace
 
-from services import club_coaches as C
+from services import club_coaches as C, draft_bot
 from services.stats_hub import after_match as A, club
 
 logger = logging.getLogger(__name__)
 EVERY = 3
+CLUBS_EVERY = 20                # seconds between looks for coaches signed after the draft
 REPORTS = 60                    # seconds between looks for a finished final
 KIND, PRIVATE = "hq_coach", "hq_coach_dm"
 WINDOW = timedelta(hours=6)     # signings after the draft that are older stay untold
@@ -67,7 +70,7 @@ def clock(w, names=None):
     what = "Pick your Head Coach." if any(c.kind == "head" for c in C.options(w, team_id)) else "Pick any other coach, one of each kind."
     return "\n".join(filter(None, [
         f"⏱ <b>{_team(w, team_id)}</b>, it's your turn!" + (f" {names}" if names else ""),
-        f"Round {w.draft.turn // n + 1} of {C.ROUNDS}, pick {w.draft.turn % n + 1} · {left} seconds · purse {C.money(w.clubs[team_id].purse)}",
+        f"Round {w.draft.turn // n + 1} of {C.ROUNDS}, pick {w.draft.turn % n + 1} · {C.span(left)}{C.until(w.draft.ends_at)} · purse {C.money(w.clubs[team_id].purse)}",
         what, f"Others can offer more for a Head Coach or a 3-star coach. To name a higher price at once: /sign {escape(own)} 5.5" if own else None, f"Next: {', '.join(after)}" if after else None]))
 
 
@@ -77,7 +80,7 @@ def offer(w):
     first = f"🧢 <b>{_team(w, bid.o)}</b> want {_named(coach)}, {C.KINDS[coach.kind][0]}, for <b>{C.money(bid.p)}</b>{' (from their list)' if bid.w == 'list' else ''}."
     if bid.q:
         first = f"🔥 <b>{_team(w, bid.t)}</b> offer <b>{C.money(bid.p)}</b> for {_named(coach)}!"
-    return f"{first}\n⏱ {w.draft.counter_seconds} seconds to offer more: /counter {least / C.CRORE:g}" + (f"\n{_team(w, bid.o)} can answer too." if bid.t != bid.o else "")
+    return f"{first}\n⏱ {C.span(w.draft.counter_seconds)} to offer more{C.until(w.draft.ends_at)}: /counter {least / C.CRORE:g}" + (f"\n{_team(w, bid.o)} can answer too." if bid.t != bid.o else "")
 
 
 def news(w, last):
@@ -146,11 +149,16 @@ def signed_picture(session, tour, w, team_id, coach, turn=None, price=None):
         facts=[("PRICE", _short(price or coach.price), ""), ("FEE, HOME MATCH", _short(coach.fee), ""), ("PURSE LEFT", _short(club_.purse), ""), ("COACHES", f"{len(club_.staff)} / {C.ROUNDS}", "")])))
 
 
+def _brief(seconds):
+    value, unit = C.in_units(seconds)
+    return f"{value} {({3600: 'HOUR' if value == 1 else 'HOURS', 60: 'MIN', 1: 'SEC'})[unit]}"
+
+
 def start_picture(session, tour, w):
     from services.s7 import brand, draft as cards
     clubs = [w.clubs[i] for i in w.order]
     view = dict(_frame(tour, f"{len(clubs)} CLUBS"), sides=[_side(session, w, i) for i in w.order],
-                facts=[("ROUNDS", C.ROUNDS, ""), ("COACHES", len(w.coaches), ""), ("PURSES", _short(max(c.opening for c in clubs)), f"from {_short(min(c.opening for c in clubs))}"), ("TIME PER PICK", f"{w.draft.seconds} SEC", "")])
+                facts=[("ROUNDS", C.ROUNDS, ""), ("COACHES", len(w.coaches), ""), ("PURSES", _short(max(c.opening for c in clubs)), f"from {_short(min(c.opening for c in clubs))}"), ("TIME PER PICK", _brief(w.draft.seconds), "")])
     return brand.jpeg(cards.start_card(view))
 
 
@@ -171,12 +179,12 @@ def staff_picture(session, tour, w):
 # ── The job ──────────────────────────────────────────────────────────
 
 def _drafts(engine):
-    """``[(tournament, (draft, rev), status, end of the pick, whether the team on the clock was removed)]``"""
+    """``[(tournament, (draft, rev), status, end of the pick, whether the team on the clock was removed, seconds for a pick)]``"""
     from models import TournamentCoachDraft
     d = TournamentCoachDraft.__table__
     with engine.connect() as db:
-        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.created_at, d.c.rev, d.c.status, d.c.ends_at).where(d.c.status != "setup")).all()
-        return [(r.tournament_id, (r.created_at, r.rev), r.status, r.ends_at, r.status == "live" and C.on_turn(C.world(db, r.tournament_id)) is None) for r in rows]
+        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.created_at, d.c.rev, d.c.status, d.c.ends_at, d.c.seconds).where(d.c.status != "setup")).all()
+        return [(r.tournament_id, (r.created_at, r.rev), r.status, r.ends_at, r.status == "live" and C.on_turn(C.world(db, r.tournament_id)) is None, r.seconds) for r in rows]
 
 
 def _look(tournament_id, view):
@@ -203,10 +211,11 @@ class CoachDesk:
 
     def __init__(self, chats=(), private=True, clock=time.monotonic):
         self.chats, self.private, self.clock = tuple(chats), private, clock
-        self.done, self.wait, self.reported = {}, {}, None
+        self.done, self.wait, self.hurried = {}, {}, {}
 
     #: What the pitch draft does its own way (``pitch_desk``).
-    rules, page, button, reported_too = C, "coaches", "Coaches in Stats HQ", True
+    rules, page, button, last = C, "coaches", "All coaches and my list", "coachlast"
+    bot = "Draft-auction bot"
     drafts, find = staticmethod(_drafts), staticmethod(_look)
 
     @staticmethod
@@ -219,6 +228,24 @@ class CoachDesk:
         """``(key, words)`` for the people whose turn it is."""
         return f"hq:coachturn:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}{_table(w) and ':' + _table(w)}", clock(w)
 
+    @staticmethod
+    def hurry(w):
+        """The words shortly before a long pick is over."""
+        team_id = C.on_turn(w)
+        after = "the bot picks the best coach on your list you can afford" if C.wishes(w.clubs[team_id].team) else "you pick nobody this round"
+        return f"⏳ <b>{C.span((w.draft.ends_at - datetime.utcnow()).total_seconds())} left</b>\nPick a coach for {_team(w, team_id)} now. When the time is up, {after}."
+
+    @staticmethod
+    def link(context, chat, text, path):
+        """The Mini App with every coach is in Stats HQ, another bot: a link to it."""
+        from handlers.stats_bot import token_for
+        from services.stats_hub import shared_commands
+        from telegram import InlineKeyboardButton
+        hub = shared_commands.running()
+        return InlineKeyboardButton(text, url=f"https://t.me/{hub['name']}?{'startapp' if hub.get('app') else 'start'}={token_for(path)}") if hub else None
+
+    home = staticmethod(draft_bot.group_of)
+
     async def look(self, context):
         """The job. Never raises: the next look tries again."""
         import database
@@ -227,10 +254,13 @@ class CoachDesk:
         except Exception as exc:
             logger.warning("Coach drafts could not be looked up (%s).", type(exc).__name__)
             return
-        for tid, rev, status, ends_at, gone in drafts:
+        for tid, rev, status, ends_at, gone, seconds in drafts:
             try:
                 if (gone or status == "live" and ends_at and ends_at <= datetime.utcnow()) and await asyncio.to_thread(self.rules.tick, tid):
                     rev = None
+                elif status == "live" and ends_at and self.private and self.hurried.get(tid) != ends_at and ends_at - datetime.utcnow() <= timedelta(seconds=C.last_call(seconds)):
+                    if await self._hurry(context, tid):
+                        self.hurried[tid] = ends_at
                 if rev is not None and self.done.get(tid) == rev or self.clock() < self.wait.get(tid, 0):
                     continue
                 told = await self.post(context, tid)
@@ -242,59 +272,54 @@ class CoachDesk:
                 logger.exception("the coach draft of tournament %s could not be told", tid)
                 self.wait[tid] = self.clock() + AGAIN
 
-        if self.reported_too and self.private and (self.reported is None or self.clock() - self.reported >= REPORTS):
-            self.reported = self.clock()
-            try:
-                await self.reports(context)
-            except Exception:
-                logger.exception("the season reports could not be sent")
-
-    async def reports(self, context):
-        """After the final: each club's season on one picture, for its owners."""
+    async def _hurry(self, context, tid):
+        """Tell the owners on the clock that a long pick is nearly over. True when that is done."""
         import database
-        from handlers.stats_bot import link_button
-        from telegram import InlineKeyboardMarkup
-        import io
-        engine = database.engine
-        for tid, mark, teams in await asyncio.to_thread(_finals, engine):
-            for team_id, person in teams:
-                note, _told = await self._mine(engine, tid, f"hq:report:{mark}:{team_id}", person)
-                if note is None:
-                    continue
-                error = None
-                try:
-                    from services.stats_hub import season_report
-                    made = await asyncio.to_thread(A.Desk._open, tid, lambda session, tour: season_report.report(session, tour, team_id))
-                    if made:
-                        button = link_button(context, SimpleNamespace(type="private"), "Open my club", f"/t/{tid}/coaches/{team_id}")
-                        await context.bot.send_photo(person, io.BytesIO(made[0]), caption=A._fit(made[1]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[button]]) if button else None)
-                except Exception as exc:
-                    error = await self._failed(person, exc)
-                await asyncio.to_thread(A._finish, engine, note, "", (), error)
+        w = await asyncio.to_thread(self.find, tid, lambda session, tour, w: w)
+        team_id = self.rules.on_turn(w) if w and w.draft.status == "live" else None
+        if team_id is None or getattr(w, "bid", None):
+            return True         # nobody to hurry; whoever comes next has a time of their own
+        if w.draft.ends_at - datetime.utcnow() > timedelta(seconds=C.last_call(w.draft.seconds)):
+            return False
+        return await self._owners(context, database.engine, tid, w, f"hq:{self.last}:{_born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", self.hurry(w))
 
-    @staticmethod
-    async def _mine(engine, tid, key, person):
-        """``(note, told)`` for a private message. Without a note: they want none or it went out, or (not ``told``) someone is sending it."""
+    async def _wants(self, tid, person):
+        """The Draft-auction bot asks its owners to pick unless the website turned messages to owners off."""
         from services.stats_hub import owner_news
-        if not await asyncio.to_thread(owner_news.tournament_on, tid) or await asyncio.to_thread(owner_news.wants, person) != owner_news.ON:
+        return await asyncio.to_thread(owner_news.tournament_on, tid)
+
+    async def _mine(self, engine, tid, key, person):
+        """``(note, told)`` for a private message. Without a note: they want none or it went out, or (not ``told``) someone is sending it."""
+        if not await self._wants(tid, person):
             return None, True
         note = await asyncio.to_thread(A._claim, engine, tid, key, str(person), PRIVATE)
         return note, note is not None or key in await asyncio.to_thread(A._posted, engine, tid, str(person))
 
     @staticmethod
-    async def _failed(person, exc):
+    def _unreached(person):
+        """The website lists who has not started the Draft-auction bot."""
+        from database import get_session
+        from services import franchise_draft_alerts
+        session = get_session()
+        try:
+            franchise_draft_alerts._note(session, person, False, datetime.utcnow())
+            session.commit()
+        finally:
+            session.close()
+
+    async def _failed(self, person, exc):
         """What to note about a message that didn't go; None when it probably did."""
         from services.stats_hub import owner_news
         if owner_news._refused(exc):
-            await asyncio.to_thread(owner_news._blocked, person)
-            return "They have not started the Stats HQ bot."
+            await asyncio.to_thread(self._unreached, person)
+            return f"They have not started the {self.bot}."
         return None if A._maybe_sent(exc) else type(exc).__name__
 
     async def post(self, context, tid):
         """Tell what is new. Returns the ``(draft, rev)`` that everyone now knows, or None to try again."""
         import database
         engine, fine = database.engine, True
-        found = await asyncio.to_thread(self.find, tid, lambda session, tour, w: (w, tour.announce_chat_id))
+        found = await asyncio.to_thread(self.find, tid, lambda session, tour, w: (w, self.home(session, tour)))
         if not found:
             return -1
         w, group = found
@@ -324,11 +349,6 @@ class CoachDesk:
         said = news(w, _last(out, w))
         if said:
             yield _mark(w), lambda: self._make(tid, w, *said)
-        if w.draft.status == "done":
-            for d in w.deals:
-                key = f"hq:coachdeal:{d.id}"
-                if d.what == "sign" and d.turn is None and key not in out and datetime.utcnow() - d.at < WINDOW and w.hired.get(d.coach_id) == d.tournament_team_id:
-                    yield key, lambda d=d: self._deal(tid, w, d)
 
     @staticmethod
     def _picture(tid, draw):
@@ -355,18 +375,12 @@ class CoachDesk:
             words += "\n\n" * bool(words) + clock(w, person and f'<a href="tg://user?id={person}">Owner</a>')
         return pictures, words, live
 
-    def _deal(self, tid, w, d):
-        coach = w.coaches[d.coach_id]
-        words = f"✍️ <b>{_team(w, d.tournament_team_id)}</b> sign {_named(coach)}, {C.KINDS[coach.kind][0]}, for {C.money(d.price)}."
-        return self._picture(tid, lambda session, tour: signed_picture(session, tour, w, d.tournament_team_id, coach)), words, False
-
     async def _send(self, context, chat, pictures, words, tid, w):
         """``w``: with the buttons of the turn."""
         import io
         from telegram import InlineKeyboardMarkup
-        from handlers.stats_bot import link_button
         rows = self.rows(w) if w else ()
-        button = link_button(context, SimpleNamespace(type="private" if str(chat).isdigit() else "channel"), "Open the draft" if w else self.button, f"/t/{tid}/{self.page}")
+        button = await asyncio.to_thread(self.link, context, SimpleNamespace(type="private" if str(chat).isdigit() else "channel"), self.button, f"/t/{tid}/{self.page}")
         markup = InlineKeyboardMarkup([*rows, *([[button]] if button else [])]) if rows or button else None
         chat = int(chat) if str(chat).lstrip("-").isdigit() else chat
         if pictures:
@@ -374,10 +388,12 @@ class CoachDesk:
         else:
             await context.bot.send_message(chat, words[:4000], parse_mode="HTML", reply_markup=markup)
 
-    async def _owners(self, context, engine, tid, w):
-        """The people whose turn it is, or whose offer was just beaten, each once."""
-        fine, (key, words) = True, self.ask(w)
-        asked = w.bid.q if w.bid else self.rules.on_turn(w)
+    async def _owners(self, context, engine, tid, w, key=None, words=None):
+        """The people whose turn it is, or whose offer was just beaten, each once. ``key``, ``words``: something else to tell them."""
+        fine = True
+        if key is None:
+            key, words = self.ask(w)
+        asked = w.bid.q if getattr(w, "bid", None) else self.rules.on_turn(w)
         for person in club.people(w.clubs[asked].team) if asked in w.clubs else ():
             note, told = await self._mine(engine, tid, key, person)
             fine = fine and told
@@ -391,3 +407,77 @@ class CoachDesk:
                 fine = fine and (error is None or "started" in error)
             await asyncio.to_thread(A._finish, engine, note, "", (), error)
         return fine
+
+
+class ClubDesk(CoachDesk):
+    """Stats HQ, after the draft: coaches who are signed then, and the season reports."""
+    button, bot = "Coaches in Stats HQ", "Stats HQ bot"
+
+    def __init__(self, chats=(), private=True, clock=time.monotonic):
+        super().__init__(chats, private, clock)
+        self.reported = None
+
+    @staticmethod
+    def drafts(engine):
+        return [row for row in _drafts(engine) if row[2] == "done"]
+
+    @staticmethod
+    def home(session, tour):
+        return tour.announce_chat_id
+
+    @staticmethod
+    def link(context, chat, text, path):
+        from handlers.stats_bot import link_button
+        return link_button(context, chat, text, path)
+
+    async def _wants(self, tid, person):
+        from services.stats_hub import owner_news
+        return await super()._wants(tid, person) and await asyncio.to_thread(owner_news.wants, person) == owner_news.ON
+
+    @staticmethod
+    def _unreached(person):
+        from services.stats_hub import owner_news
+        owner_news._blocked(person)
+
+    async def look(self, context):
+        await super().look(context)
+        if self.private and (self.reported is None or self.clock() - self.reported >= REPORTS):
+            self.reported = self.clock()
+            try:
+                await self.reports(context)
+            except Exception:
+                logger.exception("the season reports could not be sent")
+
+    def _due(self, tid, w, out):
+        for d in w.deals:
+            key = f"hq:coachdeal:{d.id}"
+            if d.what == "sign" and d.turn is None and key not in out and datetime.utcnow() - d.at < WINDOW and w.hired.get(d.coach_id) == d.tournament_team_id:
+                yield key, lambda d=d: self._deal(tid, w, d)
+
+    def _deal(self, tid, w, d):
+        coach = w.coaches[d.coach_id]
+        words = f"✍️ <b>{_team(w, d.tournament_team_id)}</b> sign {_named(coach)}, {C.KINDS[coach.kind][0]}, for {C.money(d.price)}."
+        return self._picture(tid, lambda session, tour: signed_picture(session, tour, w, d.tournament_team_id, coach)), words, False
+
+    async def reports(self, context):
+        """After the final: each club's season on one picture, for its owners."""
+        import database
+        from handlers.stats_bot import link_button
+        from telegram import InlineKeyboardMarkup
+        import io
+        engine = database.engine
+        for tid, mark, teams in await asyncio.to_thread(_finals, engine):
+            for team_id, person in teams:
+                note, _told = await self._mine(engine, tid, f"hq:report:{mark}:{team_id}", person)
+                if note is None:
+                    continue
+                error = None
+                try:
+                    from services.stats_hub import season_report
+                    made = await asyncio.to_thread(A.Desk._open, tid, lambda session, tour: season_report.report(session, tour, team_id))
+                    if made:
+                        button = link_button(context, SimpleNamespace(type="private"), "Open my club", f"/t/{tid}/coaches/{team_id}")
+                        await context.bot.send_photo(person, io.BytesIO(made[0]), caption=A._fit(made[1]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[button]]) if button else None)
+                except Exception as exc:
+                    error = await self._failed(person, exc)
+                await asyncio.to_thread(A._finish, engine, note, "", (), error)

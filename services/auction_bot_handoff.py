@@ -17,7 +17,7 @@ async def auction_handoff_guard(update, context):
     query = getattr(update, 'callback_query', None)
     message = getattr(update, 'effective_message', None)
     token = ''
-    draft_command = False
+    draft_command, club_draft = False, None
     if query:
         data = getattr(query, 'data', '') or ''
         if not data.startswith(('au_', 'fd_')):
@@ -30,7 +30,9 @@ async def auction_handoff_guard(update, context):
             if not is_command_for_this_bot(token, getattr(context.bot, 'username', None)):
                 return
             commands = {'auction', *(name for _, names, _ in COMMANDS for name in names)}
-            if command_name(token) not in commands:
+            if command_name(token) in ('coachdraft', 'pitchdraft'):
+                club_draft = command_name(token)
+            elif command_name(token) not in commands:
                 return
             draft_command = command_name(token) in {name for module, names, _ in COMMANDS if module == 'draft' for name in names}
         elif text.startswith('.'):
@@ -45,6 +47,8 @@ async def auction_handoff_guard(update, context):
         username = ''
     destination = f'@{username}' if username else 'the dedicated Franchise Auction & Draft bot'
     mode, command = ('Franchise Draft', '/draft') if draft_command else ('Franchise Auction', '/auction')
+    if club_draft:
+        mode, command = ('Coach Draft' if club_draft == 'coachdraft' else 'Pitch Draft'), f'/{club_draft}'
     notice = f'{mode} is available in {destination}. Open {command} there; existing squads and season records are preserved.'
     try:
         if query:

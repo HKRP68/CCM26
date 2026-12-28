@@ -81,7 +81,8 @@ class CommandNameTests(unittest.TestCase):
         names = {c for h in added for c in getattr(h, "commands", ())}
         from handlers import stats_commands as SC, stats_reports as SR
         reports = {n for n, _w in SR.COMMANDS}
-        self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | SC.NAMES | reports, names)
+        moved = {"coachdraft", "pitchdraft", "sign", "counter"}      # to the Draft-auction bot: Stats HQ only says so
+        self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | moved | SC.NAMES | reports, names)
         self.assertFalse(reports & (SC.NAMES | {n for n, _w in H.BOT_COMMANDS}))
         self.assertLessEqual({n for n, _w in SC.MENU}, SC.NAMES)
         self.assertFalse(SC.NAMES & {n for n, _w in H.BOT_COMMANDS})
@@ -89,7 +90,7 @@ class CommandNameTests(unittest.TestCase):
         listed = [n for n, _w in menu]
         self.assertEqual(len(listed), len(set(listed)))
         # Everything has a line of its own except some second names, which still work when typed.
-        self.assertLessEqual(names - set(listed), SC.NAMES - {n for n, _w in SC.MENU})
+        self.assertLessEqual(names - set(listed) - moved, SC.NAMES - {n for n, _w in SC.MENU})
         self.assertLessEqual(len(menu), 100)  # Telegram's limit
         for name, what in menu:
             self.assertRegex(name, r"^[a-z0-9_]{1,32}$")

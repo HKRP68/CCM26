@@ -30,8 +30,8 @@ own bot with a Mini App: `/hub`, `/table`, `/live`, `/leaders`, `/player`,
 `/team`, `/compare`, `/media` and more. Team owners have `/myclub`, `/teamsheet`
 (Playing XI and five Impact options before the match), `/ground` (home pitches,
 where the tournament uses them), `/coaches` (the club's purse, its coaches and
-the coach draft, where an admin turned it on), `/sign Fleming 5.5` (pick a coach
-at your own price), `/counter 5` (offer more for a coach another club picks), `/spirit`
+crowds, where an admin turned it on; the coach draft and the pitch draft are in the
+Draft-auction bot: `/coachdraft`, `/pitchdraft`, `/sign`, `/counter`), `/spirit`
 and private messages after their matches (`/teamnews on|off`). It also answers this bot's own
 tournament stats commands (`/statstour`, `/mvp`, `/cttable`, `/seasons`…), with
 a picture. In a group with both bots it answers tournament

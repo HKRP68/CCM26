@@ -174,8 +174,8 @@ def start(tour, *, seconds=SECONDS, rng=random):
         raise Refused("Turn on home grounds for this tournament first.")
     if tour.status == "completed":
         raise Refused("This tournament is over.")
-    if not 20 <= seconds <= 86400:
-        raise Refused("A pick can take between 20 seconds and a day.")
+    C._timing(seconds, None)
+    C._is_live(tour)
     with _Change(tour.id, new=True) as c:
         from models import TournamentTeam
         if c.w is not None and c.w.draft.status != "done":
@@ -234,11 +234,20 @@ def tick(tour_id, now=None):
             _settle(c, d.turn, w.log, now)
         elif d.ends_at is None or d.ends_at > now:
             return False
-        elif now - d.ends_at > LATE:
+        elif now - d.ends_at > max(LATE, timedelta(seconds=d.seconds // 10)):
             c.set(ends_at=now + timedelta(seconds=d.seconds))
         else:
             _settle(c, d.turn + 1, [*w.log, _entry(w, team_id, _best(w, team_id), "time")], now)
         return True
+
+
+def times(tour, seconds):
+    """The time for a pick, from the next one on."""
+    C._timing(seconds, None)
+    with _Change(tour.id) as c:
+        if c.w.draft.status == "done":
+            raise Refused("The draft is over.")
+        c.set(seconds=seconds)
 
 
 def pause(tour, now=None):
@@ -372,8 +381,11 @@ def from_website(tour, form):
     """One of the buttons of the section. Returns what to say."""
     what = form.get("do")
     if what == "start":
-        start(tour, seconds=C._number(form.get("seconds")))
+        start(tour, seconds=C.read_time(form, "seconds") or 0)
         return "The pitch draft has started."
+    if what == "time":
+        times(tour, C.read_time(form, "seconds") or 0)
+        return "The time for a pick is saved. It counts from the next pick on."
     done = dict(pause=(pause, "The pitch draft is paused."), resume=(resume, "The pitch draft goes on."), undo=(undo, "The last pick was taken back. Press Go on when you are ready."),
                 finish=(finish, "The pitch draft is over. Every team has three pitches."))
     if what not in done:
@@ -385,6 +397,6 @@ def from_website(tour, form):
 def website(session, tour):
     w = world(session, tour.id) if G.on(tour) else None
     if w is None:
-        return dict(draft=None, seconds=SECONDS)
+        return dict(draft=None, time=C.in_units(SECONDS))
     up = on_turn(w) if w.draft.status in ("live", "paused") else None
-    return dict(draft=w.draft, seconds=w.draft.seconds, up=w.clubs[up].team.name if up else None, left=w.left, taken={i: c.kinds for i, c in w.clubs.items()}, began=_began(session, [club.team for club in w.clubs.values()]))
+    return dict(draft=w.draft, time=C.in_units(w.draft.seconds), up=w.clubs[up].team.name if up else None, left=w.left, taken={i: c.kinds for i, c in w.clubs.items()}, began=_began(session, [club.team for club in w.clubs.values()]))

@@ -179,7 +179,7 @@ def test_post_init_registers_one_clock_and_the_bot_menu(monkeypatch):
     assert health.snapshot()['ready']
     app.bot.set_my_commands.assert_not_awaited()
     app.job_queue.run_once.assert_called_once()
-    app.job_queue.run_repeating.assert_called_once()
+    assert [call.kwargs['name'] for call in app.job_queue.run_repeating.call_args_list]==['franchise_heartbeat','draft_bot_beat','coach_draft','pitch_draft']
     menu_job=app.job_queue.run_once.call_args.args[0]
     ctx=SimpleNamespace(bot=app.bot,application=app,job=SimpleNamespace(data=0),job_queue=app.job_queue)
     asyncio.run(menu_job(ctx))

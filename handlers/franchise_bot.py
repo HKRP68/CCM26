@@ -21,6 +21,8 @@ from handlers.franchise_commands import draft_command_menu
 
 BOT_COMMANDS = [BotCommand(*row) for row in [
     ('auction','Open Franchise Auction & Draft HQ'),('start','Open Franchise Auction & Draft HQ'),
+    ('coachdraft','Coach draft: whose turn, and the buttons to pick'),('pitchdraft','Pitch draft: whose turn, and the buttons to pick'),
+    ('sign','Pick a coach at your own price: /sign Fleming 5.5'),('counter','Offer more for a coach: /counter 5'),
     ('newauction','Create a new auction'),('bind','Bind an auction to this group'),
     ('addauteam','Add auction teams and owners in one batch'),
     ('settings','Manage auction rules'),('importplayers','Import player CSV into this group'),
@@ -396,6 +398,8 @@ def render_workspace(data, actor, sid, view, argument, context, chat_id):
         if create:buttons+=_rows(actor,sid,[create,[('📚 Existing leagues','v:leagues:1')]])
         if data.get('bot_admin'):
             buttons+=_rows(actor,sid,[[('Appoint Draft Admin','f:adddraftmanager'),('Remove Draft Admin','f:deldraftmanager')]])
+        from handlers.franchise_club_drafts import home_rows
+        buttons+=home_rows()
         buttons+=_rows(actor,sid,[[('🔀 Choose season','v:seasons'),('❓ Help','v:help')]])
         from handlers.franchise_commands import command_button
         buttons.append([command_button(actor)])
@@ -656,6 +660,10 @@ async def menu_handler(update,context):
     args=list(context.args or [])
     if args and args[0]=='addauteam' and update.effective_chat.id>0:
         await _team_batch_command(update,context,None)
+        return
+    if args and args[0] in ('coachdraft','pitchdraft'):     # a link from Stats HQ or the website
+        from handlers import franchise_club_drafts
+        await getattr(franchise_club_drafts,args[0])(update,context)
         return
     sid=None
     view='home'

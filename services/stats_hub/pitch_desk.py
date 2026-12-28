@@ -5,7 +5,7 @@ The job and the way posts are noted are the coach draft's (``coach_desk``).
 from datetime import datetime
 from html import escape
 
-from services import home_ground as G, pitch_draft as P
+from services import club_coaches as C, home_ground as G, pitch_draft as P
 from services.stats_hub import after_match as A, club, coach_desk
 
 HOW = {"pick": "take", "time": "ran out of time and get", "auto": "get"}
@@ -32,7 +32,7 @@ def clock(w, names=None):
     has, after = w.clubs[team_id].kinds, [_team(w, i) for i in (P.on_turn(w, w.draft.turn + k) for k in (1, 2, 3)) if i]
     return "\n".join(filter(None, [
         f"⏱ <b>{_team(w, team_id)}</b>, pick a pitch!" + (f" {names}" if names else ""),
-        f"Round {w.draft.turn // n + 1} of {G.PITCHES}, pick {w.draft.turn % n + 1} · {left} seconds" + (f" · you have {' and '.join(has)}" if has else ""),
+        f"Round {w.draft.turn // n + 1} of {G.PITCHES}, pick {w.draft.turn % n + 1} · {C.span(left)}{C.until(w.draft.ends_at)}" + (f" · you have {' and '.join(has)}" if has else ""),
         "Spare: " + ", ".join(f"{k} {w.left[k]}" for k in P.options(w, team_id)), f"Next: {', '.join(after)}" if after else None]))
 
 
@@ -53,7 +53,7 @@ def news(w, last):
     if d.status == "paused":
         lines.append("⏸ The pitch draft is paused.")
     elif d.status == "done" and last:
-        lines.append("🏁 <b>The pitch draft is over.</b> Owners choose one of their pitches for each home match: /ground")
+        lines.append("🏁 <b>The pitch draft is over.</b> Owners choose one of their pitches for each home match in Stats HQ: /ground")
     return lines
 
 
@@ -69,8 +69,8 @@ def _drafts(engine):
     """As ``coach_desk._drafts``."""
     d = P._draft()
     with engine.connect() as db:
-        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.created_at, d.c.rev, d.c.status, d.c.ends_at)).all()
-        return [(r.tournament_id, (r.created_at, r.rev), r.status, r.ends_at, r.status == "live" and P.on_turn(P.world(db, r.tournament_id)) is None) for r in rows]
+        rows = db.execute(d.select().with_only_columns(d.c.tournament_id, d.c.created_at, d.c.rev, d.c.status, d.c.ends_at, d.c.seconds)).all()
+        return [(r.tournament_id, (r.created_at, r.rev), r.status, r.ends_at, r.status == "live" and P.on_turn(P.world(db, r.tournament_id)) is None, r.seconds) for r in rows]
 
 
 def _look(tournament_id, view):
@@ -81,7 +81,7 @@ def _look(tournament_id, view):
 
 
 class PitchDesk(coach_desk.CoachDesk):
-    rules, page, button, reported_too = P, "pitches", "All pitches in Stats HQ", False
+    rules, page, button, last = P, "pitches", "Every team's pitches", "pitchlast"
     drafts, find = staticmethod(_drafts), staticmethod(_look)
 
     @staticmethod
@@ -92,6 +92,10 @@ class PitchDesk(coach_desk.CoachDesk):
     @staticmethod
     def ask(w):
         return f"hq:pitchturn:{coach_desk._born(w)}:{w.draft.turn}:{w.draft.ends_at:%y%m%d%H%M%S}", clock(w)
+
+    @staticmethod
+    def hurry(w):
+        return f"⏳ <b>{C.span((w.draft.ends_at - datetime.utcnow()).total_seconds())} left</b>\nPick a pitch for {_team(w, P.on_turn(w))} now. When the time is up, the bot picks one for you."
 
     def _due(self, tid, w, out):
         lines = news(w, _last(out, w))

@@ -307,7 +307,7 @@ async def _post_init(application):
     application.job_queue.run_repeating(_heartbeat, interval=10, first=1)
     application.job_queue.run_once(_sync_menu, 0, data=0)
     from services.stats_hub.shared_commands import BEAT
-    data["stats_who"] = (uuid.uuid4().hex, me.id, me.username, bool(getattr(me, "can_read_all_group_messages", False)))
+    data["stats_who"] = (uuid.uuid4().hex, me.id, me.username, bool(getattr(me, "can_read_all_group_messages", False)), data["stats_main_app"])
     application.job_queue.run_repeating(_say_running, interval=BEAT, first=3)
     if not data["stats_who"][3]:
         logger.info("Group privacy is on: in groups where this bot isn't an admin it only sees commands that name it.")
@@ -325,10 +325,8 @@ async def _post_init(application):
                                             job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
         logger.info("Team owners get a private message after each match.")
     from services.stats_hub import coach_desk
-    application.job_queue.run_repeating(coach_desk.CoachDesk(data.get("stats_post_chats") or (), private=bool(data.get("stats_owner_news"))).look, interval=coach_desk.EVERY, first=5, name="coach_draft",
-                                        job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=30))
-    from services.stats_hub import pitch_desk
-    application.job_queue.run_repeating(pitch_desk.PitchDesk(data.get("stats_post_chats") or (), private=bool(data.get("stats_owner_news"))).look, interval=coach_desk.EVERY, first=6, name="pitch_draft",
+    # The coach draft and the pitch draft themselves are in the Draft-auction bot (franchise_bot.py).
+    application.job_queue.run_repeating(coach_desk.ClubDesk(data.get("stats_post_chats") or (), private=bool(data.get("stats_owner_news"))).look, interval=coach_desk.CLUBS_EVERY, first=5, name="clubs",
                                         job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=30))
     if data.get("stats_draft_chats"):
         from services.stats_hub import draft_posts

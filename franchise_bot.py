@@ -179,6 +179,8 @@ async def _post_init(application):
         application.job_queue.run_repeating(_heartbeat_job, interval=5, first=1, name=HEARTBEAT_JOB,
             job_kwargs={'coalesce': True, 'max_instances': 1, 'misfire_grace_time': 15})
         application.job_queue.run_once(_sync_command_menu, 0, data=0, name=MENU_JOB)
+        from handlers.franchise_club_drafts import start_clock
+        start_clock(application)
         application.bot_data['franchise_background_jobs_started'] = True
     health = application.bot_data.get("franchise_health")
     if health is not None:
@@ -213,6 +215,8 @@ def build_application(settings: Settings | None = None, *, register_extra=None):
     register_menu(application)
     register_import(application)
     register_commands(application)
+    from handlers.franchise_club_drafts import register as register_club_drafts
+    register_club_drafts(application)
     register_auction_handlers(application, include_solo_league=settings.solo_league)
     if register_extra is not None:
         register_extra(application)
