@@ -9,6 +9,7 @@ import asyncio
 import html
 import io
 import logging
+import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -17,6 +18,7 @@ PATIENCE = 12           # seconds for the names and the picture
 AGAIN = (5, 20, 60)     # seconds between tries when Telegram takes neither picture nor words
 _waiting = set()
 SIDES = ("host", "target")
+CAPTION = 1000          # Telegram takes 1024 characters under a picture, tags not counted
 HOW = {"last": "saved no team, so their last Playing XI plays.", "best": "saved no team that can play, so their best Playing XI plays."}
 
 
@@ -163,6 +165,27 @@ def _match_name(session, tour, draft):
     return STAGE_LABEL.get(fixture.stage, fixture.stage).upper() if playoff else f"MATCH {fixture.match_no}" if fixture.match_no else "", fixture.venue or ""
 
 
+def _shown(text):
+    """How long Telegram counts it: without the tags, an emoji as two."""
+    return len(html.unescape(re.sub(r"<[^>]+>", "", text)).encode("utf-16-le")) // 2
+
+
+def _under(caption, sides):
+    """The caption with both teams in it, folded until someone taps. What doesn't fit stays only on the picture."""
+    safe = lambda text: html.escape(str(text))
+    for options in (True, False):
+        folded = []
+        for side in sides.values():
+            lines = [f"<b>{safe(side['team'].name)}</b>", *(f"{n}. {safe(p.name)}" for n, p in enumerate(side["xi"], 1))]
+            if options and side["impact"]:
+                lines.append("<i>Impact options: " + ", ".join(safe(p.name) for p in side["impact"]) + "</i>")
+            folded.append("<blockquote expandable>" + "\n".join(lines) + "</blockquote>")
+        whole = "\n".join([caption, *folded])
+        if _shown(whole) <= CAPTION:
+            return whole
+    return caption
+
+
 def _words(draft, sides):
     """What goes under the picture, and all of it in words for when there is none."""
     from handlers.challenge import _toss_summary_html
@@ -180,7 +203,7 @@ def _words(draft, sides):
     for side in sides.values():
         full.append(f"<b>{safe(side['team'].name)}</b>\n" + "\n".join(f"{n}. {safe(p.name)}" for n, p in enumerate(side["xi"], 1))
                     + ("\n<i>Impact options: " + ", ".join(safe(p.name) for p in side["impact"]) + "</i>" if side["impact"] else ""))
-    return caption, "\n\n".join(full)
+    return _under(caption, sides), "\n\n".join(full)
 
 
 def _prepared(session, draft):

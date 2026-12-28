@@ -1,3 +1,26 @@
+## 2026-12-28: both teams in the caption of the Playing XI picture (branch only, not in `main` yet)
+
+**The user asked**: whether the Playing XI picture changes when an owner changes the XI during a match, and to show both teams in its caption, as rich text, hidden.
+
+**Completed**
+- Under the picture each team has a folded quote (`<blockquote expandable>`): the eleven in batting order and the Impact options. The folded part shows the first lines, a tap opens it.
+- Telegram takes 1,024 characters under a picture. If a caption would be too long, the options are left out first, then both teams, so the picture is always sent.
+- When there is no picture, the message in words is as before, open and not folded.
+
+**How it works today (answered, not changed)**: the teams are read once, when the toss winner chooses, and the picture is made then. A team saved in Stats HQ after that is for the next match, and `/change` is refused. Only the Impact Player swap changes the team in a match; it is told in the chat and at the end of overs, and the Playing XI picture stays as posted.
+
+**Modified files**
+- `handlers/named_teams.py`: `_shown`, `_under`, used by `_words`.
+- `tests/test_team_sheet.py`: the caption in the match test, and one new test for long captions.
+
+**Test results** (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_team_sheet` 44, `test_warmups` 29, `test_home_ground` 33, `test_s7_graphics` 62, `test_dressing_room` 17, `test_challenge_squad` 15: all passed. `test_challenge_league_commands` 70 passed, 1 failed (`test_picker_blocks_tick_the_rules_the_text_ticks`, on the list of older failures).
+
+**Known bugs**: none new.
+
+**Pending**: a pull request, when the user says yes. An updated picture after an Impact Player swap was offered, not approved.
+
+**Exact next step**: wait for the user's answer about the pull request.
+
 ## 2026-12-28: a warm-up ends with the pictures of its tournament (pull request #725, merged into `main` as `6246e4b`)
 
 **The user reported**: when a warm-up ends, the match summary has the seasonal Christmas theme and not the Season 7 graphics.
