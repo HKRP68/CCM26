@@ -1,4 +1,4 @@
-## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours
+## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours (pull request #712, merged into `main` as `e417b32`)
 
 **The user asked**: both drafts belong in the Draft-auction bot, easy to find, with a counter there, and the time for a pick in hours.
 
@@ -23,7 +23,7 @@
 - `test_franchise_command_migration` 1, `test_auction_focus` 1 (`abestXI` has a capital, so Telegram commands can't match it), `test_bot_menu_commands` 1, `test_challenge_league_commands` 1, `test_franchise_auction` 1 (`gender` in the details), `test_league_seasons_command` 4, `test_stats_fairness` 1.
 
 **Pending**
-- A pull request, when the user says so. Then they deploy the main bot, the website, Stats HQ and the Draft-auction bot.
+- The user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet.
 - Unanswered: 11 home and 11 away matches for every team in the 1.5 round-robin.
 
 **Exact next step**: if the user says yes to the home and away question, change `services/partial_round_robin.py::build_schedule`; tests are in `tests/test_partial_round_robin_admin.py`.
