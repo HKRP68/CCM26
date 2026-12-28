@@ -1,3 +1,24 @@
+## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (branch only, not in `main` yet)
+
+**The user asked** for a 16:10 movie intro of Season 7 (action, drama, a twist, every team with its own story), made from the info file of the live website and a list of the captains.
+
+**Completed**
+- Bug in this session's own work, found with the live file: every team said "no captain". `services/tournament_info.py` gave the `TournamentTeam` to `designated_captain`, which needs the `ChallengeTeam`. It now looks up `team.challenge_team_id`.
+- New test `test_the_captain_is_the_one_the_owner_named` in `tests/test_tournament_info.py`.
+- The movie itself is a scratch job. Nothing of it is in the repo.
+
+**Modified files**: `services/tournament_info.py`, `tests/test_tournament_info.py`, this file.
+
+**Test results**: `python -m pytest -q --asyncio-mode=auto tests/test_tournament_info.py`: 4 passed (the new one fails without the fix).
+
+**Known bugs**: none new. The older failures are listed in the entry for #723.
+
+**Seen in the live file, for the admin to check**: Hyderabad Lions has no owner name; Rajasthan Obsidian has no head coach.
+
+**Pending**: a pull request for the captain fix, only when the user says yes. Then deploy: main bot with the website, then Stats HQ.
+
+**Exact next step**: wait for the user's answer about that pull request.
+
 ## 2026-12-28: Top 8 Double Chance Playoffs, and one file with all tournament info (pull request #723, merged into `main` as `022d617`)
 
 **The user asked** for the playoff format `top8_double_chance` for CMU Season 7 (JSON with 9 matches, higher seed at home, neutral final, no reseeding) and for a file with everything about the tournament, to make an opening video from it.
