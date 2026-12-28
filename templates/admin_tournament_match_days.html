@@ -29,6 +29,36 @@
     </div>
   </div>
 
+  {# First on the page until the tournament has begun: below the calendar nobody finds them. #}
+  {% set warmups %}
+  {% if warm %}
+  <section class="section-card" id="warmups">
+    <h2 class="section-title">Warm-up matches</h2>
+    <p>One friendly for every team before the tournament. Real matches with the teams' own Playing XI, captain, coaches and pitch, but nothing counts: no points, stats, coins, injuries, club money or pitch wear.{% if warm.count % 2 %} With {{ warm.count }} teams, one team plays twice.{% endif %}</p>
+    {% if warm.rows %}
+    <ul class="md-list">
+      {% for w in warm.rows %}
+      <li><span class="md-no">W{{ w.no }}</span>
+        <span class="md-match"><strong>{{ name(w.team1_id, '') }} vs {{ name(w.team2_id, '') }}</strong>
+          <small>home: {{ name(w.home_team_id, '') }}{% if w.status == 'completed' %} · {{ w.inn1_runs }}/{{ w.inn1_wickets }} v {{ w.inn2_runs }}/{{ w.inn2_wickets }} · {{ w.result_text }}{% elif w.status == 'live' %} · being played{% endif %}</small></span>
+        {% if w.status == 'completed' %}{{ start_form('warmup_again', 'Take this result back so it can be played again?') }}<input type="hidden" name="warmup_id" value="{{ w.id }}"><button class="action-btn" type="submit">Play again</button></form>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if warm.waiting %}<p>The bot sends them to the group and the owners within two minutes.</p>{% endif %}
+    <div class="md-tools">
+      {{ start_form('warmup_post', 'Send the warm-up matches to the tournament group, and to every owner in private?') }}<span class="md-label">Tell everybody</span><button class="action-btn accent-btn" type="submit">Send to group and owners</button></form>
+      {% if warm.fresh %}{{ start_form('warmup_draw', 'Draw all warm-up matches again?') }}<span class="md-label">Other pairs</span><button class="action-btn" type="submit">Draw again</button></form>{% endif %}
+      {{ start_form('warmup_clear', 'Remove all warm-up matches and their results?') }}<span class="md-label">No more warm-ups</span><button class="action-btn danger-btn" type="submit">Remove all</button></form>
+    </div>
+    <p class="md-small">To play one, both owners go to the group and send /warmup.</p>
+    {% elif warm.count > 1 %}
+    {{ start_form('warmup_draw') }}<button class="action-btn accent-btn" type="submit">Draw {{ (warm.count + 1) // 2 }} warm-up matches</button></form>
+    {% else %}<p>Add the teams first.</p>{% endif %}
+  </section>
+  {% endif %}
+  {% endset %}
+  {{ warmups if warm and not warm.begun }}
+
   {% if on and t.status != 'active' %}
   <section class="section-card md-note"><strong>This tournament is {{ t.status }}.</strong> The calendar keeps its times, but nothing can be played and nothing is posted until the tournament is active.</section>
   {% endif %}
@@ -116,31 +146,7 @@
   </section>
   {% endif %}
 
-  {% if warm %}
-  <section class="section-card" id="warmups">
-    <h2 class="section-title">Warm-up matches</h2>
-    <p>One friendly for every team before the tournament. Real matches with the teams' own Playing XI, captain, coaches and pitch, but nothing counts: no points, stats, coins, injuries, club money or pitch wear.{% if warm.count % 2 %} With {{ warm.count }} teams, one team plays twice.{% endif %}</p>
-    {% if warm.rows %}
-    <ul class="md-list">
-      {% for w in warm.rows %}
-      <li><span class="md-no">W{{ w.no }}</span>
-        <span class="md-match"><strong>{{ name(w.team1_id, '') }} vs {{ name(w.team2_id, '') }}</strong>
-          <small>home: {{ name(w.home_team_id, '') }}{% if w.status == 'completed' %} · {{ w.inn1_runs }}/{{ w.inn1_wickets }} v {{ w.inn2_runs }}/{{ w.inn2_wickets }} · {{ w.result_text }}{% elif w.status == 'live' %} · being played{% endif %}</small></span>
-        {% if w.status == 'completed' %}{{ start_form('warmup_again', 'Take this result back so it can be played again?') }}<input type="hidden" name="warmup_id" value="{{ w.id }}"><button class="action-btn" type="submit">Play again</button></form>{% endif %}</li>
-      {% endfor %}
-    </ul>
-    {% if warm.waiting %}<p>The bot sends them to the group and the owners within two minutes.</p>{% endif %}
-    <div class="md-tools">
-      {{ start_form('warmup_post', 'Send the warm-up matches to the tournament group, and to every owner in private?') }}<span class="md-label">Tell everybody</span><button class="action-btn accent-btn" type="submit">Send to group and owners</button></form>
-      {% if warm.fresh %}{{ start_form('warmup_draw', 'Draw all warm-up matches again?') }}<span class="md-label">Other pairs</span><button class="action-btn" type="submit">Draw again</button></form>{% endif %}
-      {{ start_form('warmup_clear', 'Remove all warm-up matches and their results?') }}<span class="md-label">No more warm-ups</span><button class="action-btn danger-btn" type="submit">Remove all</button></form>
-    </div>
-    <p class="md-small">To play one, both owners go to the group and send /warmup.</p>
-    {% elif warm.count > 1 %}
-    {{ start_form('warmup_draw') }}<button class="action-btn accent-btn" type="submit">Draw {{ (warm.count + 1) // 2 }} warm-up matches</button></form>
-    {% else %}<p>Add the teams first.</p>{% endif %}
-  </section>
-  {% endif %}
+  {{ warmups if warm and warm.begun }}
 
   {% if can_balance and homes and has_fixtures %}
   <section class="section-card">

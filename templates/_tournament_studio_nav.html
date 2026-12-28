@@ -21,11 +21,13 @@
   <h2>Competition</h2>
   {{ nav('Fixtures & schedule','calendar-week','schedule','',schedule_url) }}
   {{ nav('Match days','calendar-day','matchdays','',url_for('admin_tournament_match_days', tournament_id=t.id)) }}
+  {% if not lp and t.league_id %}{{ nav('Warm-up matches','fire','matchdays','warmups',url_for('admin_tournament_match_days', tournament_id=t.id)) }}{% endif %}
   {{ nav('Stages & playoffs','sitemap','settings','stages',manage_url) }}
   {{ nav('Standings','ranking-star','overview','standings',dash_url) }}
   {{ nav('Results & match history','clipboard-list','overview','results',dash_url) }}
   <h2>Franchises</h2>
   {{ nav('Teams & owners','users','settings','teams',manage_url) }}
+  {% if not lp %}{{ nav('Clubs & coaches','user-tie','settings','coaches',manage_url) }}{% endif %}
   {{ nav('Team dynamics','chart-simple','settings','dynamics-panel',manage_url) }}
   {% if not lp %}{{ nav('Medical & fitness','heart-pulse','settings','medical',manage_url) }}{{ nav('Disciplinary centre','shield-halved','settings','discipline',manage_url) }}{% endif %}
   <h2>Media & analytics</h2>

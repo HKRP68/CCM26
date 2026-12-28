@@ -52,9 +52,19 @@ class PageTests(F.FourTeamCase):
         from models import TournamentMatch
         return self.md.fixtures(self.session, self.tour, TournamentMatch.match_day == no)
 
+    def go_live(self):
+        from models import TournamentMatch
+        self.session.query(TournamentMatch).filter_by(tournament_id=self.tour.id).first().status = "completed"
+        self.session.commit()
+
     def test_warm_up_matches(self):
         from models import TournamentWarmup as W
+        self.turn_on()
+        places = lambda: (lambda page: (page.index('id="warmups"'), page.index(">Calendar</h2>"), page.count('id="warmups"')))(self.client.get(self.url).get_data(as_text=True))
+        section, calendar, _count = places()
+        self.assertLess(section, calendar)          # first on the page, not below a month of days
         self.assertIn("Draw 4 warm-up matches", self.client.get(self.url).get_data(as_text=True))
+        self.assertIn(self.url + "#warmups", self.client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True))
         self.assertIn("4 warm-up matches drawn", self.post("warmup_draw"))
         self.assertEqual(self.session.query(W).count(), 4)
         group, self.tour.announce_chat_id = self.tour.announce_chat_id, None
@@ -70,6 +80,10 @@ class PageTests(F.FourTeamCase):
         self.assertIn("Remove the warm-up matches first", self.post("warmup_draw"))
         self.assertIn("can be played again", self.post("warmup_again", warmup_id=first.id))
         self.assertIn("are removed", self.post("warmup_clear"))
+        self.go_live()
+        section, calendar, count = places()
+        self.assertGreater(section, calendar)
+        self.assertEqual(1, count)
         self.session.expire_all()
         self.assertEqual(self.session.query(W).count(), 0)
 
