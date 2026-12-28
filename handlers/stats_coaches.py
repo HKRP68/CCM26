@@ -299,5 +299,5 @@ async def moved(update, context):
 
 def register(application):
     application.add_handler(CommandHandler("coaches", coaches))
-    application.add_handler(CommandHandler(["coachdraft", "pitchdraft", "sign", "counter"], moved, filters=filters.ChatType.PRIVATE))
+    application.add_handler(CommandHandler(["coachdraft", "pitchdraft", "sign", "counter", "sold"], moved, filters=filters.ChatType.PRIVATE))
     application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))      # "Pay", and the buttons of a draft told before it moved

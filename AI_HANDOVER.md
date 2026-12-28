@@ -5,10 +5,11 @@
 **Completed**
 - `services/club_coaches.py`: `contested` is true for every coach while there is a counter time (before: Head Coaches and three stars). `waiting` lists the clubs that can still offer more and haven't said no. `decline` ("Not for us"): when no such club is left the coach is sold at once. `sell`: an admin sells to the highest offer now. `counter` also sells at once when nobody could answer. Who said no is in `bid_json["out"]`; a club can change its mind while he is on the table.
 - Buttons "Not for us" and "Sold now (admin)" under the coach on the table: `handlers/stats_coaches.py` (`co:o:` and `co:z:`, the second checked with `is_draft_admin`). `/coachdraft` lists the clubs that are still waited for (`handlers/franchise_club_drafts.py`).
+- `/sold` in the Draft-auction bot (`handlers/franchise_club_drafts.py::_sell`), for Draft Admins: the same as the button. In a group it is about that group's tournament. `/asold` stays the player auction's.
 - Website: "Sold to <club>" and who can still offer more (`templates/admin_tournament_detail.html`). Mini App: "Not for us" (`static/statshub/coaches.js`, `services/stats_hub/web.py`, `do: "decline"`).
 - Unchanged: a club can go after two picks of others in a draft (`COUNTERS`).
 
-**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_club_coaches` 56, `test_club_coaches_hq` 26, `test_franchise_club_drafts` 16, `test_dynamics_admin_web` 13, `test_pitch_draft` 28, `test_stats_bot` 16, `test_stats_club` 21, `test_stats_two_bots` 18, `test_auction_bot_handoff` 13, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_ban_access` 34, all passed. The Mini App button was also pressed in a browser on a copy of the demo data.
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_club_coaches` 56, `test_club_coaches_hq` 26, `test_franchise_club_drafts` 17, `test_dynamics_admin_web` 13, `test_pitch_draft` 28, `test_stats_bot` 16, `test_stats_club` 21, `test_stats_two_bots` 18, `test_auction_bot_handoff` 13, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_ban_access` 34, all passed. The Mini App button was also pressed in a browser on a copy of the demo data.
 
 **Known bugs**: none new; the older ones are in the entry below.
 

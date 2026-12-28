@@ -81,7 +81,7 @@ class CommandNameTests(unittest.TestCase):
         names = {c for h in added for c in getattr(h, "commands", ())}
         from handlers import stats_commands as SC, stats_reports as SR
         reports = {n for n, _w in SR.COMMANDS}
-        moved = {"coachdraft", "pitchdraft", "sign", "counter"}      # to the Draft-auction bot: Stats HQ only says so
+        moved = {"coachdraft", "pitchdraft", "sign", "counter", "sold"}      # to the Draft-auction bot: Stats HQ only says so
         self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | moved | SC.NAMES | reports, names)
         self.assertFalse(reports & (SC.NAMES | {n for n, _w in H.BOT_COMMANDS}))
         self.assertLessEqual({n for n, _w in SC.MENU}, SC.NAMES)

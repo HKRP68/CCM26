@@ -86,6 +86,30 @@ def test_the_page_says_who_can_still_counter(cup):
     assert "Alpha" not in send(H.coachdraft, ADMIN)[0].split("Not for us")[1]
 
 
+def test_sold(cup):
+    C.times(cup.tour, counter=3600)
+    assert "No coach is on the table" in send(H.sold, ADMIN)[0]
+    cup.start()
+    assert "No coach is on the table" in send(H.sold, ADMIN, GROUP)[0]              # still being picked
+    for chat in (GROUP, None):
+        up = C.on_turn(cup.now())
+        coach = C.options(cup.now(), up)[0]
+        C.pick(cup.tour, up, coach.id)
+        assert "Only Draft Admins" in send(H.sold, cup.owner, GROUP)[0] and "No coach is on the table" in send(H.sold, ADMIN, -999)[0] and cup.now().bid
+        words = send(H.sold, ADMIN, chat)[0]
+        assert words == f"🔨 {coach.name} is sold to {cup.now().clubs[up].team.name} for {C.money(coach.price)}."
+        cup.db.expire_all()
+        assert cup.now().hired[coach.id] == up and cup.now().bid is None and C.on_turn(cup.now()) != up
+    up = C.on_turn(cup.now())
+    C.pick(cup.tour, up, C.options(cup.now(), up)[0].id)
+    with patch.object(H, "_choices", return_value=[cup.tour, cup.tour]):
+        assert "More than one coach" in send(H.sold, ADMIN)[0]
+    with patch.object(C, "sell", side_effect=C.Refused("Too late.")):
+        assert send(H.sold, ADMIN)[0] == "Too late."
+    with patch.object(C, "sell", side_effect=RuntimeError):
+        assert send(H.sold, ADMIN)[0] == H.SORRY
+
+
 def test_an_admin_runs_the_pitch_draft(cup):
     words, keys = send(H.pitchdraft, ADMIN)
     assert list(keys) == ["▶️ Start the pitch draft", "🔄 Refresh"]

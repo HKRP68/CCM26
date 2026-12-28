@@ -149,6 +149,7 @@ run in this bot. What they are about, prices and purses are in
 | `/coachdraft` · `/pitchdraft` | Whose turn it is, what your club has, and the buttons to pick. In private a Draft Admin also gets Start, Pause, Go on, Take back, End, and the times |
 | `/sign Fleming 5.5` | On your turn: pick a coach at your own price, in crore |
 | `/counter 5` | Offer 5 crore for the coach another club has just picked |
+| `/sold` | Draft Admins: sell the coach on the table to the highest offer now. In the group it is about that group's tournament. `/asold` is the player auction's |
 
 - **Times**: buttons from 60 seconds to 8 hours for a pick, and none to 4 hours
   to counter. The website takes any time up to 24 hours, in seconds, minutes or
@@ -156,7 +157,7 @@ run in this bot. What they are about, prices and purses are in
 - **Sold before the time is up**: every coach can be countered, so with a long
   counter time nobody has to wait for all of it. Clubs press **Not for us** under
   the coach; when no club is left that could offer more, he is sold at once. A
-  Draft Admin can press **Sold now** there, on the bot's page or on the website.
+  Draft Admin can send `/sold`, or press **Sold now** there, on the bot's page or on the website.
 - With a pick of 30 minutes or more, the owner gets a second private message
   shortly before it ends, and messages also give the time of day, in IST.
 - A long time makes a long draft. 15 clubs make 90 coach picks and 45 pitch
