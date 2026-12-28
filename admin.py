@@ -20246,16 +20246,24 @@ def _match_day_action(db, t, action):
     if action.startswith("warmup_"):
         from services import warmups
         if action == "warmup_draw":
-            return f"{len(warmups.draw(db, t))} warm-up matches drawn. Send them to the group when you like them."
+            return f"{len(warmups.draw(db, t))} warm-up matches drawn. Post them when you like them."
         if action == "warmup_post":
             warmups.ask_to_post(db, t)
-            return "The bot sends them to the group and the owners within two minutes."
+            return "The bot posts them and writes to the owners within two minutes."
         if action == "warmup_again":
             return f"Warm-up match {warmups.again(db, t, _int_form('warmup_id')).no} can be played again."
         if action == "warmup_clear":
             warmups.clear(db, t)
             return "The warm-up matches are removed."
         raise ValueError("Unknown action.")
+    if action == "news_place":
+        from services import news_place
+        if request.form.get("remove"):
+            t.news_chat_id = None
+            return "The channel is removed. " + ("The pictures go to the tournament's group." if t.announce_chat_id else "The pictures have nowhere to go now.")
+        chat = news_place.found(lambda method, **body: _tg_call(method, json_body=body), request.form.get("place"), t.name)
+        news_place.use(db, t, chat)
+        return f"The pictures and news of this tournament go to {chat['title']} now. The bot has just posted there."
     if action == "save":
         raw = (request.form.get("start") or "").strip()
         try:
@@ -20290,20 +20298,20 @@ def _match_day_action(db, t, action):
     if action == "post":
         day = db.get(match_days.Day, (t.id, _int_form("day_no")))
         kind = "close" if request.form.get("kind") == "close" else "open"
-        if day is None or not t.announce_chat_id:
-            raise ValueError("Set the tournament's group first." if day else "That day does not exist.")
+        if day is None or not t.news_chat:
+            raise ValueError("Choose the channel or group first." if day else "That day does not exist.")
         now = datetime.utcnow()
         post = (match_days.closing_post if kind == "close" else match_days.opening_post)(db, t, day, now)
-        payload = {"chat_id": t.announce_chat_id, "parse_mode": "HTML"}
+        payload = {"chat_id": t.news_chat, "parse_mode": "HTML"}
         # Marked as posted only when Telegram has it; otherwise the bot still posts it.
         if not (_tg_send_photo_now({**payload, "caption": post.text}, post.photo, filename="match_day.png") if post.photo
                 else (_tg_call("sendMessage", json_body={**payload, "text": post.text}, timeout=12) or {}).get("ok")):
-            raise ValueError("Telegram did not take the message. Check that the bot is in the group, then try again.")
+            raise ValueError("Telegram did not take the message. Check that the bot is still there and may post, then try again.")
         if kind == "close":
             day.closed_posted_at = day.closed_posted_at or now
         elif day.opens_at <= now:
             day.opened_posted_at = day.opened_posted_at or now
-        return f"Day {day.day_no} sent to the tournament group."
+        return f"Day {day.day_no} sent."
     raise ValueError("Unknown action.")
 
 
@@ -20333,7 +20341,7 @@ def admin_tournament_match_days(tournament_id):
                 flash("That did not work, and nothing was changed.", "error")
             return redirect(url_for("admin_tournament_match_days", tournament_id=tournament_id))
         now = datetime.utcnow()
-        from services import warmups as _warmups
+        from services import news_place as _news_place, warmups as _warmups
         if _warmups.heal(db, t.id):
             db.commit()
         on = match_days.enabled(t)
@@ -20368,7 +20376,7 @@ def admin_tournament_match_days(tournament_id):
             has_fixtures=any(f.status == "scheduled" for f in fixtures),
             unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
             open_days=[d for d in rows if d.closes_at > now],
-            banner=match_days.banner(db, t, now) if on else "", warm=_warmups.website(db, t))
+            banner=match_days.banner(db, t, now) if on else "", warm=_warmups.website(db, t), news=_news_place.name(db, t))
     finally:
         db.close()
 

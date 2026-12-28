@@ -308,7 +308,7 @@
         {% if t.strict_daily_enabled %}
         <div><label>Daily matchday alerts</label>
           <p>Daily deadline: midnight IST. Pending teams are notified 6h and 2h before.</p>
-          <small>{% if t.announce_chat_id %}Announcement group ID: {{ t.announce_chat_id }}{% else %}No announcement group configured.{% endif %} Run <code>/tsetchat #{{ t.id }}</code> in the tournament group. Schedule: <code>/ctschedule #{{ t.id }}</code>.</small>
+          <small>{% if t.news_chat_id %}Posted in the channel {{ t.news_chat_id }}.{% elif t.announce_chat_id %}Announcement group ID: {{ t.announce_chat_id }}.{% else %}No channel or group configured.{% endif %} Choose the channel on <a href="{{ url_for('admin_tournament_match_days', tournament_id=t.id) }}#news-place">Match days</a>. Schedule: <code>/ctschedule #{{ t.id }}</code>.</small>
         </div>
         {% endif %}
       </div>

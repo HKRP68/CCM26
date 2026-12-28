@@ -459,7 +459,7 @@ class ClubDesk(CoachDesk):
 
     @staticmethod
     def home(session, tour):
-        return tour.announce_chat_id
+        return tour.news_chat
 
     @staticmethod
     def link(context, chat, text, path):

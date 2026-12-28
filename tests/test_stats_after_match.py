@@ -380,6 +380,13 @@ def test_the_points_table_shows_who_goes_through_and_the_match(world):
     assert not other.match and not any(s.through for s in other.sections)
 
 
+def test_the_channel_comes_before_the_group(world):
+    world.tour.announce_chat_id, world.tour.news_chat_id = -1001234567890, -1009876543210
+    world.db.commit()
+    world.look(A.Desk(("group",), clock=lambda: world.clock.now))
+    assert world.bot.sent and {s.chat for s in world.bot.sent} == {-1009876543210}
+
+
 def test_it_posts_in_the_tournaments_own_group(world):
     def desk(*chats):
         return A.Desk(chats, clock=lambda: world.clock.now)

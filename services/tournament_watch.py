@@ -289,8 +289,8 @@ def _reminder_posts(session, tour, rnd, pending, label):
             dms.append((tg_id, head + "\n" + mrs.render_reminder(
                 session, tour, n.fixtures, n.team_a, n.team_b,
                 command=_play_cmd(session, tour), for_tg_id=tg_id)))
-        mrs.record_send(session, tour, n, chat_id=tour.announce_chat_id)
-    return [Post(chat_id=tour.announce_chat_id, text=group_text, dms=dms,
+        mrs.record_send(session, tour, n, chat_id=tour.news_chat)
+    return [Post(chat_id=tour.news_chat, text=group_text, dms=dms,
                  kind="reminder")]
 
 
@@ -333,7 +333,7 @@ def _expired_post(session, tour, rnd, pending):
               "real result then replaces the simulated one."]
     text = "\n".join(lines)
     dms = [(tg, text) for tg in _admin_ids()]
-    return Post(chat_id=tour.announce_chat_id, text=text, buttons=buttons,
+    return Post(chat_id=tour.news_chat, text=text, buttons=buttons,
                 dms=dms, dm_buttons=True, kind="expired")
 
 
@@ -403,10 +403,10 @@ def _recap_posts(session, tour, now, first_look):
         return []
     tour.recap_round = done
     from services import match_days
-    if not tour.announce_chat_id or (match_days.enabled(tour) and tour.match_day_cards):
+    if not tour.news_chat or (match_days.enabled(tour) and tour.match_day_cards):
         return []  # the day's own card tells it
     # Never more than the latest two at once (a burst of /tsim round calls).
-    return [Post(chat_id=tour.announce_chat_id, kind="recap",
+    return [Post(chat_id=tour.news_chat, kind="recap",
                  text=render_round_recap(session, tour, r, now=now))
             for r in range(max(last + 1, done - 1), done + 1)]
 
@@ -419,19 +419,19 @@ def _bracket_posts(session, tour, now, first_look):
     key = bracket_image.state_key(session, tour.id)
     if not key or key == tour.bracket_posted_key:
         return []
-    if not first_look and tour.announce_chat_id:
+    if not first_look and tour.news_chat:
         from services.stats_hub.after_match import bracket_is_out, handled
         if handled(session, tour.id):   # Stats HQ posts it, and the champions
             if bracket_is_out(session, tour):
                 tour.bracket_posted_key = key
             return []                   # not yet: look again, in case it can't
     tour.bracket_posted_key = key
-    if first_look or not tour.announce_chat_id:
+    if first_look or not tour.news_chat:
         return []
     png = bracket_image.render(session, tour)
     if not png:
         return []
-    return [Post(chat_id=tour.announce_chat_id, kind="bracket", photo=png, key=f"hq:bracket:{key}",
+    return [Post(chat_id=tour.news_chat, kind="bracket", photo=png, key=f"hq:bracket:{key}",
                  text=f"🏆 <b>{escape(tour.name or 'Tournament')}</b> — the playoff "
                       f"bracket. Fixtures: {_fixtures_cmd(tour)}")] + _champions_post(session, tour)
 
@@ -451,7 +451,7 @@ def _champions_post(session, tour):
     except Exception:
         logger.exception("champions card failed for tournament %s", tour.id)
         return []
-    return [Post(chat_id=tour.announce_chat_id, kind="champions", photo=made[0], text=made[1],
+    return [Post(chat_id=tour.news_chat, kind="champions", photo=made[0], text=made[1],
                  key=f"hq:champions:{mark_of(final)}" if final.completed_at else "")] if made else []
 
 
@@ -521,12 +521,12 @@ def tick(session, tour, now=None):
     else:
         update_round_clock(session, tour, now, rnd=rnd, current=current)
     if released:
-        posts.append(Post(chat_id=tour.announce_chat_id,
+        posts.append(Post(chat_id=tour.news_chat,
             text=f"🔓 <b>Rounds through {lss.open_round(session, tour.id)} are now open.</b> See {_fixtures_cmd(tour)}.",
             kind="round_release"))
     if phased_release:
         scope = f"Round {rnd} is" if rnd == previous_end + 1 else f"Rounds {previous_end + 1}–{rnd} are"
-        posts.append(Post(chat_id=tour.announce_chat_id, kind="round_release",
+        posts.append(Post(chat_id=tour.news_chat, kind="round_release",
                           text=f"🔓 <b>{scope} now open.</b>\n"
                                f"{deadline_text(tour, now)} · {_fixtures_cmd(tour)}"))
     if first_look:
@@ -541,7 +541,7 @@ def tick(session, tour, now=None):
                 daily_posts = tournament_strict_days.tick(session, tour, now)
                 from services import tournament_daily_notices
                 notices = tournament_daily_notices.tick(session, tour, now)
-            posts += [Post(chat_id=tour.announce_chat_id, text=body,
+            posts += [Post(chat_id=tour.news_chat, text=body,
                            kind="strict_daily") for body in daily_posts]
             posts += notices
         except Exception:
@@ -554,7 +554,7 @@ def tick(session, tour, now=None):
                 if healed:
                     report = injury_service.render_report(session, tour.id, {"recovered": healed})
                     if report:
-                        posts.append(Post(chat_id=tour.announce_chat_id, text=report, kind="injury_recovery"))
+                        posts.append(Post(chat_id=tour.news_chat, text=report, kind="injury_recovery"))
         except Exception:
             logger.exception("Timed workload recovery failed for %s", tour.id)
     if not by_day:

@@ -1251,15 +1251,21 @@ async def tournament_watch_job(context):
 
 
 async def tsetchat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/tsetchat — post this tournament's news (recaps, deadlines…) in this group."""
+    """/tsetchat — post this tournament's news (recaps, deadlines…) in this group, or ``/tsetchat @channel`` in a channel."""
     if not await _require_admin(update):
         return
     chat = update.effective_chat
+    args = list(context.args or [])
+    channel = next((a for a in args if a.startswith(("@", "-100", "http", "t.me/"))), None)
+    if channel:
+        args.remove(channel)
+        await _news_channel(update, context, channel, args)
+        return
     if chat is None or chat.id > 0:
         await _reply(update, "Run <code>/tsetchat</code> inside the group the "
-                             "tournament news should go to.")
+                             "tournament news should go to. For a channel, send "
+                             "<code>/tsetchat @channelname</code>.")
         return
-    args = list(context.args or [])
     session = get_session()
     try:
         try:
@@ -1269,10 +1275,40 @@ async def tsetchat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         tour.announce_chat_id = chat.id
         session.commit()
+        if tour.news_chat_id:
+            from services import news_place
+            await _reply(update, f"📣 This is the group of <b>{html.escape(tour.name)}</b> now. Its pictures and news "
+                                 f"still go to <b>{html.escape(news_place.name(session, tour))}</b>. To change that, open Match days on the website.")
+            return
         await _reply(update, f"📣 <b>{html.escape(tour.name)}</b> — round recaps, "
                              "deadline alerts, the bracket and the awards "
                              "ceremony will be posted here. Strict daily matchday schedules "
                              "and deadline reminders will also be posted here when enabled.")
+    finally:
+        session.close()
+
+
+async def _news_channel(update, context, place, args):
+    """Post in a channel from now on. The website does the same (Match days)."""
+    from telegram.error import TelegramError
+    from services import news_place
+    session = get_session()
+    try:
+        tour = _resolve_tournament(session, args)
+        to = news_place.read(place)
+        try:
+            chat = await context.bot.get_chat(to)
+            if chat.type == "private":
+                raise ValueError("That is a person, not a channel. " + news_place.HOW)
+            await context.bot.send_message(chat.id, news_place.hello(tour.name), parse_mode="HTML")
+        except TelegramError as exc:
+            raise news_place.refused(to, exc.message) from exc
+        news_place.use(session, tour, dict(id=chat.id, title=chat.title or str(to), type=chat.type))
+        session.commit()
+        await _reply(update, f"📣 The pictures and news of <b>{html.escape(tour.name)}</b> go to <b>{html.escape(chat.title or str(to))}</b> now.")
+    except ValueError as exc:
+        session.rollback()
+        await _reply(update, str(exc))
     finally:
         session.close()
 

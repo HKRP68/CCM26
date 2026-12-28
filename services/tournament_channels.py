@@ -27,7 +27,7 @@ def channels(tour):
 def simulation_destinations(tour, fixture):
     """Full simulations have no live chat; deliver to the tournament group too."""
     result = list(channels(tour))
-    group = getattr(tour, 'announce_chat_id', None)
+    group = getattr(tour, 'news_chat', None)
     if fixture.scorecard_json and group and str(group) not in result:
         result.append(str(group))
     return result

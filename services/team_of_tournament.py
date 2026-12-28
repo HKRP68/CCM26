@@ -136,7 +136,7 @@ def post_for(session, tour):
     """A watch Post (photo + caption) for the ceremony, or None."""
     from services.tournament_watch import Post
     xi = pick_xi(session, tour.id)
-    if not xi or not tour.announce_chat_id:
+    if not xi or not tour.news_chat:
         return None
-    return Post(chat_id=tour.announce_chat_id, kind="team_of_tournament",
+    return Post(chat_id=tour.news_chat, kind="team_of_tournament",
                 text=render_text(tour, xi), photo=render_image(tour, xi))
