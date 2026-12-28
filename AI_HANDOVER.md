@@ -24,9 +24,9 @@
 
 **Pending**
 - The user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet.
-- Unanswered: 11 home and 11 away matches for every team in the 1.5 round-robin.
+- Nothing to build for equal home matches: the button **Balance home matches** on the Match days page (`league_schedule_service.balance_homes`) already gives 11 home and 11 away. Tried with 15 teams and a target of 22: 8 to 14 home matches before, 11 for every team after.
 
-**Exact next step**: if the user says yes to the home and away question, change `services/partial_round_robin.py::build_schedule`; tests are in `tests/test_partial_round_robin_admin.py`.
+**Exact next step**: nothing to build until the user asks.
 
 ## Save Team Management asked to log in again (pull request 711, merged into `main`)
 
