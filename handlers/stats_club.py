@@ -104,13 +104,15 @@ def sheet_card(session, tour, team):
     names, sheet = {p["id"]: p["name"] for p in board["players"]}, board["saved"].get(T.MAIN)
     said = lambda ids: [names.get(i, "left your squad") for i in ids]
     if sheet:
-        card.text("\n".join(f"{n}. {name}" for n, name in enumerate(said(sheet["xi"]), 1)))
+        card.text("Bat First XI:\n" + "\n".join(f"{n}. {name}" for n, name in enumerate(said(sheet["xi"]), 1)))
         if sheet["impact"]:
             card.text("Impact options: " + ", ".join(said(sheet["impact"])))
     other = board["saved"].get(T.BOWL)
     if other:
         in_, out = [i for i in other["xi"] if i not in sheet["xi"]] if sheet else [], [i for i in sheet["xi"] if i not in other["xi"]] if sheet else []
-        card.text("When you bowl first: " + (f"{', '.join(said(in_))} for {', '.join(said(out))}." if in_ else "the same eleven in another order."))
+        card.text("Bowl First XI: " + (f"{', '.join(said(in_))} for {', '.join(said(out))}." if in_ else "the same eleven in another order."))
+    elif sheet:
+        card.text("Bowl First XI: the same team. You can name another one in the Mini App.")
     card.text({"ready": "✅ Ready. After the toss this team plays by itself.", "none": "⚠️ No team is saved. After the toss nobody picks: your last Playing XI would play, or your best one."}.get(state, f"⚠️ {words}"))
     card.note = "Only you see this before the toss. Your Impact Player can only be one of the five options." if board["options"] else "Only you see this before the toss."
     if state == "ready":

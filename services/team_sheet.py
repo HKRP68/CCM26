@@ -1,8 +1,8 @@
 """Team sheets: a tournament side named before the match, not after the toss.
 
 The owner saves a Playing XI in batting order and five Impact Player options in
-Stats HQ, whenever they like. A second sheet can name another eleven for when
-the side bowls first. After the toss the match takes the right sheet by itself.
+Stats HQ, whenever they like: the Bat First XI (``main``). A second sheet, the
+Bowl First XI (``bowl``), can name another eleven; without it the first plays both ways. After the toss the match takes the right sheet by itself.
 Someone who is injured or has left by then is replaced from the options; a team
 that has saved nothing plays its last XI, or its best one. In the match the
 Impact Player can only be one of the five.
@@ -19,7 +19,7 @@ from services import xi_rules as R
 
 logger = logging.getLogger(__name__)
 MAIN, BOWL = "main", "bowl"
-PLANS = {MAIN: "Main team", BOWL: "When bowling first"}
+PLANS = {MAIN: "Bat First XI", BOWL: "Bowl First XI"}
 OPTIONS = 5
 TRIES = 7               # stand-ins tried for each empty place
 
@@ -104,7 +104,7 @@ def save(session, tour, team, xi, impact, *, plan=MAIN, by=None, only=None):
     if side is None or tour.status == "completed":
         raise Refused("Teams can't be named in this tournament.")
     if not isinstance(plan, str) or plan not in PLANS:
-        raise Refused("Choose the main team or the one for bowling first.")
+        raise Refused("Choose the Bat First XI or the Bowl First XI.")
     try:
         xi, impact = [int(i) for i in xi], [int(i) for i in impact]
     except (TypeError, ValueError):

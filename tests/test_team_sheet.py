@@ -135,7 +135,7 @@ def test_nobody_from_another_squad_nobody_injured_and_no_nonsense(world):
         T.save(world.db, world.tour, world.team, [*world.ids(ELEVEN[:10]), world.foes["Bowl 5"].id], world.ids(FIVE))
     with pytest.raises(T.Refused, match="could not be read"):
         T.save(world.db, world.tour, world.team, ["x"] * 11, [])
-    with pytest.raises(T.Refused, match="main team"):
+    with pytest.raises(T.Refused, match="Bat First XI or the Bowl First XI"):
         world.save(plan="other")
     world.hurt("Bat 1")
     with pytest.raises(T.Refused, match="Injured: Bat 1"):

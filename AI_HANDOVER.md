@@ -1,3 +1,25 @@
+## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (branch only, not in `main` yet)
+
+**The user asked**: a Bat First XI and a Bowl First XI in the Mini App, to manage both. Two teams could be saved before (`main` and `bowl`), but as "Main team" and "When bowling first", with the second behind a text and a button, so nobody found it.
+
+**Completed**
+- My club, "Playing XI: bat first, bowl first": two tabs, each with its state (Saved, Not saved, Changes not saved, Needs a change, Same as Bat First XI).
+- The Bowl First tab opens the editor at once with the Bat First XI in it. Changing and saving it makes a separate team; "Same as Bat First XI" removes it. A line says who comes in for whom.
+- `/teamsheet` and the website use the same two names. The toss works as before: the bot takes the right one, and without a Bowl First XI the Bat First XI plays both ways.
+
+**Modified files**
+- `static/statshub/sheet.js` (`standing`, `different`, the tabs), the Stats HQ style sheet, `static/statshub/club.js` (name of the button).
+- `services/team_sheet.py` (`PLANS`, one refusal), `handlers/stats_club.py`, `templates/admin_tournament_detail.html` (words). The stored plans are still `main` and `bowl`: no migration.
+- `tests/statshub_sheet_ui_test.cjs`, `tests/test_team_sheet.py`, `tests/test_team_sheet_hq.py`.
+
+**Test results** (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_team_sheet` 44, `test_team_sheet_hq` 13, `test_club_coaches_hq` 26, `test_club_coaches` 69, `test_stats_hub` 18, `test_stats_platform` 61, `test_home_ground` 33, `test_home_ground_hq` 19: all passed. The page was used in a browser at 390 and 340 pixels: both teams saved, switched and removed, no page errors.
+
+**Known bugs**: none new.
+
+**Pending**: a pull request, when the user says yes; it also holds the entry below (both teams in the caption). Then deploy the main bot with the website, and Stats HQ.
+
+**Exact next step**: wait for the user's answer about the pull request.
+
 ## 2026-12-28: both teams in the caption of the Playing XI picture (branch only, not in `main` yet)
 
 **The user asked**: whether the Playing XI picture changes when an owner changes the XI during a match, and to show both teams in its caption, as rich text, hidden.
