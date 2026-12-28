@@ -1,4 +1,25 @@
-## 2026-12-28: Top 8 Double Chance Playoffs, and one file with all tournament info (on the branch, no pull request yet)
+## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (branch only, not in `main` yet)
+
+**The user asked** for a 16:10 movie intro of Season 7 (action, drama, a twist, every team with its own story), made from the info file of the live website and a list of the captains.
+
+**Completed**
+- Bug in this session's own work, found with the live file: every team said "no captain". `services/tournament_info.py` gave the `TournamentTeam` to `designated_captain`, which needs the `ChallengeTeam`. It now looks up `team.challenge_team_id`.
+- New test `test_the_captain_is_the_one_the_owner_named` in `tests/test_tournament_info.py`.
+- The movie itself is a scratch job. Nothing of it is in the repo.
+
+**Modified files**: `services/tournament_info.py`, `tests/test_tournament_info.py`, this file.
+
+**Test results**: `python -m pytest -q --asyncio-mode=auto tests/test_tournament_info.py`: 4 passed (the new one fails without the fix).
+
+**Known bugs**: none new. The older failures are listed in the entry for #723.
+
+**Seen in the live file, for the admin to check**: Hyderabad Lions has no owner name; Rajasthan Obsidian has no head coach.
+
+**Pending**: a pull request for the captain fix, only when the user says yes. Then deploy: main bot with the website, then Stats HQ.
+
+**Exact next step**: wait for the user's answer about that pull request.
+
+## 2026-12-28: Top 8 Double Chance Playoffs, and one file with all tournament info (pull request #723, merged into `main` as `022d617`)
 
 **The user asked** for the playoff format `top8_double_chance` for CMU Season 7 (JSON with 9 matches, higher seed at home, neutral final, no reseeding) and for a file with everything about the tournament, to make an opening video from it.
 
@@ -14,13 +35,13 @@
 
 **Known bugs**: older failures only, all on the list from before: `test_webapp_tournament` 1, `test_tournament_studio` 2, `test_admin_fixture_delete_and_reset` 1, `test_league_seasons_command` 4.
 
-**Pending**: merge (together with the small warm-up fix below) and deploy: main bot with the website, then Stats HQ. The admin then chooses the playoff type. The opening film (40 s) and the countdown (15 s), 1080x1920, are not part of the repo.
+**Pending**: deploy: main bot with the website, then Stats HQ. The admin then chooses the playoff type. The opening film (40 s) and the countdown (15 s), 1080x1920, are not part of the repo.
 
 The first version of both films was made without live data and sent to the user (a scratch job, nothing of it is in the repo).
 
-**Exact next step**: ask the user whether to open the pull request and merge. When the info file from the live website comes, put real stadiums, captains and coaches into the films.
+**Exact next step**: when the info file from the live website comes, put real stadiums, captains and coaches into the films.
 
-## 2026-12-28: full warm-ups played against a stand-in for Telegram; one fix (on the branch, no pull request yet)
+## 2026-12-28: full warm-ups played against a stand-in for Telegram; one fix (pull request #723, merged into `main` as `022d617`)
 
 **Completed**
 - The real `bot.main()` with all its guards was run against a local stand-in for the Telegram API, and two scripted owners played warm-ups from `/<command> warmup` to the result: once with the elevens picked by hand, twice with saved team sheets. Results were stored on the warm-up. A comparison of every table before and after showed no change in points, player stats, coins, injuries or club money.
@@ -30,9 +51,9 @@ The first version of both films was made without live data and sent to the user 
 
 **Known bugs**: none new. The stand-in accepts any text and picture, so it does not show how Telegram draws them.
 
-**Pending**: merge and deploy of the main bot. The stand-in is not in the repo (it was a scratch script).
+**Pending**: deploy of the main bot. The stand-in is not in the repo (it was a scratch script).
 
-**Exact next step**: ask the user whether to merge this fix, and whether to keep the stand-in in the repo as a test tool.
+**Exact next step**: none. The user wants the stand-in left out of the repo.
 
 ## 2026-12-28: warm-ups start with the tournament command (pull request #722, merged into `main` as `20889d7`)
 
