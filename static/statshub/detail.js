@@ -72,7 +72,7 @@
     const hero = HQ.club.coat(t, [t.manager && `Run by ${t.manager}`, t.stadium].filter(Boolean).join(", "),
       row && [[HQ.ordinal(row.pos), "place"], [row.points, "points"], [`${rec.w}-${rec.l}`, "won, lost"], [signed(row.nrr, 2), "net run rate"]]);
     const bar = segments([[T(`team/${id}`), "Overview", ""], x.room && [T(`team/${id}/room`), "Dressing room", "room"], [T(`team/${id}/squad`), "Squad", "squad"], [T(`team/${id}/results`), "Results", "results"], [T(`team/${id}/rivals`), "Opponents", "rivals"]].filter(Boolean), view, "Team views");
-    const next = ov.fixtures.map(HQ.fixture).filter((f) => f.status !== "completed" && (f.t1.id === t.id || f.t2.id === t.id)), hurt = ov.injuries.filter((i) => i.team === t.name);
+    const next = HQ.toPlay(ov.fixtures, t.id), hurt = ov.injuries.filter((i) => i.team === t.name);
     if (view === "room" && x.room) return [hero, bar, HQ.club.room(x.room)];
     if (view === "squad") return [hero, bar, x.roster.length ? grid([["Player", (p) => p.key ? link(T("p/" + p.key), { class: "cell" }, avatar(p, "s"), h("span", null, p.name, h("small", null, p.role))) : h("span", { class: "cell" }, avatar(p, "s"), h("span", null, p.name, h("small", null, p.role)))], x.roster.some((p) => p.ovr) && ["Rating", (p) => show(p.ovr)], ["Mat", (p) => show(p.m)], ["Runs", (p) => show(p.r)], ["Wkts", (p) => show(p.w)]].filter(Boolean), x.roster) : empty("No squad listed", "It appears when the team is picked.")];
     if (view === "results") return [hero, bar, next.length > 0 && section("Still to play", null, h("div", { class: "list" }, next.map((f) => matchRow(f)))), x.results.length > 0 ? section("Results", null, h("div", { class: "list" }, x.results.map((f) => matchRow(f)))) : empty("No results yet", "This team hasn't finished a match.")];
@@ -98,7 +98,7 @@
     const place = [m.stage === "league" ? `Match ${m.no}${m.round ? `, round ${m.round}` : ""}` : m.stage_label, m.match_id && `Game #${m.match_id}`, m.venue, m.pitch && `${m.pitch} pitch`, m.day, when(m.date)].filter(Boolean).join(" · ");
     if (m.status !== "completed") {
       const pick = (t) => ov.table.find((r) => r.team_id === t.id) || {}, a = pick(m.t1), b = pick(m.t2);
-      return [h("div", { class: "live-slot", "data-m": id }, live ? HQ.liveBoard(live) : h("div", { class: "board" }, h("p", { class: "board-title" }, h("b", null, m.status === "live" ? "About to start" : "Not played yet")), HQ.boardHead(), HQ.boardRow(m.t1, null), HQ.boardRow(m.t2, null))),
+      return [h("div", { class: "live-slot", "data-m": id }, live ? HQ.liveBoard(live) : h("div", { class: "board" }, h("p", { class: "board-title" }, h("b", null, m.status === "live" ? "About to start" : m.locked ? HQ.opening(m) : "Not played yet")), HQ.boardHead(), HQ.boardRow(m.t1, null), HQ.boardRow(m.t2, null))),
         note(place), live && h("div", { class: "live-cards" }, liveCards(live)),
         a.team_id && b.team_id && a.played + b.played > 0 && section("How they compare", null, h("div", { class: "panel" }, C.legend([[m.t1.name, 1], [m.t2.name, 2]]), h("div", { class: "versus" }, HQ.vs("Points", a.points, b.points), HQ.vs("Won", a.won, b.won), HQ.vs("Net run rate", a.nrr, b.nrr, 1, "avg")))),
         x.meetings && x.meetings.length > 0 && section("Earlier this tournament", null, h("div", { class: "list" }, x.meetings.map((f) => matchRow(f))))];

@@ -50,14 +50,14 @@ def signed_card(view):
 
 
 def staff_card(view):
-    """``rows``: ``dict(who, staff={kind: (name, stars)}, left)``; ``kinds``: ``[(key, title)]``."""
+    """``rows``: ``dict(who, staff={kind: (name, stars)}, left)``; ``last``: what ``left`` is; ``kinds``: ``[(key, title)]``."""
     rows = view["rows"]
     image = F.ground(HEAD + FACTS + 10 + 56 + ROW * len(rows) + 4 + FOOT)
     _head(image, "COACHES SIGNED", view)
     _facts(image, HEAD, view["facts"])
     y = HEAD + FACTS + 10
     first, step = 226, 146
-    _titles(image, y, "CLUB", ((1240, "LEFT"),))
+    _titles(image, y, "CLUB", ((1240, view.get("last", "LEFT")),))
     for n, (_key, title) in enumerate(view["kinds"]):
         B.lean(image, first + step * (n + .5), y + 36, title, "name", 32, B.NAVY, anchor="m", width=step - 12)
     y += 56

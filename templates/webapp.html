@@ -10400,7 +10400,7 @@ function tnFixtureCard(fx) {
       <div class="tn-fx-row ${rowCls(2)}"><div class="tn-team">${tnLogo(fx.team2)}<span class="nm">${escapeHtml(tnTeamName(fx, 2))}</span></div><span class="sc">${fx.score2 ? escapeHtml(fx.score2) : ''}</span></div>
       ${done && fx.result_text ? `<div class="tn-fx-res">${escapeHtml(fx.result_text)}</div>` : ''}
       ${sub.length ? `<div class="tn-fx-sub">${sub.join(' · ')}</div>` : ''}
-      ${fx.locked ? '<div class="tn-fx-sub">Round pending release</div>' : ''}
+      ${fx.locked ? `<div class="tn-fx-sub">🔒 ${fx.opens_at ? 'Opens ' + escapeHtml(new Date(fx.opens_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : 'Not open yet'}</div>` : ''}
       ${clickable ? `<div class="tn-fx-sub">Tap for scorecard ›</div>` : ''}
     </div>`;
 }

@@ -189,9 +189,8 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
                    "free-play: any two participating teams can start a match."]
         return "\n".join(header)
     from services import league_schedule_service
-    fixtures, locked, progress = league_schedule_service.split_open_round(
-        session, tour.id, fixtures)
-    banner = league_schedule_service.round_banner(progress, locked, tour)
+    fixtures, waiting, progress = league_schedule_service.with_locked(session, tour.id, fixtures)
+    banner = league_schedule_service.round_banner(progress, len(waiting), tour)
     if banner:
         header.append(f"🔵 <b>{banner}</b>")
 
@@ -210,9 +209,8 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
     from services.tournament_match_settings import fixture_sections
     sections = fixture_sections(fixtures)
     fixtures = [fx for _label, group in sections for fx in group]
-    my_lines, all_lines = [], []
-    lines_by_id = {}
-    for fx in fixtures:
+    my_lines, lines_by_id, locked = [], {}, {id(fx) for fx in waiting}
+    for fx in fixtures + waiting:
         stage = _STAGE_LABEL.get(fx.stage or "league", (fx.stage or "").title())
         a = _slot(fx.team1_id, fx.slot1_label, fx.home_team_id)
         b = _slot(fx.team2_id, fx.slot2_label, fx.home_team_id)
@@ -224,6 +222,8 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
                 body += " · <i>🔁 can still be played</i>"
         elif fx.status == "live":
             body = f"🔴 {a} vs {b} — <i>in progress</i>"
+        elif id(fx) in locked:
+            body = f"🔒 {a} vs {b} · {league_schedule_service.opening_words(fx)}"
         else:
             body = f"⚪ {a} vs {b}"
             if pitch:
@@ -233,7 +233,6 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
         if getattr(fx, "match_id", None):
             body += f" · <code>Game #{fx.match_id}</code>"
         line = f"<code>{tag}</code> {body}"
-        all_lines.append(line)
         lines_by_id[fx.id] = line
         if mine and fx.status != "completed" and mine & {fx.team1_id, fx.team2_id}:
             my_lines.append(line)
@@ -249,6 +248,9 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
         if lines[limit:]:
             out.append("<i>👇 More matches (tap to expand)</i>")
             out += expandable_quotes(lines[limit:])
+    if waiting:
+        out += ["", f"<b>🔒 Still to open</b> · {len(waiting)} {'match' if len(waiting) == 1 else 'matches'}"]
+        out += expandable_quotes([lines_by_id[fx.id] for fx in waiting])
     if tour.knockout_generated:
         out += ["", "🏆 Playoff bracket as a picture: /tbracket"]
     out += ["", "<i>🏠 home side · 🌱 the pitch this match must be played on · "
@@ -527,6 +529,8 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
             body = f"{mark} {venue} {other} — {escape(fx.result_text or 'done')}"
         elif fx.status == "live":
             body = f"🔴 {venue} {other} — <i>in progress</i>"
+        elif id(fx) in locked:
+            body = f"🔒 {venue} {other} · {league_schedule_service.opening_words(fx)}"
         else:
             body = f"⚪ {venue} {other}"
             pitch = (fx.pitch_type or "").strip()
@@ -538,9 +542,9 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
             body += f" · <code>Game #{fx.match_id}</code>"
         return f"<code>{tag}</code> {body}"
 
-    fixtures, locked, _progress = league_schedule_service.split_open_round(
-        session, tour.id, fixtures)
-    upcoming = [fx for fx in fixtures if fx.status != "completed"]
+    fixtures, waiting, _progress = league_schedule_service.with_locked(session, tour.id, fixtures)
+    locked = {id(fx) for fx in waiting}
+    upcoming = [fx for fx in fixtures if fx.status != "completed"] + waiting
     played = [fx for fx in fixtures if fx.status == "completed"]
 
     def _section(title, entries):
@@ -556,15 +560,9 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
     if upcoming:
         out += [""] + _section(f"<b>Next up</b> ({len(upcoming)} to play)",
                                upcoming)
-    elif locked:
-        out += ["", "<b>Next up</b>", "<i>Nothing to play this round — the "
-                "next round opens once every match in it is finished.</i>"]
     else:
         out += ["", "<b>Next up</b>", "<i>Nothing left to play — "
                 "every fixture is done.</i>"]
-    if locked:
-        out.append(f"<i>🔒 {locked} more league match"
-                   f"{'es' if locked != 1 else ''} in later rounds.</i>")
     if played:
         # Newest first, so the ones a tap away are the oldest — which is the
         # right way round for a results list, and never drops one.
@@ -572,7 +570,7 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
                                list(reversed(played)))
 
     out += ["", "<i>🏠 home · ✈️ away · 🌱 the pitch this match must be played "
-                "on.</i>"]
+                f"on.{' 🔒 not open yet.' if locked else ''}</i>"]
     return "\n".join(out)
 
 

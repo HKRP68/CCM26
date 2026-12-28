@@ -1644,7 +1644,7 @@ async def _forfeit_live_match(context, mid, state, expected):
         from services.match_handover import controller_uid
         idle_user = session.get(User, controller_uid(state, idle_uid)) if idle_uid else None
         win_user = session.get(User, win_uid) if win_uid else None
-        if idle_user and not state.get("restored_from_forfeit"):
+        if idle_user and not state.get("restored_from_forfeit") and not state.get("warmup"):
             charged_coins = min(idle_user.total_coins or 0, CIPL_FORFEIT_COINS)
             charged_gems = min(idle_user.total_gems or 0, CIPL_FORFEIT_GEMS)
             idle_user.total_coins = (idle_user.total_coins or 0) - charged_coins
@@ -1691,7 +1691,8 @@ async def _forfeit_live_match(context, mid, state, expected):
                 f"⌛ <b>Match forfeited</b>\n"
                 f"{_mention(idle_tg, idle_name)} didn't play in time.\n"
                 f"🏆 {_mention(win_tg, win_name)} wins!\n"
-                f"⚠️ Fine: −{charged_coins:,} 🪙 −{charged_gems} 💎" + saved_note,
+                + ("🔥 It was a warm-up, so there is no fine. /warmup starts it again." if state.get("warmup") else
+                   f"⚠️ Fine: −{charged_coins:,} 🪙 −{charged_gems} 💎") + saved_note,
                 parse_mode="HTML")
         except Exception:
             logger.exception("cipl forfeit announce failed for match %s", mid)
@@ -1984,7 +1985,8 @@ def _release_launch_reservations(draft):
     fixture_id = draft.get("reserved_fixture_id")
     tour_match_id = draft.get("cl_tour_match_id")
     championship = draft.get("t20_championship")
-    if not fixture_id and not tour_match_id and not (championship and draft.get("match_id")):
+    warmup = draft.get("warmup")
+    if not fixture_id and not tour_match_id and not ((championship or warmup) and draft.get("match_id")):
         return
     session = get_session()
     try:
@@ -1997,6 +1999,9 @@ def _release_launch_reservations(draft):
         if championship and draft.get("match_id"):
             from services import t20_championship
             t20_championship.release(session, championship["fixture_id"], draft["match_id"])
+        if warmup and draft.get("match_id"):
+            from services import warmups
+            warmups.release(session, warmup["id"], draft["match_id"])
         session.commit()
     except Exception:
         session.rollback()
@@ -2226,7 +2231,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             # play the same fixture. find_open_fixture later fills the 'live' row.
             from services import league_schedule_service as _lss
             draft["mid_match_injury_chance"] = medical.chance_for(_tour)
-            if _tour and _lss.requires_fixture(session, _tour):
+            if _tour and not draft.get("warmup") and _lss.requires_fixture(session, _tour):
                 if draft.get("told_fixture_id"):
                     # The captains were told the pitch of one fixture. The same pair
                     # may have another open one, at the other side's ground.
@@ -2415,8 +2420,8 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             umpire1=settings["umpire1"], umpire2=settings["umpire2"],
             chat_id=draft["chat_id"], created_at=datetime.utcnow(),
             expires_at=datetime.utcnow() + timedelta(seconds=expire_seconds),
-            tournament_id=tournament_id,
-            tournament_season_number=season_number,
+            tournament_id=None if draft.get("warmup") else tournament_id,
+            tournament_season_number=None if draft.get("warmup") else season_number,
         )
         session.add(match)
         # CL Tour: bind this Match to its series slot (marks the slot 'playing')
@@ -2428,6 +2433,14 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             try:
                 t20_championship.bind(session, draft["t20_championship"], match, host, target)
             except t20_championship.FixtureUnavailable as exc:
+                session.rollback()
+                await _fail(str(exc))
+                return
+        if draft.get("warmup"):
+            from services import warmups
+            try:
+                warmups.bind(session, draft["warmup"], match)
+            except warmups.Refused as exc:
                 session.rollback()
                 await _fail(str(exc))
                 return
@@ -2774,6 +2787,13 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                                     else None)
         state["cl_tour_match_no"] = draft.get("cl_tour_match_no")
         state["cl_tour_match_count"] = draft.get("cl_tour_match_count")
+        if draft.get("warmup"):
+            # Everything of the tournament is on the match now; from here it is in none.
+            from services import warmups
+            warmups.unrank(state, draft["warmup"])
+            state["broadcast_event"] = {
+                "broadcast_tournament_id": draft["warmup"]["tournament_id"], "season_number": draft["warmup"]["season"],
+                "broadcast_team_ids": [_cipl_challenge_team_id(state, user.id) for user in (bat_user, bowl_user)], "fixture_id": None}
         # Snapshot the same rules used at kickoff. Telegram ids follow each
         # captain's configuration when batting and bowling sides change.
         from handlers.challenge import _challenge_overseas_rule
@@ -5757,7 +5777,7 @@ async def _run_over(context, mid, state):
     milestone_events = []
     try:
         milestone_events = milestones.detect(state, before_milestones, summary)
-        _fire_milestones_async(context, state["chat_id"], milestone_events, state.get("tournament_id"))
+        _fire_milestones_async(context, state["chat_id"], milestone_events, _look(state))
     except Exception:
         logger.exception("cipl milestone dispatch failed for match %s", mid)
 
@@ -6803,9 +6823,15 @@ def _cipl_picture_url(state, turn=None):
     return _cipl_board(state).picture_url(state, turn)
 
 
+def _look(state):
+    """The tournament whose design this match wears."""
+    from services.warmups import look
+    return look(state)
+
+
 def _cipl_board(state):
     """What draws this match's boards: a tournament has its own."""
-    if state.get("tournament_id"):
+    if _look(state):
         from services.s7 import board
         return board
     from services import cipl_card_image
@@ -7533,6 +7559,10 @@ async def _complete_match(context, mid, state, *, recovery=False):
                 fixture = t20_championship.record_played(
                     session, state, winner_user_id=None if result["tie"] else match.winner_id)
                 injury_news = html.escape(t20_championship.result_news(fixture))
+
+            if match and state.get("warmup"):
+                from services import warmups
+                injury_news = warmups.news(warmups.record(session, state, winner_user_id=None if result["tie"] else match.winner_id))
 
             # Auction League: the fixture this match was, back into the season.
             try:

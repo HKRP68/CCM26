@@ -10,7 +10,7 @@ const lines = []; let answer = team;
 global.HQ = { h, icon: () => null, tid: ov.tournament.id, mine: null, news: "on", initData: "x", pages: {}, DASH: "–", teams: Object.fromEntries(ov.teams.map((t) => [t.id, t])),
   T: (x) => `/t/${ov.tournament.id}/${x}`, get: async () => answer, link: (href, props, ...kids) => h("a", { ...props, href }, kids), crest: () => null, more: (href, text) => h("a", { href }, text),
   section: (title, more, ...kids) => h("section", { title }, h("h2", null, title), more, kids), empty: (...kids) => h("p", null, kids), note: (...kids) => h("p", null, kids), segments: () => null, form: (x) => h("span", null, x.join("")),
-  matchRow: (f) => h("a", null, String(f.id || f.no)), fixture: (f) => ({ ...f, no: f.match_no, t1: f.team1, t2: f.team2, home: f.home_team_id, day: f.day_night }), ordinal: (n) => n + ".", plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`,
+  matchRow: (f) => h("a", null, String(f.id || f.no)), fixture: (f) => ({ ...f, no: f.match_no, t1: f.team1, t2: f.team2, home: f.home_team_id, day: f.day_night }), toPlay: (list, id) => list.map(HQ.fixture).filter((f) => f.status !== "completed" && (f.t1.id === id || f.t2.id === id)), opening: () => "Opens 3 Jan, 00:00", ordinal: (n) => n + ".", plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`,
   grid: (cols, rows) => h("table", null, rows.map((r) => cols.map((c) => c[1](r)))), vs: (name, a, b) => h("div", null, name, String(a), String(b)), toast: () => {}, choose: async (x) => x,
   charts: { legend: () => null, lines: (part) => { lines.push(part); return null; } } };
 require("../static/statshub/sheet.js"); require("../static/statshub/captain.js"); require("../static/statshub/ground.js"); require("../static/statshub/coaches.js"); require("../static/statshub/club.js");
@@ -24,6 +24,10 @@ require("../static/statshub/sheet.js"); require("../static/statshub/captain.js")
   assert.equal(lines[0].series[0].values.length, team.room.path.length + 1);
   assert.equal(lines[0].series[0].values.at(-1), team.room.morale);
   assert.ok(!text.includes("Playing XI"));                                      // teams aren't named ahead here
+  assert.ok(!text.includes("Opens 3 Jan"));
+  const waits = ov.fixtures.filter((f) => f.status !== "completed"); waits.forEach((f) => { f.locked = true; });
+  assert.match(words(await ownPage()), /Next match.*Opens 3 Jan, 00:00/s);      // it is shown before its day opens
+  waits.forEach((f) => { f.locked = false; });
   HQ.mine[0].sheet = { state: "fix", words: "Injured: Someone." };
   assert.match(words(await ownPage()), /needs a change.*Injured: Someone/s);
   /* Once the drafts are over, what needs no decision is one line of buttons and no panel. */

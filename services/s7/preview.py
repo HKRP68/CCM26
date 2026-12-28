@@ -80,7 +80,7 @@ def day_view(sides=(), tournament="CMU Season 7", done=False):
     c, d = (list(sides)[2:4] + [B.franchise("Bihar Babuaans"), B.franchise("Gujarati Sherrs")])[:2]
     def match(number, one, two, first, second, words):
         ahead = int(first.split("/")[0]) > int(second.split("/")[0])
-        sides = [(who, "", (runs, "20.0 OVERS") if done else None, ("won" if won else "lost") if done else "open")
+        sides = [(who, "", (runs, "20.0 OVERS") if done else None, ("won" if won else "lost") if done else "open", None if done else who is one)
                  for who, runs, won in ((one, first, ahead), (two, second, not ahead))]
         return dict(sides=sides, place=f"MATCH {number}  ·  ROUND {3 if number < 7 else 4}", open=False,
                     words=words if done else "V", under="" if done else "GREEN PITCH  ·  SAMPLE STADIUM")

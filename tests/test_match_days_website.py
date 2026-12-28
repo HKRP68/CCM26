@@ -52,6 +52,27 @@ class PageTests(F.FourTeamCase):
         from models import TournamentMatch
         return self.md.fixtures(self.session, self.tour, TournamentMatch.match_day == no)
 
+    def test_warm_up_matches(self):
+        from models import TournamentWarmup as W
+        self.assertIn("Draw 4 warm-up matches", self.client.get(self.url).get_data(as_text=True))
+        self.assertIn("4 warm-up matches drawn", self.post("warmup_draw"))
+        self.assertEqual(self.session.query(W).count(), 4)
+        group, self.tour.announce_chat_id = self.tour.announce_chat_id, None
+        self.session.commit()
+        self.assertIn("group first", self.post("warmup_post"))
+        self.tour.announce_chat_id = group
+        self.session.commit()
+        self.assertIn("within two minutes", self.post("warmup_post"))
+        first = self.session.query(W).order_by(W.no).first()
+        first.status, first.inn1_runs, first.inn1_wickets, first.result_text = "completed", 150, 6, "They won by 5 runs"
+        self.session.commit()
+        self.assertIn("They won by 5 runs", self.client.get(self.url).get_data(as_text=True))
+        self.assertIn("Remove the warm-up matches first", self.post("warmup_draw"))
+        self.assertIn("can be played again", self.post("warmup_again", warmup_id=first.id))
+        self.assertIn("are removed", self.post("warmup_clear"))
+        self.session.expire_all()
+        self.assertEqual(self.session.query(W).count(), 0)
+
     def test_turning_it_on_shows_the_calendar(self):
         self.assertIn("Turn on match days", self.client.get(self.url).get_data(as_text=True))
         page = self.turn_on()

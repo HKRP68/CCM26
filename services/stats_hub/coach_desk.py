@@ -124,8 +124,13 @@ def news(w, last):
     if d.status == "paused":
         lines.append("⏸ The draft is paused.")
     if d.status == "done":
-        lines.append("🏁 <b>The coach draft is over.</b> Coaches who are left can still be signed in Stats HQ.")
+        lines.append("🏁 <b>The coach draft is over.</b> Coaches who are left can still be signed in Stats HQ." + (f"\n💰 Every club starts the season with <b>{C.money(d.season_purse)}</b>." if _same(w) else ""))
     return lines, shown, last is None and d.status != "done", d.status == "done"
+
+
+def _same(w):
+    """The draft is over and every club has the same purse."""
+    return bool(w.draft.season_purse and w.draft.season_at)
 
 
 def _ai(w):
@@ -142,7 +147,7 @@ def picked_for(w, team_id, e):
     if not new:
         return None
     return "\n".join([f"🤖 <b>The AI picked your coaches</b>, {_team(w, team_id)}", *(f"{C.KINDS[s.kind][0]}: {_named(s)}, {C.money(s.price)}" for s in new),
-                      f"Purse left: <b>{C.money(club_.purse)}</b>. All your coaches together cost {C.money(sum(s.fee for s in club_.staff))} a home match."])
+                      f"{'Every club starts the season with' if _same(w) else 'Purse left:'} <b>{C.money(w.draft.season_purse if _same(w) else club_.purse)}</b>. All your coaches together cost {C.money(sum(s.fee for s in club_.staff))} a home match."])
 
 
 # ── Pictures ─────────────────────────────────────────────────────────
@@ -193,9 +198,9 @@ def staff_picture(session, tour, w):
     signed = [s for c in w.clubs.values() for s in c.staff]
     dear = max(signed, key=lambda s: (s.price, s.stars))
     order = sorted(w.clubs, key=lambda i: (-sum(s.stars for s in w.clubs[i].staff), w.clubs[i].team.name))
-    view = dict(_frame(tour, f"{len(signed)} COACHES"), kinds=SHORT,
+    view = dict(_frame(tour, f"{len(signed)} COACHES"), kinds=SHORT, last="FEES" if _same(w) else "LEFT",
                 facts=[("SIGNED", len(signed), ""), ("SPENT", _short(sum(s.price for s in signed if not s.kept)), ""), ("TOP PRICE", brand.latin(dear.name).upper(), _short(dear.price))],
-                rows=[dict(who=_side(session, w, i), left=_short(w.clubs[i].purse), staff={s.kind: (brand.latin(s.name), s.stars) for s in w.clubs[i].staff}) for i in order])
+                rows=[dict(who=_side(session, w, i), left=_short(sum(s.fee for s in w.clubs[i].staff) if _same(w) else w.clubs[i].purse), staff={s.kind: (brand.latin(s.name), s.stars) for s in w.clubs[i].staff}) for i in order])
     return brand.jpeg(cards.staff_card(view))
 
 

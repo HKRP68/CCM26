@@ -191,7 +191,7 @@ def meetings(session, a, b):
     return tuple(found)
 
 
-def view_of(session, tour, first, second, *, pitch=None, stadium=None):
+def view_of(session, tour, first, second, *, pitch=None, stadium=None, warmup=None):
     """The drawn values for two team names in ``tour``; None when either isn't in it."""
     from models import TournamentTeam
     from services import league_schedule_service as lss
@@ -201,12 +201,14 @@ def view_of(session, tour, first, second, *, pitch=None, stadium=None):
     a, b = teams.get(B._plain(first)), teams.get(B._plain(second))
     if a is None or b is None or a is b:
         return None
-    fixture = lss.fixture_for_pair(session, tour.id, a.name, b.name)
+    fixture = None if warmup else lss.fixture_for_pair(session, tour.id, a.name, b.name)
     stage = (fixture.stage if fixture is not None else None) or "league"
     playoff = stage not in ("league", "group")
     title = ("PLAYOFFS" if playoff else "MATCH DAY", STAGE_LABEL.get(stage, stage).upper() if playoff else
              f"ROUND {fixture.round_no}" if fixture is not None and fixture.round_no else "LEAGUE STAGE")
     number = f"MATCH {fixture.match_no}" if fixture is not None and fixture.match_no else ""
+    if warmup:
+        title, number = ("WARM-UP", "COUNTS FOR NOTHING"), f"WARM-UP {warmup}"
     forms = team_forms(session, tour.id, FORM)
     where = [B.latin(tour.name), B.latin(stadium or (fixture.venue if fixture is not None else "")), f"{B.latin(pitch)} pitch" if pitch else ""]
     from services.tournament_dynamics import is_enabled
@@ -232,7 +234,7 @@ def _made(draft):
         tour = session.get(Tournament, int(draft["tournament_id"]))
         with local_assets_only():
             view = view_of(session, tour, draft.get("host_team"), draft.get("target_team"),
-                           pitch=draft.get("pitch_type") or draft.get("pitch"), stadium=draft.get("stadium"))
+                           pitch=draft.get("pitch_type") or draft.get("pitch"), stadium=draft.get("stadium"), warmup=(draft.get("warmup") or {}).get("no"))
             return view and (B.jpeg(draw(view)), caption(view))
     finally:
         session.close()
@@ -240,7 +242,7 @@ def _made(draft):
 
 def caption(view):
     safe = lambda text: html.escape(str(text))
-    head = "🏆 <b>THE FINAL</b>" if view["final"] else f"❄️ <b>{safe(view['title'][1].title() if view['title'][0] == 'PLAYOFFS' else 'Match day')}</b>"
+    head = "🏆 <b>THE FINAL</b>" if view["final"] else f"❄️ <b>{safe(view['title'][1].title() if view['title'][0] == 'PLAYOFFS' else 'Warm-up match' if view['title'][0] == 'WARM-UP' else 'Match day')}</b>"
     return f"{head}\n<b>{safe(view['a'].name)}</b> v <b>{safe(view['b'].name)}</b>"
 
 

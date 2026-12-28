@@ -504,6 +504,12 @@ def tick(session, tour, now=None):
     # season must not get a flood of recaps for rounds finished long ago.
     first_look = not tour.round_tracked and not tour.recap_round
     posts = []
+    try:
+        from services import warmups
+        with session.begin_nested():
+            posts += warmups.posts(session, tour)
+    except Exception:
+        logger.exception("Warm-up posts failed for %s", tour.id)
     previous_end = tour.fixture_open_through
     phased_release = lss.release_mode(tour) == "phased" and rnd is not None and rnd > previous_end
     if by_day:

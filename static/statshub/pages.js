@@ -27,7 +27,7 @@
 
   pages.home = async (route, ov) => {
     const base = await get("/api/home"), t = ov.tournament, liveNow = ((base.live || {}).matches || []).filter((m) => m.tournament_id === t.id);
-    const all = ov.fixtures.map(fixture), soon = all.filter((f) => f.status !== "completed").slice(0, 4), recent = all.filter((f) => f.status === "completed").sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 4);
+    const all = ov.fixtures.map(fixture), soon = HQ.toPlay(ov.fixtures).slice(0, 4), recent = all.filter((f) => f.status === "completed").sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 4);
     const slot = h("div", { class: "live-slot", "data-t": t.id }, topBoard(ov, liveNow));
     const mine = (HQ.mine || []).filter((m) => m.t === t.id).map((m) => ov.table.find((r) => r.team_id === m.id)).filter(Boolean);
     const progress = t.status === "completed" ? (t.champion ? `${t.champion.name || t.champion} won it` : "Finished") : t.league_total ? `${t.league_played} of ${t.league_total} league matches played` : "";
@@ -124,9 +124,10 @@
       list.replaceChildren(...groups.flatMap(([name, items]) => [h("h2", { class: "day" }, name), h("div", { class: "list" }, items.map((f) => matchRow(f, live)))]));
     };
     draw();
+    const warm = view === "results" ? [] : ov.warmups || [];
     return [segments([[T("matches"), "All", ""], [T("matches/results"), "Results", "results"], [T("matches/upcoming"), "Upcoming", "upcoming"]], view, "Match lists"),
-      h("div", { class: "filters" }, select("Team", [["", "All teams"], ...ov.teams.map((x) => [x.id, x.name])], teamFilter, (v) => { teamFilter = v; draw(); })), list,
-      t.locked_fixtures > 0 && note(`${plural(t.locked_fixtures, "more match", "more matches")} open when this round is finished.`)];
+      h("div", { class: "filters" }, select("Team", [["", "All teams"], ...ov.teams.map((x) => [x.id, x.name])], teamFilter, (v) => { teamFilter = v; draw(); })),
+      warm.length > 0 && [h("h2", { class: "day" }, "Warm-up matches"), h("div", { class: "list" }, warm.map((f) => matchRow(f))), note("Both owners there? Send /warmup in the tournament group. Warm-ups count for nothing.")], list];
   };
 
   /* ── Media ─────────────────────────────────────────────────────── */

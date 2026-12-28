@@ -479,6 +479,9 @@ def _release_holds(session, mid, state):
     if championship:
         from services import t20_championship
         t20_championship.release(session, championship["fixture_id"], mid)
+    if state.get("warmup"):
+        from services import warmups
+        warmups.release(session, state["warmup"]["id"], mid)
     rfx = state.get("reserved_fixture_id")
     if rfx:
         from models import TournamentMatch
@@ -587,7 +590,7 @@ def restore_forfeited_match(mid):
         for key in list(state):
             if key.startswith(("tournament_", "cl_tour_", "tour_", "_planned_")):
                 state.pop(key)
-        for key in ("auction_league", "reserved_fixture_id", "t20_championship",
+        for key in ("auction_league", "reserved_fixture_id", "t20_championship", "warmup",
                     "result_msg_id", "match_result", "result_finalized",
                     "idle_saves", "idle_saved_tg"):
             state.pop(key, None)
@@ -652,6 +655,16 @@ def revive_match(mid, chat_id, state):
                     t20_championship.bind(session, championship, m, host, target)
                 except t20_championship.FixtureUnavailable as exc:
                     raise ReviveError(str(exc)) from exc
+
+        if state.get("warmup"):
+            from models import TournamentWarmup
+            from services import warmups
+            held = session.get(TournamentWarmup, state["warmup"]["id"], populate_existing=True)
+            if held is None or held.match_id != int(mid):
+                try:
+                    warmups.bind(session, state["warmup"], m)
+                except warmups.Refused as exc:
+                    raise ReviveError(str(exc), permanent=True) from exc
 
         from services.tournament_live_reset import was_reset_attempt
         rfx = state.get("reserved_fixture_id")

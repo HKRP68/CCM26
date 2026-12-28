@@ -2315,6 +2315,10 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                 fixture = t20_championship.record_played(session, main_state, winner_user_id=winner_uid)
                 injury_news = html.escape(t20_championship.result_news(fixture))
 
+            if m and main_state.get("warmup"):
+                from services import warmups
+                injury_news = warmups.news(warmups.record(session, main_state, winner_user_id=winner_uid, super_over=True))
+
             # Auction League fixture decided by the Super Over.
             try:
                 al_state = so.get("main_state") or {}

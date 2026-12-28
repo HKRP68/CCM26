@@ -749,7 +749,7 @@
   <p>Every club gets a purse, picks coaches in a draft, earns from tickets and TV, and pays its coaches after each home match. A coach who isn't paid gets angry, then leaves. The draft runs in {{ draft_place() }}. You can also start and pause it there with <code>/coachdraft</code>.</p>
   {% if not club_coaches.on %}
   <p>This is <strong>off</strong> for this tournament.{% if club_coaches.found %} What {{ club_coaches.found }} teams had left in the player auction is filled in when you turn it on.{% else %} No player auction was found, so you type in what each team had left.{% endif %}{% if not club_coaches.spirit %} Turn on Team Management too: coaches work through it.{% endif %}</p><br>
-  {% if club_coaches.before %}<p>Clubs keep the coaches and the sponsor they had at the end of <strong>{{ club_coaches.before }}</strong>. The purses are new, and the draft fills the free places. <strong>Start fresh</strong> takes nothing from last season: no coaches, no sponsors and no unpaid fees, the standard list of coaches, 10 crore extra for every club and 90 seconds for a pick.</p>{% endif %}
+  {% if club_coaches.before %}<p>Clubs keep the coaches and the sponsor they had at the end of <strong>{{ club_coaches.before }}</strong>. The purses are new, and the draft fills the free places. <strong>Start fresh</strong> takes nothing from last season: no coaches, no sponsors and no unpaid fees, the standard list of coaches, 10 crore extra for every club to draft with, 3 crore to start the season with and 90 seconds for a pick.</p>{% endif %}
   {% call coach_form('on') %}<button class="btn" type="submit">Turn on</button>{% if club_coaches.before %} <button class="btn" type="submit" name="fresh" value="1">Start fresh</button>{% endif %}{% endcall %}
   {% else %}
   {% set d = club_coaches.draft %}
@@ -769,8 +769,10 @@
   </div>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="club_coaches"><input type="hidden" name="do" value="settings">
     <p><label>Extra for every club, in crore <input type="number" name="grant" min="0" max="1000" step="0.01" value="{{ d.grant / club_coaches.crore }}" required></label>
+    <label>Every club starts the season with, in crore (0 = what the draft left it) <input type="number" name="start" min="0" max="1000" step="0.01" value="{{ (d.season_purse or 0) / club_coaches.crore }}" required></label>
     <label>Time for a pick {{ time_field('seconds', club_coaches.pick_time) }}</label>
     <label>Time for others to offer more for a coach who is picked (0 = never) {{ time_field('counter', club_coaches.counter_time) }}</label></p>
+    {% if d.season_purse %}<p>{% if d.season_at %}The draft is over, so every club has had the same {{ club_coaches.start }} since then, plus what it earned and less what it paid.{% else %}Clubs draft with what the auction left them and the extra. When the draft is over, every purse becomes {{ club_coaches.start }}.{% endif %}</p>{% endif %}
     {% if d.status == 'setup' %}<p>With these times the draft takes about {{ club_coaches.longest }} if everyone uses all their time. More than one offer for the same coach makes it longer.</p>{% endif %}
     <div class="table-wrap"><table><thead><tr><th>Club</th><th>Left from the player auction, in crore</th><th>Purse now</th><th>Coaches</th></tr></thead><tbody>
     {% for c in club_coaches.clubs %}<tr><td><strong>{{ c.team.name }}</strong>{% if not c.owner %}<br><small>⚠️ no owner, so the draft passes it over</small>{% endif %}</td><td><input type="number" name="purse_{{ c.team.id }}" min="0" max="1000" step="0.01" style="width:8em" value="{{ (c.had or 0) / club_coaches.crore }}" aria-label="Left from the player auction, {{ c.team.name }}"></td><td>{{ c.purse }}</td><td style="min-width:13em">{{ c.staff | join(', ') or '–' }}</td></tr>{% endfor %}

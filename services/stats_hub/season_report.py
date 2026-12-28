@@ -49,7 +49,7 @@ def report(session, tour, team_id):
     head = next((s for s in club.staff if s.kind == "head"), None)
     if head:
         people.append(("HEAD COACH", B.latin(head.name, "Coach"), f"{head.stars} STAR" + ("" if head.stars == 1 else "S"), f"{len(club.staff)} IN THE STAFF"))
-    earned, spent = (sum(b["amount"] for b in club.book if (b["amount"] > 0) is up) for up in (True, False))
+    earned, spent = (sum(b["amount"] for b in club.book if b["what"] != "season" and (b["amount"] > 0) is up) for up in (True, False))
     order = [c.team.id for _v, c in ranked(w)]
     high = x["scoring"]["high"]
     view = dict(_frame(tour, B.latin(team.name, "Team"), place), who=_side(session, tour, team), people=people, done=[t.title.upper() for t in Biz.TARGETS if t.key in club.done],

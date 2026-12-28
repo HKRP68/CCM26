@@ -26,7 +26,7 @@ def clubs(world):  # noqa: F811
     everyone = db.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.id).all()
     for n, team in enumerate(everyone):
         team.club_purse = (4 - n) * CR          # the last one has the least left
-    C.open_for(db, tour, counter=0)         # one pick, one coach; the counters have their own tests
+    C.open_for(db, tour, start=0, counter=0)        # one pick, one coach, and what is left stays: the counters and the same purse for all have their own tests
     db.commit()
     invalidate_cache()
     world.everyone = everyone
@@ -1006,3 +1006,90 @@ def test_a_club_that_is_removed_leaves_the_table(fight):
 
 def test_reading_a_price():
     assert [C.rupees(x) for x in ("5", "5.25 cr", "21cr", "550 lakh", "50l", "", "x", "5.255", "-5", "1e3", None)] == [5 * CR, 525 * LAKH, 21 * CR, 550 * LAKH, 50 * LAKH, None, None, None, None, None, None]
+
+
+# ── Every club starts the season with the same ───────────────────────
+
+@pytest.fixture
+def even(clubs):
+    C.settings(clubs.tour, grant=10 * CR, start=50 * LAKH, seconds=90, purses={}, counter=0)
+    clubs.purses = lambda: {c.purse for c in clubs.now().clubs.values()}
+    return clubs
+
+
+def test_new_clubs_get_it_unless_an_admin_says_no(next_season):
+    s = next_season
+    assert s.now().draft.season_purse == 0
+    s.db.query(TournamentCoachDraft).update({"season_purse": None})     # an older tournament that nobody asked
+    s.db.commit()
+    tour, _teams = s.go("Alpha", "Bravo")
+    C.open_for(s.db, tour)
+    s.db.commit()
+    assert s.then().draft.season_purse == C.START == 3 * CR and s.then().draft.season_at is None
+
+
+def test_when_the_draft_is_over_every_purse_is_the_same(even):
+    assert even.purses() == {11 * CR, 12 * CR, 13 * CR, 14 * CR}         # to draft with
+    even.draft("Stephen Fleming", "Dale Steyn")
+    club = even.club()
+    assert even.purses() == {50 * LAKH} and len(club.staff) == 2 and even.now().draft.season_at
+    assert [b["what"] for b in club.book] == ["sign", "sign", "season"] and club.book[-1]["purse"] == 50 * LAKH
+    assert C.board(even.db, even.tour)["start"] == 50 * LAKH
+    assert "50 lakh" in C.standing(even.db, even.tour, even.team)[1]
+    with pytest.raises(C.Refused, match="you have 50 lakh"):
+        C.pick(even.tour, even.team.id, even.coach("Michael Hussey").id)
+    C.add_seats(even.tour, even.team.id)
+    assert even.club().purse == 10 * LAKH
+    even.play()                                                         # the fees are 21 and 10
+    assert even.club().purse == 10 * LAKH + C.crowd(0, 100, seats=45_000) * 100 + C.TV - 31 * LAKH
+
+
+def test_taking_a_pick_back_gives_the_draft_money_back(even):
+    even.draft("Stephen Fleming")
+    C.undo(even.tour)
+    w = even.now()
+    assert w.draft.season_at is None and w.clubs[even.team.id].purse >= 10 * CR and w.draft.status == "paused"
+    C.finish(even.tour)
+    assert even.purses() == {50 * LAKH}
+
+
+def test_an_admin_changes_it_later(even):
+    even.draft("Stephen Fleming")
+    even.play()
+    was, since = even.club().purse, even.now().draft.season_at
+    C.settings(even.tour, grant=10 * CR, start=80 * LAKH, seconds=90, purses={})
+    assert even.club().purse == was + 30 * LAKH and even.now().draft.season_at == since
+    C.settings(even.tour, grant=10 * CR, start=0, seconds=90, purses={})                 # off: what the draft left them
+    assert even.club().purse == 14 * CR - 4 * CR + 28 * LAKH - 21 * LAKH
+    even.db.query(TournamentCoachDraft).update({"season_at": None})
+    even.db.commit()
+    C.settings(even.tour, grant=10 * CR, start=70 * LAKH, seconds=90, purses={})         # on for the first time, long after the draft
+    assert even.purses() == {70 * LAKH}
+    C.settings(even.tour, grant=10 * CR, seconds=90, purses={})                          # not asked: it stays
+    assert even.now().draft.season_purse == 70 * LAKH
+    with pytest.raises(C.Refused, match="1,000 crore"):
+        C.settings(even.tour, grant=0, start=-1, seconds=90, purses={})
+
+
+def test_tournaments_from_before_get_it_once(clubs):
+    import database
+    clubs.draft("Stephen Fleming")
+    old = lambda: (clubs.db.query(TournamentCoachDraft).update({"season_purse": None, "season_at": None}), clubs.db.commit())
+    old()
+    assert len({c.purse for c in clubs.now().clubs.values()}) == 4
+    database._same_purse_for_every_club()
+    assert {c.purse for c in clubs.now().clubs.values()} == {3 * CR}
+    since = clubs.now().draft.season_at
+    assert abs(datetime.utcnow() - since) < timedelta(seconds=30)
+    clubs.play()
+    after = clubs.club().purse
+    database._same_purse_for_every_club()
+    assert clubs.now().draft.season_at == since and clubs.club().purse == after
+    old()                                                               # it has begun: its money stays
+    database._same_purse_for_every_club()
+    assert clubs.now().draft.season_purse is None and clubs.club().purse > 9 * CR
+
+
+def test_the_website_asks_for_it(clubs):
+    assert C.from_website(clubs.db, clubs.tour, {"do": "settings", "grant": "10", "start": "3", "seconds": "90", "counter": "0"}) == "Purses saved."
+    assert clubs.now().draft.season_purse == 3 * CR and C.website(clubs.db, clubs.tour)["start"] == "3 Cr"

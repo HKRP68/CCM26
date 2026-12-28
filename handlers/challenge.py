@@ -2571,8 +2571,8 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
                               league_key, league_name, league_record,
                               host_team, target_team, session,
                               cl_tour_id=None, cl_tour_match_id=None, cl_tour_match_no=None,
-                              cl_tour_match_count=None, championship=None):
-    """Open a fixed-team Challenge League Tour or World T20 fixture.
+                              cl_tour_match_count=None, championship=None, warmup=None):
+    """Open a fixed-team Challenge League Tour, World T20 or warm-up fixture.
 
     The league and both teams are fixed at tour-creation time, so this builds a
     Challenge League draft that is already at the ``turn == "complete"`` state and
@@ -2629,8 +2629,10 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         "target_tg_id": target.telegram_id,
         "league_key": league_key,
         "league_name": league_name,
-        "is_tournament": False,
-        "tournament_id": None,
+        # A warm-up follows the tournament's rules until the first ball, and is
+        # then taken out of it (services.warmups).
+        "is_tournament": bool(warmup),
+        "tournament_id": warmup["tournament_id"] if warmup else None,
         "teams": teams,
         "team_codes": team_codes,
         "turn": "complete",
@@ -2654,6 +2656,12 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         draft["tournament_name"] = league_name
         draft["tournament_team_by_user"] = dict(zip(championship["users"],
                                                      championship["challenge_teams"]))
+    if warmup:
+        draft["warmup"] = {**warmup, "by_user": dict(zip((str(host.id), str(target.id)), warmup["sides"]))}
+        draft.update(tournament_name=warmup["name"], home_team=host_team, home_ground=warmup["ground"],
+                     fixture_day_night=warmup["day_night"])
+        if warmup["stadium"]:
+            draft["stadium"] = warmup["stadium"]
 
     # Carry the league's format + overseas limits onto the draft up front so the
     # match uses the league's real format (T20/The100) and XI rules — the normal
@@ -2666,6 +2674,15 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         draft["league_id"] = league_record.id
         draft["ball_format"] = getattr(league_record, "match_format", "T20") or "T20"
         draft.update(_league_rule_config(xi_rules.resolve_overseas_rule(league_record)))
+    if warmup:
+        from models import Tournament
+        from services.tournament_match_settings import apply_format_to_draft
+        try:
+            apply_format_to_draft(session.get(Tournament, warmup["tournament_id"]), draft)
+        except ValueError as exc:
+            _release_draft_chat_lock(context.bot_data, draft)
+            context.bot_data.pop(_challenge_team_draft_key(draft_id), None)
+            return False, _esc(str(exc))
 
     # Both teams are already chosen for a CL Tour fixture: pin their stable
     # ChallengeTeam ids now so the whole match runs off ids, not names.
@@ -2677,7 +2694,7 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
     # it to the tour chat (not wherever the Play button was tapped) so the whole
     # setup + match runs in the group the tour belongs to.
     sent = None
-    fixed_pitch = championship and championship["pitch"]
+    fixed_pitch = (championship or warmup or {}).get("pitch")
     try:
         if fixed_pitch:
             draft["pitch_locked"] = True
@@ -2687,8 +2704,10 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         else:
             blocks, text = _pitch_prompt_blocks(draft), _pitch_prompt(draft)
             markup = _pitch_keyboard(draft_id, allow_deny=False)
-        if championship:
-            stadium_line = f"🏟 {championship['stadium']}"
+        if championship or warmup:
+            stadium_line = (f"🏟 {championship['stadium']}" if championship else
+                            f"🔥 Warm-up match {warmup['no']} · counts for nothing"
+                            + (f" · 🏟 {warmup['stadium']}" if warmup["stadium"] else ""))
             text = f"<b>{_esc(stadium_line)}</b>\n{text}"
             if blocks:
                 blocks.insert(1, R.paragraph(R.bold(stadium_line)))
@@ -2711,6 +2730,9 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         logger.exception("Failed to schedule CL tour draft expiry")
 
     if fixed_pitch:
+        if warmup:
+            from handlers import named_teams
+            await named_teams.pitch_report(context.bot, draft)
         await _after_pitch_selected(context, draft, draft_id, sent)
     else:
         await _arm_selection_timer(context, draft, [host.telegram_id], "pitch")

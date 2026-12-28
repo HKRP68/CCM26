@@ -153,7 +153,7 @@ def _table_sections_blocks(session, tour, tables):
 
 # ── Fixtures ─────────────────────────────────────────────────────────
 
-def _fixture_row(fx, names, mine_ids):
+def _fixture_row(fx, names, mine_ids, locked=()):
     """One fixture as a table row: tag, the two sides, and where it stands."""
     def slot(team_id, label):
         if team_id and team_id in names:
@@ -172,6 +172,8 @@ def _fixture_row(fx, names, mine_ids):
         versus = R.strikethrough(versus)
     elif fx.status == "live":
         state = ["🔴 ", R.bold("in progress")]
+    elif id(fx) in locked:
+        state = ["🔒 ", R.italic(league_schedule_service.opening_words(fx))]
     else:
         pitch = (fx.pitch_type or "").strip()
         ground = (getattr(fx, "venue", None) or "").strip()
@@ -213,9 +215,9 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
             "free-play: any two participating teams can start a match."))
         return blocks
     from services import league_schedule_service
-    fixtures, locked, progress = league_schedule_service.split_open_round(
-        session, tour.id, fixtures)
-    banner = league_schedule_service.round_banner(progress, locked, tour)
+    fixtures, waiting, progress = league_schedule_service.with_locked(session, tour.id, fixtures)
+    locked = {id(fx) for fx in waiting}
+    banner = league_schedule_service.round_banner(progress, len(waiting), tour)
     if banner:
         blocks.append(R.paragraph(["🔵 ", R.bold(banner)]))
 
@@ -229,7 +231,7 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
               R.cell(R.bold("MATCH"), header=True),
               R.cell(R.bold("STATE"), header=True)]
 
-    my_rows = [_fixture_row(fx, names, mine) for fx in fixtures
+    my_rows = [_fixture_row(fx, names, mine, locked) for fx in fixtures + waiting
                if mine and fx.status != "completed"
                and mine & {fx.team1_id, fx.team2_id}][:8]
     if my_rows:
@@ -245,6 +247,9 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
         if all_rows[limit:]:
             blocks.append(R.details(R.bold(f"More {label} matches"),
                 [R.table([header] + all_rows[limit:], bordered=True, striped=True, compact=True)]))
+    if waiting:
+        blocks.append(R.details(R.bold(f"🔒 Still to open · {len(waiting)} {'match' if len(waiting) == 1 else 'matches'}"),
+            [R.table([header] + [_fixture_row(fx, names, mine, locked) for fx in waiting], bordered=True, striped=True, compact=True)]))
     blocks.append(R.footer(R.italic(_LEGEND)))
     return blocks
 
@@ -351,6 +356,8 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
             state = [mark, "  ", R.italic(fx.result_text or "done")]
         elif fx.status == "live":
             state = ["🔴 ", R.bold("in progress")]
+        elif id(fx) in locked:
+            state = ["🔒 ", R.italic(league_schedule_service.opening_words(fx))]
         else:
             pitch = (fx.pitch_type or "").strip()
             ground = (getattr(fx, "venue", None) or "").strip()
@@ -364,14 +371,10 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
     header = [R.cell(R.bold("#"), header=True, align="center"),
               R.cell(R.bold("OPPONENT"), header=True),
               R.cell(R.bold("STATE"), header=True)]
-    fixtures, locked, _progress = league_schedule_service.split_open_round(
-        session, tour.id, fixtures)
-    upcoming = [fx for fx in fixtures if fx.status != "completed"]
+    fixtures, waiting, _progress = league_schedule_service.with_locked(session, tour.id, fixtures)
+    locked = {id(fx) for fx in waiting}
+    upcoming = [fx for fx in fixtures if fx.status != "completed"] + waiting
     played = [fx for fx in fixtures if fx.status == "completed"]
-    if locked:
-        blocks.append(R.paragraph(R.italic(
-            f"🔒 {locked} more league match{'es' if locked != 1 else ''} in "
-            "later rounds — each round opens once the one before it is done.")))
 
     if upcoming:
         open_rows = [row(fx) for fx in upcoming[:limit]]
@@ -383,10 +386,6 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
             blocks.append(R.details(
                 R.bold(f"👇 {len(rest)} more to play"),
                 [R.table([header] + rest, bordered=True, compact=True)]))
-    elif locked:
-        blocks.append(R.paragraph(R.italic(
-            "Nothing to play this round — the next round opens once every "
-            "match in it is finished.")))
     else:
         blocks.append(R.paragraph(
             R.italic("Nothing left to play — every fixture is done.")))
@@ -407,8 +406,7 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
 def _studio_team_schedule_blocks(session, tour, team, viewer_tg_id=None):
     """``/clsd`` for a multi-stage tournament — every match, grouped by stage.
 
-    The flat twin above hides later rounds behind a count; a Studio tournament
-    instead shows the whole road, each match from this team's side, with the
+    The whole road, each match from this team's side, with the
     three-lock vocabulary (🔓 open · 🔒 a later round · 🔐 a stage still to come).
     """
     from services import tournament_studio as studio
@@ -439,7 +437,7 @@ def _studio_team_schedule_blocks(session, tour, team, viewer_tg_id=None):
             any_lock = any_lock or bool(glyph)
             pitch = (fx.pitch_type or "").strip()
             if glyph == V.LOCK_ROUND:
-                state = [glyph + " ", R.italic("later round")]
+                state = [glyph + " ", R.italic(league_schedule_service.opening_words(fx) if fx.opens_at else "later round")]
             else:
                 state = [(glyph + " ") if glyph else "⚪ ",
                          ("🌱 " + pitch) if pitch else R.italic("open")]
@@ -878,7 +876,7 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
             glyph = V.studio_fixture_lock(fx, open_rnd, at_once)
             locks["any"] = locks["any"] or bool(glyph)
             if glyph == V.LOCK_ROUND:
-                state = [glyph + " ", R.italic("later round")]
+                state = [glyph + " ", R.italic(league_schedule_service.opening_words(fx) if fx.opens_at else "later round")]
             else:
                 state = [(glyph + " ") if glyph else "⚪ ",
                          ("🌱 " + pitch) if pitch else R.italic("open")]

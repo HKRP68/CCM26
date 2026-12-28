@@ -486,7 +486,8 @@ def _names(session, tour):
 
 
 def _versus(fx, teams):
-    side = lambda tid, text: escape((teams[tid].name if tid in teams else text) or "TBD")
+    where = lambda tid: "" if not fx.home_team_id or tid not in teams else " 🏠" if tid == fx.home_team_id else " ✈️"
+    side = lambda tid, text: escape((teams[tid].name if tid in teams else text) or "TBD") + where(tid)
     return f"{side(fx.team1_id, fx.slot1_label)} vs {side(fx.team2_id, fx.slot2_label)}"
 
 

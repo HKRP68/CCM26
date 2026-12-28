@@ -26,6 +26,15 @@ def meant_for(draft):
                 and not draft.get("standalone_super_over") and not draft.get("mtest") and draft.get("mode") not in INLINE_SQUAD_MODES)
 
 
+def _fixture(session, tour, draft):
+    """The match these two are about to play."""
+    if draft.get("warmup"):
+        from models import TournamentWarmup
+        return session.get(TournamentWarmup, draft["warmup"]["id"])
+    from services import league_schedule_service as lss
+    return lss.fixture_for_pair(session, tour.id, draft.get("host_team"), draft.get("target_team"))
+
+
 def _teams(session, draft):
     """``(tournament, {side: its entry in the tournament})``."""
     from handlers.challenge import _resolve_team_id
@@ -92,11 +101,11 @@ async def before_toss(draft):
 
 def _report(session, draft):
     from models import Tournament
-    from services import home_ground, league_schedule_service as lss
+    from services import home_ground
     from services.s7 import brand, pitch
     from services.tg_storage_service import local_assets_only
     tour, ground = session.get(Tournament, int(draft["tournament_id"])), draft["home_ground"]
-    fixture = lss.fixture_for_pair(session, tour.id, draft.get("host_team"), draft.get("target_team"))
+    fixture = _fixture(session, tour, draft)
     if fixture is None:
         return None
     match, _venue = _match_name(session, tour, draft)
@@ -144,11 +153,12 @@ def _named(session, draft):
 
 
 def _match_name(session, tour, draft):
-    from services import league_schedule_service as lss
     from services.bracket_image import STAGE_LABEL
-    fixture = lss.fixture_for_pair(session, tour.id, draft.get("host_team"), draft.get("target_team"))
+    fixture = _fixture(session, tour, draft)
     if fixture is None:
         return "", ""
+    if draft.get("warmup"):
+        return f"WARM-UP {fixture.no}", draft["warmup"]["stadium"] or ""
     playoff = (fixture.stage or "league") not in ("league", "group")
     return STAGE_LABEL.get(fixture.stage, fixture.stage).upper() if playoff else f"MATCH {fixture.match_no}" if fixture.match_no else "", fixture.venue or ""
 

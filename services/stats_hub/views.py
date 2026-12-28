@@ -1,8 +1,8 @@
 """What each Mini App screen shows, as plain JSON.
 
 Every function here takes a session and returns facts that are safe to publish:
-names, scores and figures. User ids, chat ids, roster ids of private squads and
-unreleased fixtures are left out at the source, not filtered later.
+names, scores and figures. User ids, chat ids and roster ids of private squads
+are left out at the source, not filtered later.
 """
 from collections import defaultdict
 import logging
@@ -198,6 +198,8 @@ def overview(session, tour):
     from services import club_coaches, home_ground
     base["coaches"], base["pitches"] = club_coaches.on(session, tour), bool(home_ground.on(tour) and home_ground.drafted(session, tour))
     base["rooms"] = club.rooms(session, tour, session.query(TournamentTeam).filter_by(tournament_id=tour.id).all())
+    from services import warmups
+    base["warmups"] = [dict(w, **{side: dict(_side(book.teams.get(w[side]["id"]), w[side]["name"]), id=w[side]["id"]) for side in ("team1", "team2")}) for w in warmups.listing(session, tour)]
     base.update(race=race(tour, book), trends=trends(book), honours=honours(session, tour),
                 stories=stories(book, head), leaders=leaders(book), updated=int(book.built))
     return base
@@ -662,9 +664,8 @@ def match(session, tour, fixture_id):
         if fx is None or fx.tournament_id != tour.id:
             return None
         from services import league_schedule_service as schedule
-        if not schedule.split_open_round(session, tour.id, [fx])[0]:
-            return None
-        head = dict(tw._fixture(fx, {}, None), t1=_side(book.teams.get(fx.team1_id), fx.slot1_label),
+        locked = not schedule.split_open_round(session, tour.id, [fx])[0]
+        head = dict(tw._fixture(fx, {}, None, locked), t1=_side(book.teams.get(fx.team1_id), fx.slot1_label),
                     t2=_side(book.teams.get(fx.team2_id), fx.slot2_label))
         for key in ("team1", "team2", "slot1_label", "slot2_label"):
             head.pop(key, None)
