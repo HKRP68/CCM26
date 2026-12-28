@@ -42,7 +42,7 @@ def _head(image, view, a, b):
     B.mark(image, HALF + 26, 24, 98, anchor="m")
     B.lean(image, HALF + 6, 192, view["title"], "figure", 44, B.WHITE, anchor="m", width=214)
     if view["number"]:
-        B.lean(image, HALF - 6, 242, f"MATCH {view['number']}", "name", 42, B.STRIP, anchor="m", width=220)
+        B.lean(image, HALF - 6, 242, view["number"], "name", 42, B.STRIP, anchor="m", width=220)
 
 
 ROW = 58
@@ -172,7 +172,7 @@ def from_payload(session, data):
     won = next((s for s, i in zip(sides, (1, 2)) if B._plain(winner) and B._plain(winner) in {
         B._plain(s.name), B._plain(data.get(f"inn{i}_team")), B._plain(data.get(f"inn{i}_brand_team"))}), None)
     return {"won": won, "length": int(data.get("overs_total") or 20) if not hundred else 20, "title": title.upper(), "innings": innings, "result": (result or "Match complete").upper(),
-            "number": B.latin(data.get("match_no")), "where": "  ·  ".join(filter(None, where)).upper(),
+            "number": B.latin(data.get("match_label")).upper() or (f"MATCH {number}" if (number := B.latin(data.get("match_no"))) else ""), "where": "  ·  ".join(filter(None, where)).upper(),
             "star": {"name": star, "who": owner, "stats": B.latin(data.get("potm_stats")).replace(" · ", "  ·  "),
                      "face": link.picture(data.get("potm_photo_png"), 900)}}
 

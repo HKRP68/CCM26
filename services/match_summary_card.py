@@ -1390,6 +1390,8 @@ def generate_match_summary(*,
     # the Season 7 card draws it.
     over_by_over=None,
     pitch_type=None,
+    # "Warm-up 3" in place of the match number, on the Season 7 card.
+    match_label=None,
     inn1_score_text=None,
     inn2_score_text=None,
     theme=NORMAL,

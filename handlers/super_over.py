@@ -482,7 +482,8 @@ def _build_super_over_card(so):
         win_name = so["teams"][win_uid]["name"] if win_uid in so["teams"] else ""
         margin = so.get("_margin_text", "won the Super Over")
         main_state = so.get("main_state") or {}
-        season_number = main_state.get("tournament_season_number")
+        from services import warmups
+        season_number = main_state.get("tournament_season_number") or (main_state.get("warmup") or {}).get("season")
         if season_number is None and main_state.get("tournament_id"):
             from config import LEGACY_TOURNAMENT_SEASON
             season_number = LEGACY_TOURNAMENT_SEASON
@@ -495,7 +496,7 @@ def _build_super_over_card(so):
         try:
             from services import card_identity
             from services.s7 import link
-            tour_id = main_state.get("tournament_id")
+            tour_id = warmups.look(main_state)
             season7 = {"tournament_id": tour_id} if link.uses(tour_id, read=True) else {}
             session = card_identity.open_session()
             try:
@@ -524,6 +525,7 @@ def _build_super_over_card(so):
                 "inn2": {"team": b["team"], "batters": b["batters"], "bowlers": b["bowlers"]},
             },
             match_no=so.get("mid"),
+            match_label=warmups.label(main_state),
             season_number=season_number,
             header_left="SUPER", header_right=(f"OVER {so['so_number']}" if so.get("so_number", 1) > 1 else "OVER"),
             text_settings=text_settings,
@@ -2550,7 +2552,8 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
 
     # Publish season records and channel copies only once the match chat has
     # received its result, scorecards, rewards and analysis, and state is clean.
-    if main_state.get("tournament_id"):
+    from services import warmups
+    if warmups.look(main_state):
         try:
             from copy import deepcopy
             from handlers.cipl_play import _cipl_potm_select
@@ -2560,6 +2563,7 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                 "margin_text": margin_text if decided_by in _COUNTBACK_TEXT else None}, _cipl_potm_select(main_state, win["name"]))
         except Exception:
             logger.exception("Super Over: award and scorecards failed (%s)", mid)
+    if main_state.get("tournament_id"):
         try:
             from services.s7 import season
             await season.announce(context.bot, so["chat_id"], mid)

@@ -105,10 +105,15 @@ def _tidy(value):
     return str(value or "").strip().removesuffix(".0")
 
 
+def _tournament(data):
+    """The one the match is in, or the one a warm-up is for."""
+    return data.get("tournament_id") or data.get("broadcast_tournament_id")
+
+
 def view_of(session, card_type, data):
     """The drawn values of a stored batting or bowling payload."""
     batting = card_type == "batting"
-    event = {"tournament_id": data.get("tournament_id")}
+    event = {"tournament_id": _tournament(data)}
     mine = link.side(session, data.get("team_name") or "Team", **event,
                      **{k: data[k] for k in ("tournament_team_id", "challenge_team_id") if data.get(k)})
     theirs = link.side(session, data.get("opponent_name") or "Opponents", **event)
@@ -138,7 +143,7 @@ def view_of(session, card_type, data):
 
 def generate(session, card_type, data):
     """JPEG bytes, or None when this match doesn't wear the design."""
-    if not link.uses(data.get("tournament_id"), read=True):
+    if not link.uses(_tournament(data), read=True):
         return None
     view = view_of(session, card_type, data)
     return B.jpeg((draw_batting if card_type == "batting" else draw_bowling)(view), 86)
@@ -188,6 +193,7 @@ def cards(state):
         runs, wickets = int(inn["total_runs"] or 0), int(inn["total_wickets"] or 0)
         same = dict(fall_of_wickets=[(w, r, str(when)) for r, w, _, when in inn.get("fow") or []], is_first_innings=number == 1, match_title="MATCH",
                     stadium=state.get("stadium"), match_no=state.get("match_id"), tournament_id=state.get("tournament_id"),
+                    broadcast_tournament_id=board.look(state),
                     over_runs=list(inn.get("over_runs") or []), over_wickets=list(inn.get("over_wkts") or []), overs_total=int(state.get("overs") or 20))
         extras = max(0, runs - sum(p["runs"] for p in people))
         out.append(dict(card_type="batting", innings=number, caption=f"🏏 <b>{html.escape(bat)}</b> — Batting Scorecard", payload=dict(
@@ -200,7 +206,7 @@ def cards(state):
 
 def _made(state):
     """``(cards, pictures)`` for a finished match, or None when it isn't a Season 7 one."""
-    if not board.applies(state) or not link.uses(state["tournament_id"], read=True):
+    if not board.applies(state) or not link.uses(board.look(state), read=True):
         return None
     from services import scorecard_delivery as sd
     from services.tg_storage_service import local_assets_only

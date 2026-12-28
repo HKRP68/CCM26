@@ -1,3 +1,30 @@
+## 2026-12-28: a warm-up ends with the pictures of its tournament (branch only, not in `main` yet)
+
+**The user reported**: when a warm-up ends, the match summary has the seasonal Christmas theme and not the Season 7 graphics.
+
+**Cause**: a warm-up is in no tournament on purpose (`tournament_id` is empty, so nothing counts), and the end cards only looked there for the design.
+
+**Completed**
+- The match summary, the Player of the Match card, both innings' scorecards and the Super Over card now wear the design of the tournament the warm-up is for (`warmups.look`, or `broadcast_tournament_id` in a stored card). `/lastscorecard` draws them the same way.
+- The Season 7 summary says "WARM-UP 3" in place of the match number, and the award card says it at the bottom.
+- The warm-up still belongs to no tournament: the stored cards carry no `tournament_id`.
+
+**Modified files**
+- `services/warmups.py`: `label(state)`, the words "Warm-up 3".
+- `services/scorecard_delivery.py`: `_event_context` and `render_card` use `broadcast_tournament_id` when there is no `tournament_id`.
+- `services/s7/scorecard.py`, `services/s7/award.py`: ask `board.look(state)` for the tournament.
+- `services/s7/summary.py`, `services/match_summary_card.py`: `match_label` in place of the number.
+- `handlers/cipl_play.py`: passes the label. `handlers/super_over.py`: the design, the season and the award card for a warm-up decided by a Super Over.
+- `tests/test_warmups.py`: three new tests.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_warmups` 29, `test_s7_graphics` 62, `test_scorecard_delivery` 92, `test_scorecard_themes` 61, `test_match_summary_card_light` 49, `test_super_over` 48, `test_lastscorecard_command` 25, `test_ispl_summary_card` 13, `test_captain_broadcast` 11 and the other super over and scorecard files: all passed. Two of the new tests fail without the fix. The pictures were looked at.
+
+**Known bugs**: older failures only, the same with `git stash` of this change: `test_match_summary_delivery` 4, `test_super_over_latency` 1, `test_card_identity` 1, `test_tournament_summary_card` 2 (no headless browser of that version here).
+
+**Pending**: a pull request, when the user says yes. Then deploy the main bot. A warm-up that ended before keeps the picture that was already sent.
+
+**Exact next step**: wait for the user's answer about the pull request.
+
 ## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (pull request #724, merged into `main` as `f5be539`)
 
 **The user asked** for a 16:10 movie intro of Season 7 (action, drama, a twist, every team with its own story), made from the info file of the live website and a list of the captains.

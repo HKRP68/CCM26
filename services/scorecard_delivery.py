@@ -314,8 +314,12 @@ def _event_context(payload, extra):
     """
     mapping = dict(_EVENT_KEYS)
     mapping.update(extra)
-    return {arg: payload[key] for key, arg in mapping.items()
-            if payload.get(key) not in (None, "")}
+    context = {arg: payload[key] for key, arg in mapping.items()
+               if payload.get(key) not in (None, "")}
+    # A warm-up is in no tournament, and wears the design of the one it is for.
+    if "tournament_id" not in context and payload.get("broadcast_tournament_id"):
+        context["tournament_id"] = payload["broadcast_tournament_id"]
+    return context
 
 
 # Payload keys that say *who* rather than *what to draw*. They are read by the
@@ -393,7 +397,7 @@ def render_card(card_type, payload, *, capture_broadcast=False):
             from services.mtest_scorecard import is_test_card, render_innings
             if is_test_card(payload):
                 return render_innings(card_type, payload)
-            if payload.get("tournament_id"):
+            if payload.get("tournament_id") or payload.get("broadcast_tournament_id"):
                 from services.s7 import scorecard as frozen
                 art = _visuals(lambda session: frozen.generate(session, card_type, payload))
                 if art:
