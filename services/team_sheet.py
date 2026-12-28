@@ -317,6 +317,13 @@ def standing(session, tour, team):
     return "ready", "The Playing XI is ready."
 
 
+def _captain(session, team):
+    from models import ChallengeTeam
+    from services.captain_broadcast_branding import designated_captain
+    man = designated_captain(session, session.get(ChallengeTeam, team.challenge_team_id))
+    return man.id if man else None
+
+
 def board(session, tour, team):
     """All an editor needs. For the people who run the team only: it is secret until the toss."""
     side = club(session, tour, team)
@@ -333,4 +340,4 @@ def board(session, tour, team):
                       bowl=figure(R.challenge_bowl_rating(p)), overseas=R.challenge_is_overseas(p), keeper=R.challenge_is_wicket_keeper(p),
                       bowler=R.challenge_is_bowling_option(p), hurt=side.hurt.get(p.id)) for p in side.squad],
         saved={plan: dict(xi=s["xi"], impact=s["impact"], at=f"{s['at']:%Y-%m-%dT%H:%M:%SZ}", problem=problem(side, s["xi"], s["impact"])) for plan, s in kept.items()},
-        best=dict(xi=[p.id for p in xi], impact=[p.id for p in impact]))
+        best=dict(xi=[p.id for p in xi], impact=[p.id for p in impact]), captain=_captain(session, team))

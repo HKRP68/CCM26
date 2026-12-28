@@ -1,4 +1,4 @@
-"""/coaches in Stats HQ; /sign, /counter and the buttons to pick in the coach draft.
+"""/coaches and /coachstats in Stats HQ; /sign, /counter and the buttons to pick in the coach draft.
 
 The draft is in the Draft-auction bot, which registers what belongs to it
 (``franchise_club_drafts``). Stats HQ says so to whoever asks for it there.
@@ -126,6 +126,61 @@ async def coaches(update, context):
         card, rows = coaches_card(session, *here[0])
         card.extra = [(team.name[:40], f"/t/{t.id}/coaches/{team.id}") for t, team in here[1:5]]
         return card, rows
+    await S._answer(update, context, build)
+
+
+def _record(r):
+    return f"{r['w']}-{r['l']}" + (f"-{r['t']}" if r["t"] else "")
+
+
+def _percent(r):
+    return "–" if r["pct"] is None else f"{r['pct']:.0f}%"
+
+
+def coach_stats_card(session, tour, name=""):
+    """Every coach by wins, or the one a name means."""
+    from models import TournamentTeam
+    from services.stats_hub import coach_stats
+    card, d = S.Card(f"{tour.name}: coach stats", f"/t/{tour.id}/stats/coaches", button="Every coach"), coach_stats.table(session, tour)
+    if d is None:
+        card.path = f"/t/{tour.id}"
+        return card.text("Clubs have no coaches in this tournament.")
+    clubs = {t.id: t.name for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
+    rows = d["coaches"]
+    if name:
+        wanted = name.casefold().replace(".", " ").split()
+        parts = lambda r: r["name"].casefold().replace(".", " ").split()
+        rows = [r for r in rows if all(any(part.startswith(x) for part in parts(r)) for x in wanted)]
+        if not rows:
+            return card.text(f"No coach called {name[:40]} has had a club here.")
+        if len(rows) == 1:
+            r = rows[0]
+            card = S.Card(f"{r['name']} {C.stars(r['stars'])}", f"/t/{tour.id}/coachstats/{r['id']}", button="The whole story").text(f"{r['about']}, {clubs.get(r['team'], 'no club now')}")
+            table = [["Matches", r["m"]], ["Won, lost" + (", tied" if r["t"] else ""), _record(r).replace("-", ", ")], ["Win rate", _percent(r)], ["At home", f"{r['home_w']} of {r['home_m']}"]]
+            if r["titles"]:
+                table.append(["Titles", r["titles"]])
+            table += [["Signed for", C.money(r["price"])], ["Fees so far", C.money(r["fees"])]] + ([["Each win cost", C.money(r["a_win"])]] if r["a_win"] is not None else [])
+            card.table(None, table)
+            return card.text(r["did"]["line"] + ".") if r["did"] else card
+    if not rows:
+        return card.text("No coach has a club yet. Their figures start with the first signing.")
+    card.table(["Coach", "Mat", "W-L", "Win"], [[f"{n}. {_short(r['name'])}", r["m"], _record(r), _percent(r)] for n, r in enumerate(rows[:15], 1)])
+    best = [(k["name"], max((r for r in d["coaches"] if r["kind"] == k["key"] and r["did"] and r["did"]["sort"] > 0), key=lambda r: r["did"]["sort"], default=None)) for k in d["kinds"]]
+    if not name and any(r for _k, r in best):
+        card.text("Best of each kind\n" + "\n".join(f"{kind}: {r['name']}, {r['did']['line'][:1].lower() + r['did']['line'][1:]}" for kind, r in best if r))
+    card.note = "A match counts for a coach who was in the staff when it was played. One coach: /coachstats Fleming"
+    return card
+
+
+async def coachstats(update, context):
+    """/coachstats: every coach's record. /coachstats Fleming: one coach."""
+    if update.effective_message is None:
+        return
+    text, held = " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+
+    def build(session):
+        tour, name = S.choose(session, text, held)
+        return (coach_stats_card(session, tour, name), ()) if tour else None
     await S._answer(update, context, build)
 
 
@@ -299,5 +354,6 @@ async def moved(update, context):
 
 def register(application):
     application.add_handler(CommandHandler("coaches", coaches))
+    application.add_handler(CommandHandler("coachstats", coachstats))
     application.add_handler(CommandHandler(["coachdraft", "pitchdraft", "sign", "counter", "sold"], moved, filters=filters.ChatType.PRIVATE))
     application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))      # "Pay", and the buttons of a draft told before it moved

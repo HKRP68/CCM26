@@ -1,4 +1,4 @@
-"""Stats HQ for the people who run a team: /myclub, /teamsheet, /ground, /spirit and /teamnews."""
+"""Stats HQ for the people who run a team: /myclub, /teamsheet, /skipper, /ground, /spirit and /teamnews."""
 import asyncio
 import logging
 
@@ -239,6 +239,104 @@ async def ground(update, context):
     await S._answer(update, context, build)
 
 
+def _captain_line(p):
+    return f"{p['name']} ({p['rating']})" if p["rating"] is not None else p["name"]
+
+
+def skipper_card(session, tour, team, only=None):
+    """The captain now, and the strongest players as buttons. ``only``: ids of the ones a typed name can mean."""
+    from services import team_captain
+    card = S.Card(f"{team.name}: captain", f"/t/{tour.id}/captain/{team.id}", button="See the whole squad").text(tour.name)
+    board = team_captain.board(session, tour, team) if tour.status != "completed" else None
+    if board is None:
+        card.path, card.button = f"/t/{tour.id}", "Open Stats HQ"
+        return card.text("A captain can't be named in this tournament."), ()
+    now, wrong = next((p for p in board["players"] if p["id"] == board["captain"]), None), team_captain.words(board)
+    if now:
+        card.text(f"👑 {now['name']}" + (f": {now['bonus']}" if now["bonus"] and not now["hurt"] else ""))
+    if wrong:
+        card.text(f"⚠️ {wrong}")
+    fit = [p for p in board["players"] if p["id"] != board["captain"] and (p["id"] in only if only else not p["hurt"] and p["playing"] is not False)][:8]
+    gives = list(dict.fromkeys((p["role"], p["bonus"]) for p in fit if p["bonus"]))
+    if gives:
+        card.text("\n".join(f"{role}: {bonus}" for role, bonus in gives))
+    if board["cost"]:
+        card.text(f"Changing the captain costs your team {board['cost']:g} unity, once." + (f" {board['last_name']} led the last match." if board["last_name"] else ""))
+    card.note = "It counts from your next match, and only when the captain is in the starting eleven. You can also send a name: /skipper Kohli"
+    buttons = [InlineKeyboardButton(_captain_line(p)[:40], callback_data=f"cap:{p['id']}:{tour.id}:{team.id}") for p in fit]
+    return card, tuple(tuple(buttons[i:i + 2]) for i in range(0, len(buttons), 2))
+
+
+async def skipper(update, context):
+    """/skipper: who leads your team. /skipper Kohli names him."""
+    if update.effective_message is None or update.effective_user is None:
+        return
+    person, text, held = update.effective_user.id, " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+    private = update.effective_chat.type == "private"
+
+    def build(session):
+        from services import team_captain
+        from services.stats_hub import club, owner_news
+        if private:
+            owner_news.reached(person)
+        tour, name = S.choose(session, text, held)
+        if tour is None:
+            return None
+        own = club.mine(session, person)
+        here = [row for row in own if row[0].id == tour.id] or ([row for row in own if row[0].status == "active"] if text == name else [])
+        if not here:
+            return S.Card("Your team", f"/t/{tour.id}", button="Open Stats HQ").text(NO_TEAM.format(tour.name)), ()
+        said, only = None, None
+        if name:
+            found = [(t, team, team_captain.find(session, t, team, name)) for t, team in here]
+            here = [(t, team) for t, team, men in found if men] or here
+            men = next((men for _t, _team, men in found if men), [])
+            if len(men) == 1:
+                try:
+                    said = f"✅ {team_captain.choose(session, *here[0], men[0].id, only=person)} is your captain."
+                except team_captain.Refused as no:
+                    said = f"⚠️ {no}"
+                session.expire_all()
+            else:
+                only, said = {p.id for p in men}, "Which one?" if men else f"Nobody in your squad is called {name[:40]}."
+        card, rows = skipper_card(session, *here[0], only)
+        if said:
+            card.parts.insert(0, ("text", said))
+        card.extra = [(team.name[:40], f"/t/{t.id}/captain/{team.id}") for t, team in here[1:5]]
+        return card, rows
+    await S._answer(update, context, build)
+
+
+async def skipper_pressed(update, context):
+    """A name under /skipper."""
+    query = update.callback_query
+    _, player_id, tour_id, team_id = query.data.split(":")
+
+    def run(session):
+        from services import team_captain
+        from services.stats_hub import book, club
+        tour, me = book.visible(session, int(tour_id)), query.from_user.id
+        team = next((t for t in club.run_by(session, tour, me) if t.id == int(team_id)), None) if tour else None
+        if team is None:
+            return "Only the owner and co-owners of a team can name its captain.", None
+        try:
+            name = team_captain.choose(session, tour, team, player_id, only=me)
+        except team_captain.Refused as no:
+            return str(no), None
+        session.expire_all()
+        return f"{name} is your captain.", skipper_card(session, tour, team)
+    try:
+        said, made = await S._read(run)
+    except Exception:
+        logger.exception("the captain could not be saved")
+        await query.answer(S.SORRY, show_alert=True)
+        return
+    await query.answer(said, show_alert=made is None)
+    if made:
+        card, rows = made
+        await edit_rich(query, card.blocks(), card.html(), reply_markup=S.keyboard(context, update.effective_chat, card, rows))
+
+
 MARK = {"roll": "r", "water": "w", "rest": "e"}
 GROUND = r"^gr:(jobs|x|m\d{1,9}-[012]|j[rwe][012]-\d{1,9}):\d{1,9}:\d{1,9}$"
 
@@ -357,9 +455,11 @@ def news_button(context):
 def register(application):
     application.add_handler(CommandHandler("myclub", myclub))
     application.add_handler(CommandHandler("teamsheet", teamsheet))
+    application.add_handler(CommandHandler("skipper", skipper))
     application.add_handler(CommandHandler("ground", ground))
     application.add_handler(CommandHandler("spirit", spirit))
     application.add_handler(CommandHandler("teamnews", teamnews))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^news:(on|off)$"))
     application.add_handler(CallbackQueryHandler(set_right, pattern=r"^xi:best:\d{1,9}:\d{1,9}$"))
     application.add_handler(CallbackQueryHandler(ground_pressed, pattern=GROUND))
+    application.add_handler(CallbackQueryHandler(skipper_pressed, pattern=r"^cap:\d{1,9}:\d{1,9}:\d{1,9}$"))

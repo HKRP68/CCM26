@@ -15,7 +15,7 @@
   const face = (kind) => h("span", { class: "kind-mark", "aria-hidden": "true" }, { head: "HC", bat: "BAT", pace: "PACE", spin: "SPIN", field: "FLD", mental: "MIND" }[kind]);
 
   /* For everyone, on a team's page. */
-  const show = (staff) => staff ? section("Coaches", more(T("coaches"), "Every club"), staff.length ? h("div", { class: "list" }, staff.map((s) => h("div", { class: "row coach" }, face(s.kind), h("span", { class: "who" }, h("b", null, s.name), h("small", null, s.about, " ", s.unhappy ? "· unpaid and angry" : "")), stars(s.stars)))) : h("div", { class: "panel" }, "No coach yet.")) : null;
+  const show = (staff) => staff ? section("Coaches", more(T("stats/coaches"), "Coach stats"), staff.length ? h("div", { class: "list" }, staff.map((s) => link(T("coachstats/" + s.id), { class: "row coach" }, face(s.kind), h("span", { class: "who" }, h("b", null, s.name), h("small", null, s.about, s.won || s.lost ? ` · ${s.won} won, ${s.lost} lost` : "", s.unhappy ? " · unpaid and angry" : "")), stars(s.stars)))) : h("div", { class: "panel" }, "No coach yet.")) : null;
 
   /* The whole page. `board` is replaced whenever the server says something new. */
   function screen(board, team, ov) {
@@ -116,7 +116,7 @@
     const clubs = () => section("Every club", null, grid([["Club", (r) => link(T("team/" + r.team), { class: "cell" }, crest(HQ.teams[r.team], "s"), h("span", null, h("span", { class: "name" }, name(r.team)), h("abbr", { class: "abbr", title: name(r.team), style: { "text-decoration": "none" } }, (HQ.teams[r.team] || {}).short || name(r.team))))],
       ["Purse", (r) => h("b", null, money(r.purse))], ["Head Coach", (r) => { const c = r.staff.find((s) => s.kind === "head"); return c ? `${c.name}${c.unhappy ? " 😡" : ""}` : DASH; }, "l"], ["Coaches", (r) => r.staff.length], ["Stars", (r) => r.staff.reduce((n, s) => n + s.stars, 0)], ["Value", (r) => h("b", null, money(r.value)), null, "Purse, coaches, fans, wins and a title"]],
       board.clubs.slice().sort((a, b) => b.value - a.value).map((r) => Object.assign({ $: mine() && r.team === mine().team ? "mine" : null }, r)), { class: "grid standings" }),
-      note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), board.played && h("div", { class: "actions" }, report(0, "The richest clubs")));
+      note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), board.played && h("div", { class: "actions" }, link(T("stats/coaches"), { class: "btn soft" }, "Coach stats"), report(0, "The richest clubs")));
     const story = () => { const steps = board.log.filter((e) => e.what !== "skip").slice(-8).reverse(); return steps.length > 0 && section("Last picks", null, h("div", { class: "list" }, steps.map((e) => { const c = board.coaches.find((x) => x.id === e.coach);
       return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(e.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
 
@@ -162,5 +162,5 @@
     return h("div", { class: "panel switch team-set " + (todo ? "none" : "ready") }, h("div", null, h("b", null, { setup: "The coach draft is coming", pick: "Your turn in the coach draft", draft: "The coach draft", unpaid: "A coach is angry", hire: "You have no Head Coach", sponsor: "Choose your shirt sponsor", ok: "Your coaches and money", over: "Your club's season" }[state]), h("p", null, words)),
       link(T("coaches/" + own.id), { class: "btn" + (todo ? "" : " soft") }, "Open"));
   }
-  HQ.coaches = { show, reminder, money, screen };
+  HQ.coaches = { show, reminder, money, screen, face, stars };
 })();

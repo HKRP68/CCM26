@@ -28,10 +28,10 @@ See [the ten matches, keepsakes and deadlines](docs/CMU_REWIND_2026.md).
 Tournament tables, scorecards, every kind of stat, records and media have their
 own bot with a Mini App: `/hub`, `/table`, `/live`, `/leaders`, `/player`,
 `/team`, `/compare`, `/media` and more. Team owners have `/myclub`, `/teamsheet`
-(Playing XI and five Impact options before the match), `/ground` (home pitches,
+(Playing XI and five Impact options before the match), `/skipper` (name the captain), `/ground` (home pitches,
 where the tournament uses them), `/coaches` (the club's purse, its coaches and
 crowds, where an admin turned it on; the coach draft and the pitch draft are in the
-Draft-auction bot: `/coachdraft`, `/pitchdraft`, `/sign`, `/counter`, `/sold`), `/spirit`
+Draft-auction bot: `/coachdraft`, `/pitchdraft`, `/sign`, `/counter`, `/sold`), `/coachstats` (what every coach has done), `/spirit`
 and private messages after their matches (`/teamnews on|off`). It also answers this bot's own
 tournament stats commands (`/statstour`, `/mvp`, `/cttable`, `/seasons`…), with
 a picture. In a group with both bots it answers tournament
