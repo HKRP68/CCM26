@@ -22,7 +22,7 @@ from handlers.franchise_commands import draft_command_menu
 BOT_COMMANDS = [BotCommand(*row) for row in [
     ('auction','Open Franchise Auction & Draft HQ'),('start','Open Franchise Auction & Draft HQ'),
     ('coachdraft','Coach draft: whose turn, and the buttons to pick'),('pitchdraft','Pitch draft: whose turn, and the buttons to pick'),
-    ('sign','Pick a coach at your own price: /sign Fleming 5.5'),('counter','Offer more for a coach: /counter 5'),('sold','Admins: sell the coach on the table now'),
+    ('sign','Pick a coach at your own price: /sign Fleming 5.5'),('counter','Offer more for a coach: /counter 5'),('sold','Admins: sell the coach on the table now'),('aicoach','Admins: the AI picks every coach that is missing'),
     ('newauction','Create a new auction'),('bind','Bind an auction to this group'),
     ('addauteam','Add auction teams and owners in one batch'),
     ('settings','Manage auction rules'),('importplayers','Import player CSV into this group'),

@@ -88,14 +88,17 @@ def news(w, last):
     d = w.draft
     since = last[0] if last else -1
     fresh = [e for e in w.log if e["r"] > since]
-    if d.status == "setup" or last is None and d.status == "done" or last and last[1:] == (d.status, d.turn, _table(w)) and not fresh:
+    done_by_ai = _ai(w)
+    if d.status == "setup" or last is None and d.status == "done" and not done_by_ai or last and last[1:] == (d.status, d.turn, _table(w)) and not fresh:
         return None
     lines, shown, skipped = [], None, []
-    if last is None:
+    if last is None and d.status == "done":     # the AI did all of it before the group heard anything
+        fresh = [done_by_ai]
+    elif last is None:
         lines.append(f"🧢 <b>The coach draft is on!</b>\n{len(w.order)} clubs, {C.ROUNDS} rounds. The smallest purse picks first, and every round turns round."
                      + (" Coaches from last season stay with their club, so it picks only for its free places." if any(deal.what == "keep" for deal in w.deals) else ""))
     elif d.turn < last[2] or any(e["n"] < last[2] for e in fresh):
-        lines.append("↩️ The last pick was taken back.")
+        lines.append("↩️ The picks at the end were taken back." if last[1] == "done" and last[2] - d.turn > 1 else "↩️ The last pick was taken back.")
     elif last[3] and not w.bid and not fresh:
         lines.append("↩️ That pick was called off.")
     elif last[1] == "paused" and d.status == "live" and not fresh:
@@ -103,7 +106,10 @@ def news(w, last):
     for e in fresh:
         coach = w.coaches.get(e.get("c"))
         price = e.get("p") or (coach.price if coach else 0)
-        if e["w"] == "counter" and coach:
+        if e["w"] == "ai":
+            n = len(e["k"])
+            lines.append(f"🤖 <b>The AI finished the draft</b> and signed {n} {'coach' if n == 1 else 'coaches'}, by what each club needs and what is left in its purse.")
+        elif e["w"] == "counter" and coach:
             shown = (e["t"], coach, None, price)
             lines.append(f"💥 <b>{_team(w, e['t'])}</b> take {_named(coach)} from {_team(w, e['o'])} for {C.money(price)}! {_team(w, e['o'])} pick again.")
         elif e["w"] in ("sign", "list") and coach:
@@ -119,7 +125,24 @@ def news(w, last):
         lines.append("⏸ The draft is paused.")
     if d.status == "done":
         lines.append("🏁 <b>The coach draft is over.</b> Coaches who are left can still be signed in Stats HQ.")
-    return lines, shown, last is None, d.status == "done"
+    return lines, shown, last is None and d.status != "done", d.status == "done"
+
+
+def _ai(w):
+    """The run of the AI that ended this draft a short while ago, or None."""
+    from services import coach_ai
+    e = coach_ai.last(w)
+    return e if e and w.draft.status == "done" and time.time() - e["a"] < WINDOW.total_seconds() else None
+
+
+def picked_for(w, team_id, e):
+    """For a club's owner: whom the AI signed for them. None when it was nobody."""
+    club_ = w.clubs[team_id]
+    new = [s for s in C._sorted(club_.staff) if s.id in e["k"]]
+    if not new:
+        return None
+    return "\n".join([f"🤖 <b>The AI picked your coaches</b>, {_team(w, team_id)}", *(f"{C.KINDS[s.kind][0]}: {_named(s)}, {C.money(s.price)}" for s in new),
+                      f"Purse left: <b>{C.money(club_.purse)}</b>. All your coaches together cost {C.money(sum(s.fee for s in club_.staff))} a home match."])
 
 
 # ── Pictures ─────────────────────────────────────────────────────────
@@ -327,6 +350,8 @@ class CoachDesk:
             return None         # removed this moment: the next look moves on
         if w.draft.status == "live" and self.private:
             fine = await self._owners(context, engine, tid, w)
+        for team_id, key, words in self._letters(w) if self.private else ():
+            fine = await self._owners(context, engine, tid, w, key, words, team_id) and fine
         for chat in A._places(self.chats, group):
             out = await asyncio.to_thread(A._posted, engine, tid, chat)
             for key, make in self._due(tid, w, out):
@@ -344,6 +369,12 @@ class CoachDesk:
                         logger.error("The coach draft could not be posted to %s (%s).", chat, error)
                 await asyncio.to_thread(A._finish, engine, note, "", (), error)
         return (w.draft.created_at, w.draft.rev) if fine else None
+
+    @staticmethod
+    def _letters(w):
+        """``[(club, key, words)]`` for owners when the draft ends in one go."""
+        e = _ai(w)
+        return [(i, f"hq:coachai:{_born(w)}:{e['r']}", words) for i in w.clubs if (words := picked_for(w, i, e))] if e else []
 
     def _due(self, tid, w, out):
         said = news(w, _last(out, w))
@@ -388,12 +419,12 @@ class CoachDesk:
         else:
             await context.bot.send_message(chat, words[:4000], parse_mode="HTML", reply_markup=markup)
 
-    async def _owners(self, context, engine, tid, w, key=None, words=None):
-        """The people whose turn it is, or whose offer was just beaten, each once. ``key``, ``words``: something else to tell them."""
+    async def _owners(self, context, engine, tid, w, key=None, words=None, team_id=None):
+        """The people whose turn it is, or whose offer was just beaten, each once. ``key``, ``words``: something else to tell them, or the people of ``team_id``."""
         fine = True
         if key is None:
             key, words = self.ask(w)
-        asked = w.bid.q if getattr(w, "bid", None) else self.rules.on_turn(w)
+        asked = team_id or (w.bid.q if getattr(w, "bid", None) else self.rules.on_turn(w))
         for person in club.people(w.clubs[asked].team) if asked in w.clubs else ():
             note, told = await self._mine(engine, tid, key, person)
             fine = fine and told
@@ -401,7 +432,7 @@ class CoachDesk:
                 continue
             error = None
             try:
-                await self._send(context, str(person), [], words, tid, w)
+                await self._send(context, str(person), [], words, tid, None if team_id else w)
             except Exception as exc:
                 error = await self._failed(person, exc)
                 fine = fine and (error is None or "started" in error)
@@ -447,6 +478,10 @@ class ClubDesk(CoachDesk):
                 await self.reports(context)
             except Exception:
                 logger.exception("the season reports could not be sent")
+
+    @staticmethod
+    def _letters(_w):
+        return []       # the Draft-auction bot sends them
 
     def _due(self, tid, w, out):
         for d in w.deals:

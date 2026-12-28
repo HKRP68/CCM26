@@ -8,7 +8,7 @@
   const stars = (n) => h("span", { class: "stars", role: "img", "aria-label": plural(n, "star") }, "★".repeat(n), h("i", null, "★".repeat(3 - n)));
   const time = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   const buzz = () => { if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success"); };
-  const SAID = { counter: "won with a counter", sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick" };
+  const SAID = { counter: "won with a counter", sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick", ai: "finished the draft" };
   const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees" };
   /* Crore typed by hand, in rupees. NaN when that isn't a price of whole lakhs. */
   const whole = (text) => { const said = String(text).trim().replace(",", "."); return /^\d{1,5}(\.\d{1,2})?$/.test(said) ? Math.round(+said * 100) * LAKH : NaN; };
@@ -118,6 +118,7 @@
       board.clubs.slice().sort((a, b) => b.value - a.value).map((r) => Object.assign({ $: mine() && r.team === mine().team ? "mine" : null }, r)), { class: "grid standings" }),
       note("Value is the purse, what the coaches cost, the fans at home matches, every win and the title."), board.played && h("div", { class: "actions" }, link(T("stats/coaches"), { class: "btn soft" }, "Coach stats"), report(0, "The richest clubs")));
     const story = () => { const steps = board.log.filter((e) => e.what !== "skip").slice(-8).reverse(); return steps.length > 0 && section("Last picks", null, h("div", { class: "list" }, steps.map((e) => { const c = board.coaches.find((x) => x.id === e.coach);
+      if (e.what === "ai") return h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, "🤖 The AI finished the draft"), h("small", null, `${plural(e.count, "coach", "coaches")} signed, by need and purse`)));
       return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(e.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
 
     function draw() {

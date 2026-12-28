@@ -34,6 +34,7 @@ NATIVE_COMMANDS = (
     (('sign',), 'In the coach draft: pick a coach at your own price, in crore. /sign Fleming 5.5'),
     (('counter',), 'In the coach draft: offer more for the coach another club picked, in crore. /counter 5'),
     (('sold',), 'In the coach draft, for Draft Admins: sell the coach on the table to the highest offer now, without waiting for the time to counter.'),
+    (('aicoach',), 'For Draft Admins: the AI finishes the coach draft. Every club gets the kinds of coach it misses, by its squad and its purse. It asks before it starts.'),
     (('commands', 'cmds'), 'Search commands and aliases with /commands retention or /commands trade.'),
 )
 

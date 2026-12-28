@@ -1,3 +1,25 @@
+## 2026-12-28: the AI finishes the coach draft (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+
+**The user asked**: "Coaches draft can we sim to the end. And everyone will get the all type of coaches as their need and according to the purse left (AI draft)."
+
+**Completed**
+- New `services/coach_ai.py`. `run(tour)`: one locked transaction, from setup, live, paused or done. It settles the coach on the table, adds the extra coaches when the list has too few of a kind, then `plan` gives every club the cheapest of each kind it misses (`_afford` lets clubs change with each other when one can't pay), and after that the clubs take turns to take the better coach that gives them most for the money. Need = `worth` (stars times how many batters, fast bowlers and spinners the likely XI has, with the figures of a match) and the owner's own list; a better coach is only taken while the purse and the expected income pay the season's fees.
+- The run is one entry of the draft's log: `w="ai"`, `ds` the turns of its deals (below zero), `k` the coaches, `a` when. `club_coaches.undo` takes all of it back; signings before the run don't stop that, later ones do.
+- `services/club_coaches.py`: `needs_team_management` and `set_order` split from `start`; `from_website` do `ai`; `website` has `missing` and `ai`.
+- Draft-auction bot: button in `/coachdraft` and `/aicoach` (`handlers/franchise_club_drafts.py`), both ask first, Draft Admins only. Command list and guide: `handlers/franchise_bot.py`, `services/franchise_bot_registry.py`.
+- `services/stats_hub/coach_desk.py`: one post with the picture of every club's coaches, and a private message for each owner (`_letters`). `pitch_desk.py` sends none.
+- Website button (`templates/admin_tournament_detail.html`), one line in Last picks of the Mini App (`static/statshub/coaches.js`).
+- Docs: `docs/franchise-bot.md`, `BOT_COMMANDS.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_coach_ai` (new) 19, `test_club_coaches` 60, `test_club_coaches_hq` 26, `test_franchise_club_drafts` 17, `test_dynamics_admin_web` 13, `test_pitch_draft` 28, `test_coach_stats` 7, `test_stats_bot` 16, `test_stats_club` 21, `test_stats_two_bots` 18, `test_auction_bot_handoff` 13, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_ban_access` 34, `test_team_sheet_hq` 13, `test_home_ground_hq` 19, all passed. One failure each in `test_franchise_command_migration` (`abestXI`) and `test_bot_menu_commands` (commands without a menu), the same ones as before this work (see the older entries).
+With 15 clubs and random purses that together are 20% above the cheapest 90 coaches, every club got six kinds in 60 of 60 tries. Tried on a copy of the demo data, with the page opened in a browser.
+
+**Known bugs**: none new. A run made after the draft was already over and then taken back isn't told in the group.
+
+**Pending**: one pull request with the captain choice, coach stats and this, when the user says so. Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge that pull request.
+
 ## 2026-12-28: owners name their captain, and coach stats (on `claude/confident-galileo-cdwhfd`, no pull request yet)
 
 **The user asked**: "Team can name their captain itself. Also have coaches stats too."

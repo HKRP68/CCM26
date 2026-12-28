@@ -150,6 +150,7 @@ run in this bot. What they are about, prices and purses are in
 | `/sign Fleming 5.5` | On your turn: pick a coach at your own price, in crore |
 | `/counter 5` | Offer 5 crore for the coach another club has just picked |
 | `/sold` | Draft Admins: sell the coach on the table to the highest offer now. In the group it is about that group's tournament. `/asold` is the player auction's |
+| `/aicoach` | Draft Admins: the AI picks every coach that is missing, and the draft is over. It asks first |
 
 - **Times**: buttons from 60 seconds to 8 hours for a pick, and none to 4 hours
   to counter. The website takes any time up to 24 hours, in seconds, minutes or
@@ -158,6 +159,19 @@ run in this bot. What they are about, prices and purses are in
   counter time nobody has to wait for all of it. Clubs press **Not for us** under
   the coach; when no club is left that could offer more, he is sold at once. A
   Draft Admin can send `/sold`, or press **Sold now** there, on the bot's page or on the website.
+- **The AI finishes the draft**: `/aicoach`, or **AI picks for every club** in
+  `/coachdraft` and on the website. It works before the draft, in the middle of it,
+  while it is paused, and after it for clubs that still miss someone.
+  - Every club gets the kinds it misses, so that all have six. Coaches they have
+    already stay. A coach on the table goes to the highest offer first.
+  - It looks at what each squad needs (a club with many spinners gets a better
+    Spin Coach), at the owner's own list, at the purse, and whether the money
+    lasts for the match fees. Clubs take turns, in the order of the draft.
+  - A tournament whose list is too short gets the extra coaches first. If a purse
+    is too small for all six kinds, the bot says which club misses which coach.
+  - Nobody can counter. The group gets one picture with every club, and each owner
+    a private message with their coaches.
+  - **Take back what the AI picked** takes all of it back at once.
 - With a pick of 30 minutes or more, the owner gets a second private message
   shortly before it ends, and messages also give the time of day, in IST.
 - A long time makes a long draft. 15 clubs make 90 coach picks and 45 pitch

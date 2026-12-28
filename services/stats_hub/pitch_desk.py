@@ -97,6 +97,10 @@ class PitchDesk(coach_desk.CoachDesk):
     def hurry(w):
         return f"⏳ <b>{C.span((w.draft.ends_at - datetime.utcnow()).total_seconds())} left</b>\nPick a pitch for {_team(w, P.on_turn(w))} now. When the time is up, the bot picks one for you."
 
+    @staticmethod
+    def _letters(_w):
+        return []
+
     def _due(self, tid, w, out):
         lines = news(w, _last(out, w))
         if lines is not None:

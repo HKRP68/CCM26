@@ -780,9 +780,7 @@ def _is_live(tour):
         raise Refused("Activate the tournament first. Until then the bots don't show it, and no owner would hear of the draft.")
 
 
-def start(tour, rng=random):
-    """The smallest purse picks first; equal ones are drawn by lot."""
-    _is_live(tour)
+def needs_team_management(tour):
     from services import tournament_dynamics
     from database import get_session
     session = get_session()
@@ -792,13 +790,23 @@ def start(tour, rng=random):
         session.close()
     if not ready:
         raise Refused("Turn on Team Management for this tournament first: coaches work through it.")
+
+
+def set_order(c, rng=random):
+    """The smallest purse picks first; equal ones are drawn by lot."""
+    order = sorted(c.w.clubs, key=lambda i: (c.w.clubs[i].purse, rng.random()))
+    if len(order) < 2:
+        raise Refused("The draft needs at least two teams.")
+    c.set(order_json=json.dumps(order), turn=0)
+
+
+def start(tour, rng=random):
+    _is_live(tour)
+    needs_team_management(tour)
     with _Change(tour.id) as c:
         if c.w.draft.status != "setup":
             raise Refused("The draft has started already.")
-        order = sorted(c.w.clubs, key=lambda i: (c.w.clubs[i].purse, rng.random()))
-        if len(order) < 2:
-            raise Refused("The draft needs at least two teams.")
-        c.set(order_json=json.dumps(order), turn=0)
+        set_order(c, rng)
         _settle(c, datetime.utcnow())
 
 
@@ -904,7 +912,8 @@ def resume(tour, now=None):
 
 
 def undo(tour):
-    """Take the last pick back, and stop there. The clubs between that couldn't pick are asked again too."""
+    """Take the last pick back, and stop there. The clubs between that couldn't pick are asked again too.
+    What the AI picked (``coach_ai``) is one pick, and goes back as a whole."""
     with _Change(tour.id) as c:
         w, log = c.w, c.w.log
         if w.bid is not None:
@@ -913,10 +922,11 @@ def undo(tour):
         if at is None or w.draft.status == "setup":
             raise Refused("There is no pick to take back.")
         last, deal = log[at], _tables().deal
-        if w.draft.status == "done" and any(d.turn is None and d.what not in ("ticket", "sponsor", "seats", "pitch") for d in w.deals):
+        since = max((d.id for d in w.deals if d.turn in last.get("ds", ())), default=0)        # the AI also picks after the draft
+        if w.draft.status == "done" and any(d.id > since and d.turn is None and d.what not in ("ticket", "sponsor", "seats", "pitch") for d in w.deals):
             raise Refused("Clubs have signed, paid or let go of coaches since the draft, so its picks can't be taken back.")
-        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn == last.get("d", last["n"])))
-        c.set(status="paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None, bid_json=None)
+        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn.in_(last.get("ds") or [last.get("d", last["n"])])))
+        c.set(status="done" if _place(w, last["n"]) is None else "paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None, bid_json=None)
         c.moods()
 
 
@@ -1160,7 +1170,7 @@ def stars(n):
 
 def _entry(w, e):
     coach = w.coaches.get(e.get("c"))
-    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None, price=e.get("p") or (coach.price if coach else None), lost=e.get("o"))
+    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None, price=e.get("p") or (coach.price if coach else None), lost=e.get("o"), count=len(e.get("k", ())))
 
 
 def board(session, tour, now=None):
@@ -1318,7 +1328,10 @@ def from_website(session, tour, form):
         return "Clubs and coaches are off."
     if what in ("start", "pause", "resume", "undo", "finish"):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
-        return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
+        return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="Taken back. Press Go on when you are ready." if draft_of(session, tour.id).status == "paused" else "What the AI picked was taken back.", finish="The draft is over.")[what]
+    if what == "ai":
+        from services import coach_ai
+        return coach_ai.said(coach_ai.run(tour))
     if what == "sell":
         coach, club, price = sell(tour, n=form.get("n"))
         return f"{coach.name} is sold to {club} for {money(price)}."
@@ -1350,4 +1363,4 @@ def website(session, tour):
     return dict(on=True, table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
-                kept=sum(s.kept for c in w.clubs.values() for s in c.staff), picks=len([e for e in w.log if e["w"] in ("sign", "list", "counter")]))
+                kept=sum(s.kept for c in w.clubs.values() for s in c.staff), missing=sum(len(KINDS) - len({s.kind for s in c.staff}) for c in w.clubs.values()), ai=bool(w.log and w.log[-1]["w"] == "ai"), picks=sum(len(e.get("k", (0,))) for e in w.log if e["w"] in ("sign", "list", "counter", "ai")))
