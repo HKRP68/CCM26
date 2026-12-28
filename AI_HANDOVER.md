@@ -1,4 +1,4 @@
-## 2026-12-28: no daily duty before Day 1 (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: no daily duty before Day 1 (pull request #716, merged into `main` as `7cd7a31`)
 
 **The user reported** (picture of `/cttoday`): a daily deadline tonight and "obligation 0/1", while Day 1 opens on 1 January.
 
@@ -12,9 +12,9 @@
 
 **Known bugs**: none new; the older ones are in the entries below.
 
-**Pending**: a pull request when the user says so, then the user deploys the main bot and the website. Not tried in real Telegram yet.
+**Pending**: the user deploys the main bot and the website. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: the AI finishes the coach draft (pull request #715, merged into `main` as `8caaa5b`)
 
