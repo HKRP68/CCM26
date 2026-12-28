@@ -31,7 +31,7 @@ def save_playoff_settings(session, tour, pitches, stadiums):
     import random
     homes = {t.id: t.home_stadium for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
     for fixture in session.query(TournamentMatch).filter_by(tournament_id=tour.id, status='scheduled'):
-        if not is_playoff(fixture):
+        if not on_neutral_list(fixture):
             continue
         fallback = tour_preferred_pitches(tour) if tour.pitch_mode in PREFERRED_MODES else []
         if clean_pitches or fallback:
@@ -44,6 +44,12 @@ def save_playoff_settings(session, tour, pitches, stadiums):
 
 def is_playoff(fixture):
     return (fixture.stage or 'league') not in ('league', 'group')
+
+
+def on_neutral_list(fixture):
+    """A playoff that takes its pitch and stadium from the playoff lists: not one the higher seed plays at home."""
+    from services.double_chance import HOME_STAGES
+    return is_playoff(fixture) and fixture.stage not in HOME_STAGES
 
 
 def day_night(fixture, league_index=None):
@@ -288,9 +294,10 @@ def constrain_tie_outcome(outcome, *, runs, par, remaining, wickets,
 
 def fixture_sections(fixtures):
     """League first, then a separate section for each playoff stage."""
+    from services.double_chance import HOME_STAGES
     from services.tournament_webapp import STAGE_LABEL
     stages = ('league', 'group', 'round_of_32', 'round_of_16', 'quarterfinal',
-              'qualifier1', 'eliminator', 'semifinal', 'qualifier2', 'final')
+              'qualifier1', 'eliminator', 'semifinal', 'qualifier2', *HOME_STAGES, 'final')
     groups = {}
     for fixture in sorted(fixtures, key=lambda f: (f.match_no or 0, f.round_no or 0, f.id)):
         stage = fixture.stage or 'league'

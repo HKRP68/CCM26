@@ -318,6 +318,17 @@ def test_two_matches_for_the_same_two_people(typed):
     assert draft["host_team"] == "Charlie" and draft["host_tg_id"] == typed.rival
 
 
+def test_two_owners_are_not_offered_the_matches_of_others(typed):
+    """Their own is played, and the tournament has no owner lock: another match is still not theirs to play."""
+    charlie = typed.db.query(TournamentTeam).filter_by(tournament_id=typed.tour.id, name="Charlie").one()
+    charlie.owner_tg_id, typed.tour.enforce_team_owner = typed.case.owners["Charlie"].telegram_id, False
+    typed.db.query(W).filter_by(tournament_id=typed.tour.id).update({W.status: "completed"})
+    typed.db.add(W(tournament_id=typed.tour.id, no=2, team1_id=charlie.id, team2_id=typed.teams[0].id, home_team_id=charlie.id, status="scheduled"))
+    typed.db.commit()
+    assert typed.send(typed.owner, "/s7play warmup", typed.rival) is None
+    assert "no warm-up match left" in typed.answer.await_args.args[0]
+
+
 def test_the_other_owner_may_press_the_buttons(ground):
     """The guard that keeps people off each other's buttons lets these through: both owners press them."""
     from services import button_access as access

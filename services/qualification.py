@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 # Teams that go through to the knockout, by ``knockout_type``. For the group
 # formats it is per group.
-QUALIFY = {"top4_sf": 4, "ipl_playoffs": 4, "groups_top2_sf": 2,
+QUALIFY = {"top4_sf": 4, "ipl_playoffs": 4, "top8_double_chance": 8, "groups_top2_sf": 2,
            "groups_top4_qf": 4}
 
 Q, E = "Q", "E"

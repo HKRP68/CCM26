@@ -9,7 +9,7 @@ Nothing keeps a pitch's condition: it is worked out from the matches and jobs, s
 taking a result back also takes its wear back. What a match was played on is
 frozen on its fixture. Both captains are told pitch and condition before the
 toss, and from then on the choice can't change. Playoffs are on a neutral, fresh
-pitch. ``effects`` is all a worn pitch does to a ball, the same for both sides.
+pitch, unless their format gives the higher seed a home match. ``effects`` is all a worn pitch does to a ball, the same for both sides.
 
 Stats HQ can't write through a session, so owners' changes go through the engine.
 Whoever writes locks the match first and the team second: then what the captains
@@ -22,6 +22,7 @@ import random
 
 from sqlalchemy import select
 
+from services.double_chance import HOME_STAGES
 from services.team_sheet import Refused, _still_theirs
 
 MODE = "ground"
@@ -39,7 +40,8 @@ JOBS = {
 }
 SHOWN = timedelta(hours=3)      # how long a pitch both captains were told stays chosen
 AHEAD = 4               # home matches an owner can choose for
-LEAGUE = ("league", "group")
+#: The stages a team plays on its own pitches: the league, and playoffs the higher seed hosts.
+LEAGUE = ("league", "group", *HOME_STAGES)
 
 #: Rows are held against changes, not against other rows that only refer to them.
 HOLD = dict(key_share=True)
@@ -168,7 +170,7 @@ def freshest(state):
 # ── The pitch of a match ─────────────────────────────────────────────
 
 def hosted(tour, fixture):
-    """Is this match on a pitch of the home team? Not a playoff, a neutral match, or one an admin has fixed."""
+    """Is this match on a pitch of the home team? Not a neutral playoff or match, or one an admin has fixed."""
     return bool(on(tour) and fixture.home_team_id and (fixture.stage or "league") in LEAGUE and (fixture.ground_slot is not None or not fixture.pitch_type))
 
 

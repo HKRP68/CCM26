@@ -700,12 +700,13 @@ def match(session, tour, fixture_id):
 
 def guide(session, tour):
     """How this tournament works, read from its own settings."""
-    from services import qualification, standings, tournament_mvp, tournament_service as TS
+    from services import double_chance, qualification, standings, tournament_mvp, tournament_service as TS
     overseas = TS.tournament_overseas_rule(session, tour) if TS.tournament_kind(tour) == TS.KIND_CHALLENGE else None
     knockouts = {
         "top4_sf": "The top four play two semi-finals: 1st v 4th and 2nd v 3rd. The winners meet in the final.",
         "ipl_playoffs": "1st and 2nd meet in Qualifier 1, and the winner goes straight to the final. 3rd and 4th play the "
                         "Eliminator. Its winner plays the loser of Qualifier 1 in Qualifier 2 for the other place.",
+        double_chance.TYPE: double_chance.WORDS,
         "groups_top2_sf": "The top two of each group reach the semi-finals.",
         "groups_top4_qf": "The top four of each group reach the quarter-finals."}
     layouts = {"single_rr": "Every team plays every other team once.",

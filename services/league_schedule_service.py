@@ -348,6 +348,7 @@ def _preferred_slot(mode, fx, tour_list, team_lists):
 def _assign_preferred_pitches(session, tour, fixtures, overwrite):
     """Stamp the preferred-mode surfaces. Returns the number of pitches set."""
     from models import TournamentTeam
+    from services import double_chance
     mode = tour.pitch_mode
     limit = preferred_limit(tour)
     tour_list = tour_preferred_pitches(tour)
@@ -358,8 +359,8 @@ def _assign_preferred_pitches(session, tour, fixtures, overwrite):
             team_lists[tt.id] = team_preferred_pitches(tt, limit)
     slots, by_id = [], {}
     for fx in fixtures:
-        from services.tournament_match_settings import playoff_settings, is_playoff
-        if is_playoff(fx) and playoff_settings(tour).get('pitches'):
+        from services.tournament_match_settings import playoff_settings, on_neutral_list
+        if double_chance.waiting(fx) or on_neutral_list(fx) and playoff_settings(tour).get('pitches'):
             continue
         replan = fx.status == "scheduled" and (
             overwrite or not (fx.pitch_type or "").strip())
@@ -386,7 +387,7 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
     Returns the number of fields changed.
     """
     from models import Tournament, TournamentMatch
-    from services import home_ground
+    from services import double_chance, home_ground
     tid = int(tournament_id)
     tour = session.get(Tournament, tid)
     if not tour:
@@ -406,21 +407,25 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
         dangling = (fx.home_team_id is not None
                     and fx.home_team_id not in (fx.team1_id, fx.team2_id))
         if dangling or (fx.tournament_stage_id is None and fx.home_team_id is None and not overwrite):
-            new_home = fx.team1_id or fx.team2_id
+            ruled, new_home = double_chance.home_side(session, tour, fx)
+            if not ruled:
+                new_home = fx.team1_id or fx.team2_id
             if new_home != fx.home_team_id:
                 home_ground.release(fx)
                 fx.home_team_id = new_home
                 changed += 1
-        from services.tournament_match_settings import playoff_settings, is_playoff
+        from services.tournament_match_settings import playoff_settings, on_neutral_list
+        if double_chance.waiting(fx):
+            continue        # no pitch before its home team is known
         playoff_pitches = playoff_settings(tour).get('pitches', [])
-        if is_playoff(fx) and playoff_pitches:
+        if on_neutral_list(fx) and playoff_pitches:
             if overwrite or not fx.pitch_type:
                 fx.pitch_type = random.choice(playoff_pitches)
                 changed += 1
             continue
         if mode != PITCH_MODE_GROUND and fx.ground_slot is not None:
             home_ground.release(fx)
-        if mode == PITCH_MODE_GROUND and not is_playoff(fx) and fx.home_team_id:
+        if mode == PITCH_MODE_GROUND and not on_neutral_list(fx) and fx.home_team_id:
             # Its owner chooses. A re-roll takes back only what an admin fixed.
             if overwrite and fx.pitch_type and fx.ground_slot is None:
                 fx.pitch_type = None

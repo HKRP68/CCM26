@@ -17,6 +17,7 @@ Supported types:
   * ``top_n``          - Configurable top N, seeded elimination with byes.
   * ``top4_sf``        - Top 4 (combined): SF1 (1v4), SF2 (2v3), Final.
   * ``ipl_playoffs``   - Top 4: Q1 (1v2), Eliminator (3v4), Q2 (LQ1 v WElim), Final.
+  * ``top8_double_chance`` - Top 8; the first four may lose once (``double_chance``).
   * ``groups_top2_sf`` - Top 2 of each group: cross semis -> Final.
   * ``groups_top4_qf`` - Top 4 of each group: QFs -> SFs -> Final.
   * ``pure_knockout``  - Standalone bracket seeded from all teams (no league).
@@ -26,10 +27,12 @@ Supported types:
 import json
 import logging
 
+from services import double_chance
+
 logger = logging.getLogger(__name__)
 
 KNOCKOUT_STAGES = ("quarterfinal", "semifinal", "qualifier1", "eliminator",
-                   "qualifier2", "final") + tuple("round_of_%d" % (2 ** n)
+                   "qualifier2", "final") + double_chance.HOME_STAGES + tuple("round_of_%d" % (2 ** n)
                                                   for n in range(4, 21))
 
 
@@ -383,7 +386,7 @@ def generate_knockout(session, tournament_id):
     ktype = (tour.knockout_type or "").strip()
     if not ktype:
         raise ValueError("Pick a knockout type first.")
-    if tour.league_format == "cross_group_rr" and ktype not in ("top4_sf", "top_n", "ipl_playoffs", "custom"):
+    if tour.league_format == "cross_group_rr" and ktype not in ("top4_sf", "top_n", "ipl_playoffs", double_chance.TYPE, "custom"):
         raise ValueError("Two-group league playoffs must qualify from the combined points table.")
 
     top_seeds = None
@@ -404,6 +407,8 @@ def generate_knockout(session, tournament_id):
         created = _build_single_elim(session, tid, [s.id for s in seeds[:4]])
     elif ktype == "ipl_playoffs":
         created = _build_ipl_playoffs(session, tid, _combined_seeds(session, tid))
+    elif ktype == double_chance.TYPE:
+        created = double_chance.build(session, tid, _combined_seeds(session, tid), _mk, _max_match_no(session, tid) + 1)
     elif ktype == "groups_top2_sf":
         seeds, ngroups, min_size = _group_qualifiers(session, tid, 2)
         if ngroups < 2 or min_size < 2:
@@ -465,12 +470,20 @@ def advance_bracket(session, completed_match):
     if m.team1_id and m.team2_id:
         loser_id = m.team2_id if winner_id == m.team1_id else m.team1_id
 
+    placed = []
+
     def _place(target_match_id, team_id):
         """Drop ``team_id`` into the first empty slot of a non-completed downstream match."""
         if not target_match_id or not team_id:
             return
         nxt = session.get(TournamentMatch, target_match_id)
         if not nxt or nxt.status == "completed":
+            return
+        slot = double_chance.slot_of(nxt.stage, m.stage, team_id == winner_id)
+        if slot:        # each side of these matches belongs to one result
+            if nxt.status == "scheduled":
+                setattr(nxt, f"team{slot}_id", team_id)
+                placed.append(nxt)
             return
         if nxt.tournament_stage_id is not None:
             if nxt.status != "scheduled" or team_id in (nxt.team1_id, nxt.team2_id):
@@ -496,6 +509,10 @@ def advance_bracket(session, completed_match):
     _place(m.feeds_winner_to_id, winner_id)
     _place(m.feeds_loser_to_id, loser_id)
     session.flush()
+    if any(not double_chance.waiting(nxt) for nxt in placed):
+        # Both sides are known: the higher seed is at home, in its own stadium.
+        from services import league_schedule_service
+        league_schedule_service.assign_fixture_venues(session, m.tournament_id)
     if m.tournament_stage_id is not None and (m.feeds_winner_to_id or m.feeds_loser_to_id):
         from services.tournament_studio import queue_finalists
         queue_finalists(session, m)
@@ -531,6 +548,10 @@ def retract_bracket(session, match):
             nxt.team1_id = None
         elif nxt.team2_id == team_id:
             nxt.team2_id = None
+        if nxt.stage in double_chance.HOME_STAGES and nxt.status == "scheduled":      # who is at home is open again
+            from services import home_ground
+            home_ground.release(nxt)
+            nxt.home_team_id = nxt.pitch_type = nxt.venue = None
 
     _clear(m.feeds_winner_to_id, winner_id)
     _clear(m.feeds_loser_to_id, loser_id)

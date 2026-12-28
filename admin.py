@@ -18174,6 +18174,7 @@ def admin_tournaments_list():
                         "league_semis_final":  ("single_rr", "top4_sf",        "League + Playoffs"),
                         "double_league_semis": ("double_rr", "top4_sf",        "Double League + Playoffs"),
                         "ipl_style":           ("double_rr", "ipl_playoffs",   "IPL Playoffs"),
+                        "double_league_top8":  ("double_rr", "top8_double_chance", "Double League + Top 8"),
                         "groups_knockout":     ("groups",    "groups_top2_sf", "Groups + Knockout"),
                         "pure_knockout":       ("single_rr", "pure_knockout",  "Knockout"),
                         "custom_series":       ("single_rr", None,             "Custom Series"),
@@ -18254,12 +18255,12 @@ def admin_tournaments_list():
                             _lss.preview_schedule(db, t.id)
                             selected_knockout = request.form.get(
                                 "partial_knockout_type", "ipl_playoffs" if lf == "cross_group_rr" else "") or ""
-                            if selected_knockout not in ("", "top4_sf", "ipl_playoffs", "top_n"):
+                            if selected_knockout not in ("", "top4_sf", "ipl_playoffs", "top8_double_chance", "top_n"):
                                 raise ValueError("Choose a valid playoff format.")
                             t.knockout_type = selected_knockout or None
                             count = db.query(TournamentTeam).filter_by(tournament_id=t.id).count()
                             t.max_teams = max(t.max_teams, count)
-                            qualifiers = int(request.form.get("playoff_qualifiers") or 4) if selected_knockout == "top_n" else 4
+                            qualifiers = int(request.form.get("playoff_qualifiers") or 4) if selected_knockout == "top_n" else 8 if selected_knockout == "top8_double_chance" else 4
                             if selected_knockout and not 2 <= qualifiers <= count:
                                 raise ValueError("Playoff qualifiers must be between 2 and the number of teams.")
                             if selected_knockout == "top_n":
@@ -18864,12 +18865,14 @@ def admin_tournament_detail(tournament_id):
                     flash("Match winner setting saved.", "success")
                 elif action == "save_knockout":
                     kt = (request.form.get("knockout_type") or "").strip()
-                    valid = {"top4_sf", "top_n", "ipl_playoffs", "groups_top2_sf",
+                    valid = {"top4_sf", "top_n", "ipl_playoffs", "top8_double_chance", "groups_top2_sf",
                              "groups_top4_qf", "pure_knockout", "custom"}
-                    if t.league_format == "cross_group_rr" and kt not in ("", "top4_sf", "top_n", "ipl_playoffs", "custom"):
+                    if t.league_format == "cross_group_rr" and kt not in ("", "top4_sf", "top_n", "ipl_playoffs", "top8_double_chance", "custom"):
                         raise ValueError("Two-group league playoffs qualify from the combined points table.")
                     if t.knockout_generated:
                         raise ValueError("Reset the tournament before changing an existing playoff bracket.")
+                    if kt == "top8_double_chance" and db.query(TournamentTeam).filter_by(tournament_id=t.id).count() < 8:
+                        raise ValueError("The Top 8 Double Chance Playoffs need at least 8 teams.")
                     t.knockout_type = kt if kt in valid else None
                     cfg = (request.form.get("knockout_config_json") or "").strip()
                     if kt == "top_n":
@@ -20133,6 +20136,7 @@ def admin_tournament_schedule_preview(tournament_id):
             "top_n": "Top %d → seeded elimination" % qualification.spots_for(t),
             "top4_sf": "Top 4 → semifinals → final",
             "ipl_playoffs": "Top 4 → IPL playoffs",
+            "top8_double_chance": "Top 8 Double Chance Playoffs",
             "custom": "Custom bracket",
         }.get(t.knockout_type, "No playoffs")
         return render_template("admin_tournament_schedule_preview.html", t=t, plan=plan,
@@ -20313,6 +20317,23 @@ def _match_day_action(db, t, action):
             day.opened_posted_at = day.opened_posted_at or now
         return f"Day {day.day_no} sent."
     raise ValueError("Unknown action.")
+
+
+@app.route("/tournaments/<int:tournament_id>/info.json")
+@login_required
+def admin_tournament_info(tournament_id):
+    """Teams, players, coaches, stadiums, pitches and matches in one file to download."""
+    from services import tournament_info
+    db = get_session()
+    try:
+        t = _get_tournament_or_404(db, tournament_id)
+        if not t:
+            return redirect(url_for("admin_tournaments_list"))
+        text = json.dumps(tournament_info.collect(db, t), ensure_ascii=False, indent=1, default=str)
+        name = re.sub(r"[^a-z0-9]+", "-", (t.name or "").lower()).strip("-") or "tournament"
+        return Response(text, mimetype="application/json", headers={"Content-Disposition": f"attachment; filename={name}-info.json", "Cache-Control": "no-store"})
+    finally:
+        db.close()
 
 
 @app.route("/tournaments/<int:tournament_id>/match-days", methods=["GET", "POST"])
@@ -29702,8 +29723,9 @@ def admin_league_records(series_id):
                 db.rollback()
                 flash(str(exc), "error")
             return redirect(url_for("admin_league_records", series_id=series.id, season=season.id))
+        from services import double_chance
         stage = request.args.get("stage", "")
-        if stage not in ("", "league", "group", "qualifier", "eliminator", "semifinal", "quarterfinal", "qualifier1", "qualifier2", "final", "knockout"):
+        if stage not in ("", "league", "group", "qualifier", "eliminator", "semifinal", "quarterfinal", "qualifier1", "qualifier2", "final", "knockout", *double_chance.HOME_STAGES):
             stage = ""
         team = request.args.get("team", "").strip()
         data = records.boards(db, series, season, stage=stage or None, team=team or None)
@@ -29715,7 +29737,7 @@ def admin_league_records(series_id):
         return render_template("admin_league_records.html", series=series, seasons=seasons,
             record_options=publications.options(db,season) if season else {},watch=watch,
             selected=season, data=data, standings=records.standings_view(db,season) if season else [], all_teams=all_data['teams'], stage=stage, team=team,
-            comparison=comparison, compare_season=compare_season,
+            playoff_stages=list(double_chance.LABEL.items()), comparison=comparison, compare_season=compare_season,
             honours=ls.honours(season) if season else {}, unavailable=records.UNAVAILABLE,
             season_title=ls.season_title)
     finally:

@@ -11,10 +11,11 @@ from itertools import product
 from types import SimpleNamespace
 from functools import lru_cache
 
-from services import standings
+from services import double_chance, standings
 
 OUTCOMES = ("team1", "team2", "tie", "no_result")
 EXACT_LIMIT = 7
+SECOND_CHANCE = "Top 4, may lose once"
 
 
 def awards(points):
@@ -115,6 +116,8 @@ def _cutoffs(session, tour, stage):
         result = [("Playoffs", spots)] if spots else []
         if tour.knockout_type == "ipl_playoffs":
             result.append(("Qualifier 1", 2))
+        if tour.knockout_type == double_chance.TYPE:
+            result.append((SECOND_CHANCE, double_chance.TWICE))
         return result
     successor = next((s for s in studio.stages(session, tour.id)
                       if s.position == stage.position + 1), None)
@@ -192,6 +195,10 @@ def snapshot(session, tour):
               for tid in (f.team1_id, f.team2_id) if tid in ids}
         if len(q1) == 2:
             published["Qualifier 1"] = q1
+        two = {tid for f in bracket if f.stage in ("qualifier_1", "qualifier_2")
+               for tid in (f.team1_id, f.team2_id) if tid in ids}
+        if len(two) == double_chance.TWICE:
+            published[SECOND_CHANCE] = two
         supported = False
     # Reconstruct the state just before the latest recorded result, not a
     # historical probability log. Do not invent ordering for imported results.

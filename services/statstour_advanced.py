@@ -6,12 +6,13 @@ from types import SimpleNamespace
 from collections import defaultdict
 
 from services import player_stat_splits as splits
+from services.double_chance import HOME_STAGES
 
 
 HELP = ("Advanced: | S5 · | S5 vs S6 · | Form · | Home / Away · "
         "| Chase / Defend · | Playoffs · | Captain · | Vs Pace / Vs Spin · | For TEAM")
 _KNOCKOUT = {"quarterfinal", "semifinal", "qualifier1", "qualifier2", "eliminator",
-             "final", "round of 16", "round of 32", "knockout", "playoff", "playoffs"}
+             "final", "round of 16", "round of 32", "knockout", "playoff", "playoffs", *(stage.replace("_", " ") for stage in HOME_STAGES)}
 
 
 @dataclass

@@ -1,4 +1,40 @@
-## 2026-12-28: warm-ups start with the tournament command (on the branch, no pull request yet)
+## 2026-12-28: Top 8 Double Chance Playoffs, and one file with all tournament info (on the branch, no pull request yet)
+
+**The user asked** for the playoff format `top8_double_chance` for CMU Season 7 (JSON with 9 matches, higher seed at home, neutral final, no reseeding) and for a file with everything about the tournament, to make an opening video from it.
+
+**Completed**
+- `services/double_chance.py` (new): the nine matches, who goes where, who is at home, the drawing order. `services/knockout_service.py` builds the bracket and puts each winner and loser on their exact side; taking a result back also reopens home, pitch and stadium.
+- The higher seed's own pitch and stadium: `home_ground.py`, `league_schedule_service.py`, `tournament_match_settings.py`, `tournament_stadiums.py`, `tournament_controlled_sim.py`. The playoff lists on the website are for the final only.
+- Labels, race, elimination news, guide and pictures know the format: `qualification.py`, `qualification_race.py`, `tournament_dynamics.py`, `statstour_advanced.py`, `stats_hub/owner_news.py`, `stats_hub/views.py`, `s7/playoffs.py`, `bracket_image.py`, `lp_tournament_service.py`, `tournament_webapp.py`, `match_reminder_service.py`, `cl_tournament_view.py`.
+- Website: Knockout type, the create form and the records filter (`admin.py`, three templates).
+- `services/tournament_info.py` (new) and the menu entry *Download all info* (`/tournaments/<id>/info.json`): teams, owners' names, captains, players with auction prices, coaches, stadiums, pitches, club money, matches, past winners, and what is still missing. No Telegram ids.
+- Docs: `docs/match-days.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_double_chance` 9 (new, with a full 15-team season: 210 league matches and 9 playoffs), `test_tournament_info` 3 (new), `test_match_days_website` 11 (1 new), `test_knockout` 6, `test_bracket_image` 5, `test_home_ground` 33, `test_match_days` 39, `test_match_days_stages` 2, `test_s7_graphics` 62, `test_tournament_rounds_and_sim` 58, `test_stats_platform` 61, `test_stats_hub` 18, `test_stats_club` 21, `test_stats_bot` 16, `test_stats_two_bots` 18, `test_stats_after_match` 21, `test_tournament_intelligence` 20, `test_league_seasons` 31, `test_qualification` 6, `test_qualification_race` 11, `test_qualification_race_rich` 4, `test_qualification_forecast` 12, `test_qualification_history` 1, `test_tournament_stadiums` 8, `test_league_records` 50, `test_club_coaches` 69, `test_club_coaches_hq` 26, `test_dynamics_*` and `test_tournament_dynamics_core`, `test_t20_championship` 34, `test_warmups` 26, `test_pitch_draft` 28, `test_lp_tournament` 72, `test_league_schedule` 6, `test_cross_group_schedule` 7, `test_tournament_team_schedule` 26. The bracket pictures were looked at empty, half played and finished.
+
+**Known bugs**: older failures only, all on the list from before: `test_webapp_tournament` 1, `test_tournament_studio` 2, `test_admin_fixture_delete_and_reset` 1, `test_league_seasons_command` 4.
+
+**Pending**: merge (together with the small warm-up fix below) and deploy: main bot with the website, then Stats HQ. The admin then chooses the playoff type. The opening film (40 s) and the countdown (15 s), 1080x1920, are not part of the repo.
+
+The first version of both films was made without live data and sent to the user (a scratch job, nothing of it is in the repo).
+
+**Exact next step**: ask the user whether to open the pull request and merge. When the info file from the live website comes, put real stadiums, captains and coaches into the films.
+
+## 2026-12-28: full warm-ups played against a stand-in for Telegram; one fix (on the branch, no pull request yet)
+
+**Completed**
+- The real `bot.main()` with all its guards was run against a local stand-in for the Telegram API, and two scripted owners played warm-ups from `/<command> warmup` to the result: once with the elevens picked by hand, twice with saved team sheets. Results were stored on the warm-up. A comparison of every table before and after showed no change in points, player stats, coins, injuries or club money.
+- Found and fixed in `handlers/warmups.py` (`_between`): in a tournament without the owner lock, two owners whose own match was played were offered the matches of other teams. Now they are told that none is left.
+
+**Test results** (`python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_warmups` 26 passed (the new one fails without the fix), `test_button_access` 32 passed, `test_challenge_league_commands` 70 passed and 1 older failure.
+
+**Known bugs**: none new. The stand-in accepts any text and picture, so it does not show how Telegram draws them.
+
+**Pending**: merge and deploy of the main bot. The stand-in is not in the repo (it was a scratch script).
+
+**Exact next step**: ask the user whether to merge this fix, and whether to keep the stand-in in the repo as a test tool.
+
+## 2026-12-28: warm-ups start with the tournament command (pull request #722, merged into `main` as `20889d7`)
 
 **The user reported**: "This button is not for you. Please use your own command" on a warm-up button, and asked to start warm-ups like tournament matches, with `warmup` added to the command.
 
@@ -13,9 +49,9 @@
 
 **Known bugs**: `test_challenge_league_commands` 1 and `test_bot_menu_commands` 1, both on the list of older failures.
 
-**Pending**: merge and deploy of the main bot (Stats HQ only for a changed sentence).
+**Pending**: deploy of the main bot (Stats HQ only for a changed sentence).
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: a channel for the tournament's pictures and news (pull request #721, merged into `main` as `4031115`)
 

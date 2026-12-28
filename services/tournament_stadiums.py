@@ -125,8 +125,11 @@ def venue_for(fx, tour, homes, rng=None):
     else a ground from the tournament's list (a neutral venue for knockouts),
     else None (the old random venue)."""
     rng = rng or random
+    from services.double_chance import HOME_STAGES, waiting
+    if waiting(fx):
+        return None
     names = tour_stadiums(tour)
-    league = (fx.stage or "league") in ("league", "group")
+    league = (fx.stage or "league") in ("league", "group", *HOME_STAGES)       # played at somebody's home
     if not league:
         from services.tournament_match_settings import playoff_settings
         playoff_names = playoff_settings(tour).get('stadiums', [])

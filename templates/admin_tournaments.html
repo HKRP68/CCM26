@@ -152,6 +152,7 @@
             ('league_semis_final','League + Semis + Final','ranking-star','rr3',4),
             ('double_league_semis','Double League + Playoffs','ranking-star','drr3',4),
             ('ipl_style','IPL-Style Playoffs','crown','ipl',4),
+            ('double_league_top8','Double League + Top 8 Double Chance','crown','drrtop8',8),
             ('groups_knockout','Groups + Knockout','layer-group','groups',4)
           ] %}
           {% for id, name, icon, ct, mint in fmts %}
@@ -178,6 +179,7 @@
               <option value="">No playoffs</option>
               <option value="top4_sf">Top 4 → Semifinals → Final</option>
               <option value="ipl_playoffs">Top 4 → IPL Playoffs</option>
+              <option value="top8_double_chance">Top 8 → Double Chance Playoffs</option>
               <option value="top_n">Top N → Seeded elimination</option>
             </select></div>
             <div><label>Qualifiers (Top N)</label><input type="number" name="playoff_qualifiers" value="4" min="2"></div>
@@ -310,6 +312,7 @@
           case 'rr3': return rr + 3;
           case 'drr3': return rr * 2 + 3;
           case 'ipl': return rr * 2 + 4;
+          case 'drrtop8': return rr * 2 + 9;
           case 'series': return parseInt(document.getElementById('seriesMatches').value || 3, 10);
           case 'groups': return null;
           default: return null;

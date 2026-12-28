@@ -33,6 +33,8 @@ from services import tournament_service
 from services.tournament_service import KIND_LETSPLAY
 from utils.message_chunks import expandable_quotes
 
+from services import double_chance
+
 logger = logging.getLogger(__name__)
 
 # A Lets Play match is always a 20-over contest (see handlers/letsplay.py), so a
@@ -596,6 +598,7 @@ _STAGE_LABEL = {
     "qualifier1": "Qualifier 1", "eliminator": "Eliminator",
     "qualifier2": "Qualifier 2", "final": "Final",
     "round_of_16": "Round of 16", "round_of_32": "Round of 32",
+    **double_chance.LABEL,
 }
 
 

@@ -73,10 +73,12 @@ def draw(view):
             continue
         (sx, sy, sc), (tx, ty, tc) = at[source], at[target]
         x1, y1, y2 = sx + wide, sy + 40 + 70, ty + 40 + 33 + 73 * slot
-        half = x1 + gap / 2 + (-8 if loser else 6)
+        low = sy + CARD / 2 > HEAD + room / 2
+        half = x1 + gap / 2 + (-8 if loser or low and 0 < sc < n - 2 else 6)
         if tc - sc > 1:             # over the round it skips
             far = tx - gap / 2
-            _line(image, [(x1, y1), (half, y1), (half, lane), (far, lane), (far, y2), (tx, y2)], lit, loser)
+            over = HEAD + room + 8 if low else lane
+            _line(image, [(x1, y1), (half, y1), (half, over), (far, over), (far, y2), (tx, y2)], lit, loser)
         else:
             _line(image, [(x1, y1), (half, y1), (half, y2), (tx, y2)], lit, loser)
     for column in rounds:
@@ -98,6 +100,7 @@ def draw(view):
 def view_of(session, tour):
     """The drawn values, or None when there is no bracket or it is too large."""
     from models import TournamentTeam
+    from services import double_chance
     from services.bracket_image import STAGE_LABEL, knockout_fixtures
     fixtures = knockout_fixtures(session, tour.id)
     columns = {}
@@ -110,7 +113,7 @@ def view_of(session, tour):
     by_id, rounds, lines, waiting = {fx.id: fx for fx in fixtures}, [], [], {}
     for number in sorted(columns):
         column = []
-        for fx in columns[number]:
+        for fx in double_chance.drawn(columns[number]):
             done, sides = fx.status == "completed", []
             for team, label, runs, wickets in ((fx.team1_id, fx.slot1_label, fx.inn1_runs, fx.inn1_wickets), (fx.team2_id, fx.slot2_label, fx.inn2_runs, fx.inn2_wickets)):
                 sides.append((teams.get(team), B.latin(label, "To be decided"), f"{runs}/{wickets}" if done and runs is not None else "",
@@ -123,8 +126,11 @@ def view_of(session, tour):
         for target, team, lost in ((fx.feeds_winner_to_id, fx.winner_team_id, False), (fx.feeds_loser_to_id, loser, True)):
             if target not in by_id:
                 continue
+            own = double_chance.slot_of(by_id[target].stage, fx.stage, not lost)
             slots = (by_id[target].team1_id, by_id[target].team2_id)
-            if team and team in slots:
+            if own:
+                slot = own - 1
+            elif team and team in slots:
                 slot = slots.index(team)
             else:                   # still open: the next place nobody holds
                 free = [i for i, held in enumerate(slots) if held is None] or [0, 1]

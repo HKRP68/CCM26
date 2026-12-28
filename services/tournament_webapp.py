@@ -18,6 +18,8 @@ from models import Tournament, TournamentMatch, TournamentTeam
 from services import tournament_service
 from services.tournament_service import KIND_CHALLENGE, KIND_LETSPLAY
 
+from services import double_chance
+
 logger = logging.getLogger(__name__)
 
 KIND_LABEL = {KIND_CHALLENGE: "Challenge League", KIND_LETSPLAY: "Let's Play"}
@@ -28,6 +30,7 @@ STAGE_LABEL = {
     "qualifier1": "Qualifier 1", "eliminator": "Eliminator",
     "qualifier2": "Qualifier 2", "final": "Final",
     "round_of_16": "Round of 16", "round_of_32": "Round of 32",
+    **double_chance.LABEL,
 }
 
 STATUS_LABEL = {

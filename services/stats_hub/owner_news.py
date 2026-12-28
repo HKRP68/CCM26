@@ -277,7 +277,7 @@ def fates(session, tour):
     if not inside:
         return out
     waiting = {i for f in games if f.status != "completed" for i in (f.team1_id, f.team2_id) if i}
-    beaten = {i for f in games if f.status == "completed" and f.winner_team_id and f.stage not in ("qualifier1", "final")
+    beaten = {i for f in games if f.status == "completed" and f.winner_team_id and f.stage != "final" and not f.feeds_loser_to_id
               for i in (f.team1_id, f.team2_id) if i and i != f.winner_team_id}
     for team_id, in session.query(TournamentTeam.id).filter_by(tournament_id=tour.id):
         if team_id not in inside:
