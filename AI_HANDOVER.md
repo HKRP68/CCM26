@@ -1,4 +1,4 @@
-## 2026-12-28: warm-up matches (on the branch, no pull request yet)
+## 2026-12-28: warm-up matches (pull request #718, merged into `main` as `4dccf0c`)
 
 **The user asked**: before the tournament "8 warm-up matches (7x2) and one team plays another team. Pure warm-up", so that the new features get tried in real Telegram.
 
@@ -17,9 +17,9 @@
 
 **Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot before the first match, then draws the warm-ups. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request (this entry and the one below).
+**Exact next step**: nothing to build until the user asks.
 
-## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (on the branch, no pull request yet)
+## 2026-12-28: same purse for every club, home and away marks, fixtures seen before they open (pull request #718, merged into `main` as `4dccf0c`)
 
 **The user asked**: in Your club, teams shouldn't start with what the auction left them but all with 50 lakh; the morning day picture should mark home and away teams with symbols; users should see their fixtures although they aren't open. After the trial numbers below the user chose **3 crore** in place of 50 lakh.
 
@@ -39,7 +39,7 @@
 
 **Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot, before the first match so that finished drafts still get the 3 crore. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: My club without drafts that are over (pull request #717, merged into `main` as `69791f8`)
 
