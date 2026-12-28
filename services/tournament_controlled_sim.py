@@ -71,12 +71,12 @@ def fixture_conditions(session, tour, fixture, rng):
     from models import TournamentTeam
     from engine import pitch_registry
     from services import league_schedule_service as scheduler, tournament_stadiums
-    from services.tournament_match_settings import playoff_settings, is_playoff, fixture_period
+    from services.tournament_match_settings import playoff_settings, on_neutral_list, fixture_period
     from services.pitch_report import generate_conditions
 
     if not tour:
         raise ValueError("Tournament not found.")
-    allowed = playoff_settings(tour).get("pitches") if is_playoff(fixture) else None
+    allowed = playoff_settings(tour).get("pitches") if on_neutral_list(fixture) else None
     from services import home_ground
     ground = home_ground.take(session, tour, fixture)
     raw = fixture.pitch_type
@@ -91,7 +91,7 @@ def fixture_conditions(session, tour, fixture, rng):
         pitch = rng.choice(scheduler.FIXTURE_PITCHES)
     homes = {t.id: t.home_stadium for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
     venue = fixture.venue or tournament_stadiums.venue_for(fixture, tour, homes, rng)
-    playoff_venues = playoff_settings(tour).get("stadiums") if is_playoff(fixture) else None
+    playoff_venues = playoff_settings(tour).get("stadiums") if on_neutral_list(fixture) else None
     if playoff_venues and venue not in playoff_venues:
         venue = rng.choice(playoff_venues)
     conditions = generate_conditions(pitch, rng=rng, day_night=fixture_period(session, fixture))

@@ -20,6 +20,8 @@ from models import (Tournament, TournamentGroup, TournamentTeam, TournamentMatch
 from services import league_schedule_service, qualification, tournament_service
 from utils.message_chunks import expandable_quotes
 
+from services import double_chance
+
 logger = logging.getLogger(__name__)
 
 _STATUS_LABEL = {
@@ -37,6 +39,7 @@ _STAGE_LABEL = {
     "qualifier1": "Qualifier 1", "eliminator": "Eliminator",
     "qualifier2": "Qualifier 2", "final": "Final",
     "round_of_16": "Round of 16", "round_of_32": "Round of 32",
+    **double_chance.LABEL,
 }
 
 # Views the hub card can switch between, in tab order. "injuries" is only worth

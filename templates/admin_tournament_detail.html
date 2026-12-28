@@ -1109,6 +1109,7 @@
             <option value="top4_sf" {{ 'selected' if t.knockout_type == 'top4_sf' else '' }}>Top 4 → Semifinals → Final</option>
             <option value="top_n" {{ 'selected' if t.knockout_type == 'top_n' else '' }}>Top N → Seeded elimination (with byes)</option>
             <option value="ipl_playoffs" {{ 'selected' if t.knockout_type == 'ipl_playoffs' else '' }}>IPL Playoffs (Q1 / Eliminator / Q2 / Final)</option>
+            <option value="top8_double_chance" {{ 'selected' if t.knockout_type == 'top8_double_chance' else '' }}>Top 8 Double Chance (top 4 may lose once, 9 matches)</option>
             {% if t.league_format != 'cross_group_rr' %}
             <option value="groups_top2_sf" {{ 'selected' if t.knockout_type == 'groups_top2_sf' else '' }}>Groups: Top 2 each → Semifinals → Final</option>
             <option value="groups_top4_qf" {{ 'selected' if t.knockout_type == 'groups_top4_qf' else '' }}>Groups: Top 4 each → Quarters → Semis → Final</option>
@@ -1224,7 +1225,7 @@
 <section class="studio-panel" data-studio-panel id="venues">
 <section class="section-card">
   <h2>Playoff pitches and stadiums</h2>
-  <p>Choose these before the tournament. Playoffs always take place at night. Empty selections use the tournament defaults.</p>
+  <p>Choose these before the tournament. Playoffs always take place at night. Empty selections use the tournament defaults.{% if t.knockout_type == 'top8_double_chance' %} <b>In the Top 8 Double Chance Playoffs these are for the final only</b>: before it, the team that finished higher plays on its own pitch and in its own stadium.{% endif %}</p>
   <form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="save_playoff_conditions">

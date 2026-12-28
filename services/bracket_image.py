@@ -13,6 +13,8 @@ Drawn with PIL in the bot's dark-navy card palette (``services.xi_image``).
 import io
 import logging
 
+from services import double_chance
+
 logger = logging.getLogger(__name__)
 
 STAGE_LABEL = {
@@ -20,6 +22,7 @@ STAGE_LABEL = {
     "quarterfinal": "Quarter-final", "semifinal": "Semi-final",
     "qualifier1": "Qualifier 1", "eliminator": "Eliminator",
     "qualifier2": "Qualifier 2", "final": "Final",
+    **double_chance.LABEL,
 }
 
 BOX_W, BOX_H = 330, 104
@@ -75,7 +78,7 @@ def render(session, tour):
     columns = {}
     for fx in fixtures:
         columns.setdefault(int(fx.round_no or 1), []).append(fx)
-    rounds = [columns[k] for k in sorted(columns)]
+    rounds = [double_chance.drawn(columns[k]) for k in sorted(columns)]
     final = next((fx for fx in reversed(fixtures) if fx.stage == "final"), None)
     champion = (names.get(final.winner_team_id)
                 if final is not None and final.status == "completed"
@@ -125,7 +128,10 @@ def render(session, tour):
             if loser and fx.winner_team_id:
                 team = fx.team2_id if fx.winner_team_id == fx.team1_id else fx.team1_id
             tfx = next(t for t in fixtures if t.id == target)
-            if team and team == tfx.team1_id:
+            own = double_chance.slot_of(tfx.stage, fx.stage, not loser)
+            if own:
+                slot = own - 1
+            elif team and team == tfx.team1_id:
                 slot = 0
             elif team and team == tfx.team2_id:
                 slot = 1
@@ -143,7 +149,8 @@ def render(session, tour):
             gap1 = x1 + COL_GAP // 2
             if col_of[target] - col_of[fx.id] > 1:
                 gap2 = tx - COL_GAP // 2
-                pts = [(x1, y1), (gap1, y1), (gap1, top_lane), (gap2, top_lane),
+                lane = height - 12 if sy + half > HEADER_H + SIDE + col_h / 2 and len(rounds[col_of[fx.id]]) > 2 else top_lane
+                pts = [(x1, y1), (gap1, y1), (gap1, lane), (gap2, lane),
                        (gap2, y2), (tx, y2)]
             else:
                 pts = [(x1, y1), (gap1, y1), (gap1, y2), (tx, y2)]

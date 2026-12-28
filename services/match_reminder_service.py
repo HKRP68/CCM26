@@ -47,6 +47,8 @@ from models import (
 )
 from services import tournament_service
 
+from services import double_chance
+
 logger = logging.getLogger(__name__)
 
 # How long a fixture is left alone after being reminded about. Long enough that
@@ -63,6 +65,7 @@ _STAGE_LABEL = {
     "qualifier1": "Qualifier 1", "eliminator": "Eliminator",
     "qualifier2": "Qualifier 2", "final": "final",
     "round_of_16": "Round of 16", "round_of_32": "Round of 32",
+    **double_chance.LABEL,
 }
 
 

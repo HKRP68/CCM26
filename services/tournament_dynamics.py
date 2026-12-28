@@ -36,6 +36,7 @@ import logging
 import math
 from datetime import datetime
 
+from services import double_chance
 from services.tournament_dynamics_config import get_config, match_power, DEFAULTS
 
 logger = logging.getLogger(__name__)
@@ -1399,6 +1400,9 @@ def recompute_club(session, club_key):
     cp.updated_at = datetime.utcnow()
 
 
+_PLAYOFFS = {"qualifier1", "qualifier2", "eliminator", "semifinal", "quarterfinal", *double_chance.HOME_STAGES}
+
+
 def _rep_delta(rt, f, rc, *, whole_stage=False):
     """``whole_stage``: a playoff, final or title counts in full, on top of the
     limit for one match. Older rows had everything squeezed under that limit."""
@@ -1415,7 +1419,7 @@ def _rep_delta(rt, f, rc, *, whole_stage=False):
         extra = rc["runner_up"]
     elif stage == "final":
         extra = rc["final"]
-    elif stage in ("qualifier1", "qualifier2", "eliminator", "semifinal", "quarterfinal"):
+    elif stage in _PLAYOFFS:
         extra = rc["playoff"]
     limit = rc["max_delta_per_match"]
     base = _clamp(base, -limit, limit) + extra if whole_stage else _clamp(base + extra, -limit, limit)
@@ -1441,7 +1445,7 @@ def _fan_points(rt, f, win_run, loss_run, fc):
         pts += fc["title_pts"]
     elif f.get("runner_up") or f.get("stage") == "final":
         pts += fc["final_pts"]
-    elif f.get("stage") in ("qualifier1", "qualifier2", "eliminator", "semifinal", "quarterfinal"):
+    elif f.get("stage") in _PLAYOFFS:
         pts += fc["playoff_pts"]
     if rt in ("loss", "forfeit_loss") and loss_run >= fc["decay_after_losses"]:
         pts += fc["decay_pts"]
