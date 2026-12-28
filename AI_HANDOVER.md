@@ -1,4 +1,4 @@
-## 2026-12-28: a channel for the tournament's pictures and news (on the branch, no pull request yet)
+## 2026-12-28: a channel for the tournament's pictures and news (pull request #721, merged into `main` as `4031115`)
 
 **The user reported** the note "No tournament group is set. The daily pictures have nowhere to go" and said "It should be channel". Until now only `/tsetchat` inside a group could set the place, and a bot gets no commands in a channel.
 
@@ -13,9 +13,9 @@
 
 **Known bugs**: `test_bot_menu_commands` 1, the older one. Never tried with a real channel.
 
-**Pending**: merge, then deploy the main bot with the website first (it adds the column), then Stats HQ and the Draft-auction bot. The user adds the bots to the channel as admins and types its name.
+**Pending**: deploy the main bot with the website first (it adds the column), then Stats HQ and the Draft-auction bot. The user adds the bots to the channel as admins and types its name.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: warm-ups at the top of Match days, and two menu links (pull request #720, merged into `main` as `54a31d4`)
 
