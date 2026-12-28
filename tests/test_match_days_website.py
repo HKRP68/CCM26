@@ -52,6 +52,19 @@ class PageTests(F.FourTeamCase):
         from models import TournamentMatch
         return self.md.fixtures(self.session, self.tour, TournamentMatch.match_day == no)
 
+    def test_the_top_eight_playoffs_are_chosen_and_the_info_file_downloads(self):
+        page = f"/tournaments/{self.tour.id}"
+        self.assertIn("Top 8 Double Chance", self.client.get(page).get_data(as_text=True))
+        self.client.post(page, data=dict(action="save_knockout", knockout_type="top8_double_chance"))
+        self.session.expire_all()
+        self.assertEqual(self.tour.knockout_type, "top8_double_chance")
+        self.assertIn("for the final only", self.client.get(page).get_data(as_text=True))
+        r = self.client.get(page + "/info.json")
+        self.assertIn("attachment", r.headers["Content-Disposition"])
+        self.assertEqual(len(r.get_json()["teams"]), 8)
+        self.assertEqual(r.get_json()["tournament"]["teams_in_playoffs"], 8)
+        self.assertEqual(self.admin.app.test_client().get(page + "/info.json").status_code, 302)      # only for admins
+
     def test_the_channel_for_the_pictures(self):
         self.tour.announce_chat_id = None
         self.session.commit()

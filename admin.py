@@ -20319,6 +20319,23 @@ def _match_day_action(db, t, action):
     raise ValueError("Unknown action.")
 
 
+@app.route("/tournaments/<int:tournament_id>/info.json")
+@login_required
+def admin_tournament_info(tournament_id):
+    """Teams, players, coaches, stadiums, pitches and matches in one file to download."""
+    from services import tournament_info
+    db = get_session()
+    try:
+        t = _get_tournament_or_404(db, tournament_id)
+        if not t:
+            return redirect(url_for("admin_tournaments_list"))
+        text = json.dumps(tournament_info.collect(db, t), ensure_ascii=False, indent=1, default=str)
+        name = re.sub(r"[^a-z0-9]+", "-", (t.name or "").lower()).strip("-") or "tournament"
+        return Response(text, mimetype="application/json", headers={"Content-Disposition": f"attachment; filename={name}-info.json", "Cache-Control": "no-store"})
+    finally:
+        db.close()
+
+
 @app.route("/tournaments/<int:tournament_id>/match-days", methods=["GET", "POST"])
 @login_required
 def admin_tournament_match_days(tournament_id):

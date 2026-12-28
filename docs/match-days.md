@@ -66,4 +66,30 @@ matches early. For the same reason, update the bot before turning match days on.
 
 **Pausing** a tournament does not stop its calendar. Use *Move all days*.
 
+## Top 8 Double Chance Playoffs
+
+Tournament → *Stages & playoffs* → Knockout type → **Top 8 Double Chance**. It can be
+changed until the bracket exists. The nine matches make themselves after the last
+league match, and every result fills the next one.
+
+| Match | Teams | Winner | Loser |
+|---|---|---|---|
+| Qualifier 1 | 1st v 4th | Semifinal 1 | Knockout 1 |
+| Qualifier 2 | 2nd v 3rd | Semifinal 2 | Knockout 2 |
+| Eliminator 1 | 5th v 8th | Knockout 1 | out |
+| Eliminator 2 | 6th v 7th | Knockout 2 | out |
+| Knockout 1 | loser Q1 v winner E1 | Semifinal 2 | out |
+| Knockout 2 | loser Q2 v winner E2 | Semifinal 1 | out |
+| Semifinals, Final | | | |
+
+The team that finished higher in the league is at home, on its own pitch and in its
+own stadium. The final is neutral: it takes its pitch and stadium from *Playoff
+venues*. With 15 teams playing each other twice: 210 league matches (28 a team, 14 at
+home) and 9 playoffs. With one playoff match a day they take 9 days, with two a day 5.
+
+*Download all info* in the tournament's menu gives one JSON file with every team,
+player, coach, stadium, pitch and match (`services/tournament_info.py`).
+
+Code of the playoffs: `services/double_chance.py`.
+
 Code: `services/match_days.py`, `services/match_day_card.py`, `services/warmups.py`, `handlers/warmups.py`.
