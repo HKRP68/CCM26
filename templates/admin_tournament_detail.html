@@ -775,6 +775,8 @@
     <br><button class="btn" type="submit">Save purses</button>
   </form>
   <details style="margin-top:1.2rem"><summary>All {{ club_coaches.coaches | length }} coaches: change, add or remove</summary>
+    <p>Add the extra men and women coaches to this tournament. Existing contracts, prices and draft progress stay as they are.</p>
+    {% call coach_form('extra_coaches') %}<button class="btn" type="submit">Add extra coaches</button>{% endcall %}
     <p>Prices are in lakh (100 lakh is 1 crore). A coach who has been signed can't be changed.</p>
     <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Stars</th><th>Price</th><th>Fee, home match</th><th></th></tr></thead><tbody>
     {% macro fields(form, c=None) %}<td><input name="name" form="{{ form }}" maxlength="80" style="min-width:12em" value="{{ c.name if c else '' }}" aria-label="Name" required></td>

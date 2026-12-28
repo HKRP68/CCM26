@@ -82,12 +82,85 @@ def test_the_figures_the_league_was_promised():
     assert club.gate["crowd"] == 25_000 and club.gate["income"] == 25 * LAKH            # 25,000 fans at 100
     assert club.purse == 10 * CR - 4 * CR + 25 * LAKH + C.TV - 21 * LAKH
     assert [b["what"] for b in club.book] == ["sign", "tickets", "tv", "fee"] and club.book[-1]["purse"] == club.purse
-    assert len({n for by in C.NAMES.values() for s in by for n in s.split(", ")}) == 81 and len(", ".join(C.NAMES["head"]).split(", ")) == 20
+    assert len({n for by in C.NAMES.values() for s in by for n in s.split(", ")}) == 110 and len(", ".join(C.NAMES["head"]).split(", ")) == 22
 
 
 def test_away_there_is_only_tv_money_and_an_abandoned_match_brings_nothing():
     club = C.fold(CR, [signing(coach(1, price=0)), game(1, home=False), game(2, counts=False)])
     assert club.purse == CR + C.TV and club.gate is None and club.games[2]["mood"] == 0
+
+
+def test_extra_coaches_have_the_requested_roles_and_terms(clubs):
+    expected = {
+        "Amol Muzumdar": ("bat", 3, 200, 10),
+        "Umar Gul": ("pace", 2, 100, 7),
+        "Saeed Ajmal": ("spin", 3, 200, 10),
+        "Carl Crowe": ("spin", 3, 200, 10),
+        "Peter Such": ("spin", 2, 100, 7),
+        "Richard Dawson": ("spin", 1, 50, 4),
+        "Paul Collingwood": ("field", 3, 200, 10),
+        "Nic Pothas": ("field", 2, 100, 7),
+        "Grant Bradburn": ("field", 2, 100, 7),
+        "Shane McDermott": ("field", 2, 100, 7),
+        "David Young": ("mental", 3, 200, 10),
+        "Tom Dawson-Squibb": ("mental", 2, 100, 7),
+        "Mugdha Bavare": ("mental", 2, 100, 7),
+        "Rebecca Symes": ("mental", 2, 100, 7),
+        "William Winstone": ("mental", 1, 50, 4),
+        "Joce Brooks": ("mental", 1, 50, 4),
+        "Bill Filby": ("mental", 1, 50, 4),
+        "Tom Cross": ("mental", 1, 50, 4),
+        "Sion Thomas": ("mental", 1, 50, 4),
+        "Charlotte Edwards": ("head", 3, 400, 21),
+        "Lisa Keightley": ("head", 3, 400, 21),
+        "Devieka Palshikaar": ("bat", 3, 200, 10),
+        "Anju Jain": ("bat", 2, 100, 7),
+        "Jhulan Goswami": ("pace", 3, 200, 10),
+        "Catherine Dalton": ("pace", 2, 100, 7),
+        "Kristen Beams": ("spin", 3, 200, 10),
+        "Alex Hartley": ("spin", 2, 100, 7),
+        "Sarah Taylor": ("field", 3, 200, 10),
+        "Lydia Greenway": ("field", 3, 200, 10),
+    }
+    coaches = list(clubs.now().coaches.values())
+    assert len(coaches) == len({c.name for c in coaches}) == 110
+    assert {kind: sum(c.kind == kind for c in coaches) for kind in C.KINDS} == dict(head=22, bat=18, pace=18, spin=18, field=18, mental=16)
+    for name, (kind, stars, price, fee) in expected.items():
+        row = clubs.coach(name)
+        assert (row.kind, row.stars, row.price, row.fee) == (kind, stars, price * LAKH, fee * LAKH)
+
+
+def test_extra_coaches_can_be_added_once_without_changing_a_live_draft(clubs):
+    db, tour = clubs.db, clubs.tour
+    extras = [n for groups in C.EXTRA_NAMES.values() for names in groups for n in names.split(", ") if n]
+    db.query(TournamentCoach).filter(TournamentCoach.tournament_id == tour.id, TournamentCoach.name.in_(extras + ["John Davison"])).delete(synchronize_session=False)
+    db.add_all([
+        TournamentCoach(tournament_id=tour.id, name="  jhulan GOSWAMI  ", kind="pace", stars=1, price=55 * LAKH, fee=3 * LAKH),
+        TournamentCoach(tournament_id=tour.id, name="Local Coach", kind="bat", stars=1, price=LAKH, fee=LAKH),
+    ])
+    db.commit()
+    C.save_coach(tour, clubs.coach("Tom Moody").id, name="Tom Moody", kind="head", stars=2, price=7 * LAKH, fee=LAKH)
+    clubs.start()
+    C.pick(tour, C.on_turn(clubs.now()), clubs.coach("Tom Moody").id)
+    before = clubs.now()
+    terms = {c.id: tuple(c) for c in before.coaches.values()}
+    progress = lambda w: (w.draft.status, w.draft.turn, w.draft.ends_at, w.draft.bid_json, w.order, w.log, w.hired,
+                          [tuple(d) for d in w.deals], {i: (c.purse, [vars(s) for s in c.staff]) for i, c in w.clubs.items()})
+    assert C.from_website(db, tour, dict(do="extra_coaches")) == "Added 28 extra coaches."
+    after = clubs.now()
+    assert progress(after) == progress(before) and after.draft.rev == before.draft.rev + 1
+    assert all(tuple(after.coaches[i]) == values for i, values in terms.items())
+    assert len(after.coaches) == 110
+    assert len([c for c in after.coaches.values() if " ".join(c.name.casefold().split()) == "jhulan goswami"]) == 1
+    assert not any(c.name == "John Davison" for c in after.coaches.values())
+    assert C.from_website(db, tour, dict(do="extra_coaches")) == "The extra coaches are in the list already."
+    assert clubs.now().draft.rev == after.draft.rev and len(clubs.now().coaches) == 110
+
+
+def test_extra_coaches_cannot_be_added_when_clubs_are_off(world):
+    with pytest.raises(C.Refused, match="doesn't use club purses"):
+        C.add_extra_coaches(world.tour)
+    assert world.db.query(TournamentCoach).filter_by(tournament_id=world.tour.id).count() == 0
 
 
 def test_winning_fills_the_ground_and_a_high_price_empties_it():
@@ -557,6 +630,24 @@ def next_season(clubs):
     return clubs
 
 
+def test_a_returning_season_gains_extra_coaches_without_restoring_removed_defaults(next_season):
+    s = next_season
+    s.draft("Stephen Fleming")
+    for name in ("Charlotte Edwards", "Jhulan Goswami", "Mugdha Bavare", "John Davison"):
+        C.remove_coach(s.tour, s.coach(name).id)
+    C.save_coach(s.tour, s.coach("Kristen Beams").id, name="Kristen Beams", kind="spin", stars=2, price=75 * LAKH, fee=6 * LAKH)
+    tour, (team,) = s.go("Alpha")
+    assert C.open_for(s.db, tour) == (1, 0)
+    s.db.commit()
+    w = s.then()
+    coaches = {c.name: c for c in w.coaches.values()}
+    assert len(coaches) == 109 and "John Davison" not in coaches
+    assert {"Charlotte Edwards", "Jhulan Goswami", "Mugdha Bavare"} <= coaches.keys()
+    assert (coaches["Kristen Beams"].stars, coaches["Kristen Beams"].price, coaches["Kristen Beams"].fee) == (2, 75 * LAKH, 6 * LAKH)
+    assert [c.name for c in w.clubs[team.id].staff] == ["Stephen Fleming"]
+    assert len(s.now().coaches) == 106
+
+
 def test_coaches_and_sponsors_stay_with_their_club(next_season):
     s = next_season
     s.draft("Stephen Fleming", "Michael Hussey")
@@ -577,7 +668,7 @@ def test_coaches_and_sponsors_stay_with_their_club(next_season):
     assert club.purse == club.opening == 12 * CR and club.book == [] and not club.marks and w.draft.seconds == 45     # money starts again
     assert not w.clubs[new.id].staff and w.clubs[new.id].sponsor is None
     free = {c.name: c for c in C.free(w)}
-    assert "Ashish Nehra" in free and "Stephen Fleming" not in free and free["Lasith Malinga"].price == 7 * LAKH and len(w.coaches) == 81
+    assert "Ashish Nehra" in free and "Stephen Fleming" not in free and free["Lasith Malinga"].price == 7 * LAKH and len(w.coaches) == 110
     C.start(tour, random.Random(1))
     kinds = {c.kind for c in C.options(s.then(), alpha.id)}
     assert kinds == {"pace", "spin", "field", "mental"}                                 # only the free places
@@ -660,7 +751,7 @@ def test_an_admin_can_start_without_last_season(next_season):
     C.from_website(s.db, tour, {"do": "on", "fresh": "1"})
     s.db.commit()
     w = s.then()
-    assert not w.hired and not w.deals and len(w.coaches) == 81 and (w.draft.grant, w.draft.seconds) == (C.GRANT, C.SECONDS) == (10 * CR, 90)     # as the website says
+    assert not w.hired and not w.deals and len(w.coaches) == 110 and (w.draft.grant, w.draft.seconds) == (C.GRANT, C.SECONDS) == (10 * CR, 90)     # as the website says
 
 
 def test_a_sponsor_can_not_be_changed_while_the_first_match_is_on(next_season):
