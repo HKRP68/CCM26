@@ -73,9 +73,11 @@ NAMES = {
     "mental": ("Steve Bull, Mark Bawden", "Jeremy Snape, Rudi Webster, Sandy Gordon", "Paddy Upton, Mike Horn"),
 }
 WISHES = 30
-LATE = timedelta(seconds=60)    # a pick the bot slept through starts again
+LATE = timedelta(seconds=60)    # a pick the bot slept through for this long, or a tenth of its time, starts again
 COUNTER, STEP, COUNTERS = 20, 25 * LAKH, 2      # seconds to offer more, how much more at least, and for how many picks of others in a draft
-QUICK = 20                      # seconds for a club that let its last pick run out
+QUICK = 20                      # seconds for a club that let its last pick run out, or a fifth of a pick when that is more
+DAY = 86400                     # the longest pick, in seconds
+IST = timedelta(hours=5, minutes=30)
 UNPAID, LEFT = -5.0, -8.0       # morale
 
 
@@ -282,6 +284,49 @@ def options(w, team_id):
     can = [c for c in free(w) if c.kind not in have and c.price <= club.purse]
     heads = [c for c in can if c.kind == "head"]
     return heads or can
+
+
+def span(seconds):
+    """"90 seconds", "15 minutes", "2 hours", "1 hour 30 min", "3.8 days"."""
+    s = max(0, round(seconds))
+    if s < 120:
+        return f"{s} seconds"
+    if s < 3600 and (s % 60 == 0 or s >= 600):
+        return f"{round(s / 60)} minutes"
+    if s < 3600:
+        return f"{s // 60} min {s % 60} sec"
+    if s >= 2 * DAY:
+        return f"{round(s / DAY, 1):g} days"
+    hours, minutes = divmod(round(s / 60), 60)
+    return f"{hours} hour{'' if hours == 1 else 's'}" + (f" {minutes} min" if minutes else "")
+
+
+def until(ends_at, now=None):
+    """" (until 21:40 IST)" for a time that is half an hour away or more, else nothing."""
+    now = now or datetime.utcnow()
+    if ends_at is None or (ends_at - now).total_seconds() < 1700:
+        return ""
+    end, today = ends_at + IST, now + IST
+    return f" (until {end:%H:%M} IST{'' if end.date() == today.date() else f' on {end.day} {end:%B}'})"
+
+
+def last_call(seconds):
+    """With how many seconds left the owner is told again. Never for a short pick."""
+    return min(seconds // 6, 1800) if seconds >= 1800 else 0
+
+
+def read_time(form, name):
+    """A number with a unit from the website, in seconds. None when it isn't one."""
+    try:
+        value, unit = float(form.get(name)), int(form.get(name + "_unit") or 1)
+        return round(value * unit) if unit in (1, 60, 3600) and 0 <= value <= DAY else None
+    except (TypeError, ValueError):
+        return None
+
+
+def in_units(seconds):
+    """``(number, unit)`` as the website shows a time: whole hours, whole minutes, or seconds."""
+    return next(((seconds // unit, unit) for unit in (3600, 60) if seconds >= unit and seconds % unit == 0), (seconds, 1))
 
 
 def contested(w, coach):
@@ -546,16 +591,23 @@ def stayed_words(stayed):
     return f"Clubs kept {' and '.join(parts)} from last season." if parts else ""
 
 
-def remaining(session, tour):
-    """``{team id: rupees}`` left in the purses of the player auction or draft behind this tournament."""
-    from models import AuctionFranchise, AuctionSeason, LeagueSeason, TournamentTeam
+def auction_of(session, tour):
+    """The id of the player auction or draft behind this tournament, or None."""
+    from models import AuctionSeason, LeagueSeason
     link = session.query(LeagueSeason.auction_season_id).filter(LeagueSeason.tournament_id == tour.id, LeagueSeason.auction_season_id.isnot(None)).first()
     if link is None and tour.league_id:
         link = session.query(AuctionSeason.id).filter_by(league_id=tour.league_id).order_by(AuctionSeason.id.desc()).first()
-    if link is None:
+    return link[0] if link else None
+
+
+def remaining(session, tour):
+    """``{team id: rupees}`` left in the purses of the player auction or draft behind this tournament."""
+    from models import AuctionFranchise, TournamentTeam
+    season_id = auction_of(session, tour)
+    if season_id is None:
         return {}
     plain = lambda name: " ".join((name or "").casefold().split())
-    rows = session.query(AuctionFranchise).filter_by(season_id=link[0]).all()
+    rows = session.query(AuctionFranchise).filter_by(season_id=season_id).all()
     by_name, by_team = {plain(f.name): f for f in rows}, {f.previous_team_id: f for f in rows if f.previous_team_id}
     out = {}
     for team in session.query(TournamentTeam).filter_by(tournament_id=tour.id):
@@ -575,7 +627,7 @@ def _settle(c, now):
         c.set(turn=turn, status="done", ends_at=None, left=None, bid_json=None, log_json=json.dumps(log))
         return
     before = next((e["w"] for e in reversed(log) if e["t"] == team_id), None)
-    c.set(turn=turn, status="live", ends_at=now + timedelta(seconds=min(QUICK, w.draft.seconds) if before == "time" else w.draft.seconds), left=None, bid_json=None, log_json=json.dumps(log))
+    c.set(turn=turn, status="live", ends_at=now + timedelta(seconds=min(max(QUICK, w.draft.seconds // 5), w.draft.seconds) if before == "time" else w.draft.seconds), left=None, bid_json=None, log_json=json.dumps(log))
 
 
 def _after(c, what, now, coach=None, **more):
@@ -647,8 +699,15 @@ def _sign(c, team_id, coach, *, by=None, turn=None, price=None):
     c.deal(team_id, "sign", coach_id=coach.id, price=price or coach.price, fee=coach.fee, turn=turn, done_by=by)
 
 
+def _is_live(tour):
+    """No bot shows a tournament that isn't activated, so nobody would hear of its draft."""
+    if getattr(tour, "status", None) == "draft":
+        raise Refused("Activate the tournament first. Until then the bots don't show it, and no owner would hear of the draft.")
+
+
 def start(tour, rng=random):
     """The smallest purse picks first; equal ones are drawn by lot."""
+    _is_live(tour)
     from services import tournament_dynamics
     from database import get_session
     session = get_session()
@@ -732,8 +791,9 @@ def tick(tour_id, now=None):
             return True
         if d.status != "live" or d.ends_at is None or d.ends_at > now:
             return False
-        if now - d.ends_at > LATE:
-            c.set(ends_at=now + timedelta(seconds=d.counter_seconds or COUNTER if c.w.bid else d.seconds))
+        full = d.counter_seconds or COUNTER if c.w.bid else d.seconds
+        if now - d.ends_at > max(LATE, timedelta(seconds=full // 10)):
+            c.set(ends_at=now + timedelta(seconds=full))
             return True
         if c.w.bid is not None:
             _award(c, now)
@@ -906,14 +966,33 @@ def close(session, tour):
     session.execute(t.team.update().where(t.team.c.tournament_id == tour.id).values(club_purse=None, coach_wishes_json=None))
 
 
+def _timing(seconds, counter):
+    if seconds is not None and not 20 <= seconds <= DAY:
+        raise Refused("A pick takes between 20 seconds and 24 hours.")
+    if counter is not None and counter != 0 and not 10 <= counter <= DAY:
+        raise Refused("The time to counter is between 10 seconds and 24 hours, or 0 for no counters.")
+
+
+def times(tour, *, seconds=None, counter=None):
+    """The time for a pick, or to counter one, in seconds. It counts from the next pick or offer on."""
+    _timing(seconds, counter)
+    with _Change(tour.id) as c:
+        if c.w.draft.status == "done":
+            raise Refused("The draft is over.")
+        c.set(**{k: v for k, v in dict(seconds=seconds, counter_seconds=counter).items() if v is not None})
+
+
+def longest(w):
+    """At most how many seconds the whole draft takes: every pick and every first counter to the last second."""
+    picks = max(0, len(w.clubs) * ROUNDS - sum(len(c.staff) for c in w.clubs.values() if w.draft.status == "setup"))
+    return picks * w.draft.seconds + min(picks, sum(contested(w, c) for c in free(w))) * w.draft.counter_seconds
+
+
 def settings(tour, *, grant, seconds, purses, counter=None):
     """The grant, the seconds for a pick and to counter one, and what each club had left, in rupees."""
     if not 0 <= grant <= 1000 * CRORE or any(not 0 <= v <= 1000 * CRORE for v in purses.values()):
         raise Refused("A purse is between 0 and 1,000 crore.")
-    if not 20 <= seconds <= 86400:
-        raise Refused("A pick takes between 20 seconds and a day.")
-    if counter is not None and counter != 0 and not 10 <= counter <= 600:
-        raise Refused("The time to counter is between 10 and 600 seconds, or 0 for no counters.")
+    _timing(seconds, counter)
     with _Change(tour.id) as c:
         t = _tables().team
         for team_id, value in purses.items():
@@ -1135,7 +1214,7 @@ def from_website(session, tour, form):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
         return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
     if what == "settings":
-        settings(tour, grant=_amount(form, "grant", CRORE), seconds=_number(form.get("seconds")), counter=_number(form["counter"]) if str(form.get("counter") or "").isdigit() else None,
+        settings(tour, grant=_amount(form, "grant", CRORE), seconds=read_time(form, "seconds") or 0, counter=read_time(form, "counter"),
                  purses={int(key[6:]): _amount(form, key, CRORE) for key in form if key.startswith("purse_") and key[6:].isdigit()})
         return "Purses saved."
     if what == "coach":
@@ -1159,7 +1238,7 @@ def website(session, tour):
         return dict(on=False, before=getattr(last_season(session, tour), "name", None), found=len(remaining(session, tour)), spirit=tournament_dynamics.is_enabled(session, tour.id))
     signed = {d.coach_id for d in w.deals if d.what in ("sign", "keep")}
     up = on_turn(w) if w.draft.status in ("live", "paused") else None
-    return dict(on=True, spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
+    return dict(on=True, spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
                 kept=sum(s.kept for c in w.clubs.values() for s in c.staff), picks=len([e for e in w.log if e["w"] in ("sign", "list", "counter")]))

@@ -127,6 +127,42 @@ not receive every plain command, so `/atrade` or `/dpick` can go unanswered.
 and turns on `/draftroom`. See
 [the pre-draft guide](franchise-draft-preseason.md#draft-room-mini-app).
 
+## Coach draft and pitch draft
+
+The two drafts of a tournament with **Clubs and coaches** or **Home grounds**
+run in this bot. What they are about, prices and purses are in
+[Stats HQ's guide](stats-bot.md#clubs-and-coaches); this is how to run them.
+
+1. Turn on **Clubs and coaches** (and set Pitch to **Home grounds**) on the
+   tournament's page of the website, and check the purses there.
+2. Add this bot to the tournament's Telegram group. That is the group set with
+   `/tsetchat` in the main bot; without one it is the group of the player auction
+   the teams came from. The website warns when there is no group, when the last
+   post didn't reach it, or when this bot isn't running.
+3. Every owner opens this bot in private once and presses **Start**. Then it can
+   tell them when it is their turn.
+4. A Draft Admin sends `/coachdraft` to the bot in private and presses **Start**.
+   When it is over, `/pitchdraft` in the same way.
+
+| Command | What it does |
+| --- | --- |
+| `/coachdraft` · `/pitchdraft` | Whose turn it is, what your club has, and the buttons to pick. In private a Draft Admin also gets Start, Pause, Go on, Take back, End, and the times |
+| `/sign Fleming 5.5` | On your turn: pick a coach at your own price, in crore |
+| `/counter 5` | Offer 5 crore for the coach another club has just picked |
+
+- **Times**: buttons from 60 seconds to 8 hours for a pick, and none to 4 hours
+  to counter. The website takes any time up to 24 hours, in seconds, minutes or
+  hours. A change counts from the next pick on.
+- With a pick of 30 minutes or more, the owner gets a second private message
+  shortly before it ends, and messages also give the time of day, in IST.
+- A long time makes a long draft. 15 clubs make 90 coach picks and 45 pitch
+  picks. The website shows how long the coach draft takes at most.
+- The clock goes on at night. Press **Pause** in the evening and **Go on** in the
+  morning if you don't want that.
+- Both are also buttons in the `/auction` menu. The website can do all of this too.
+- Private messages stop when **messages to owners** are off for the tournament on
+  the website. `/teamnews off` in Stats HQ is about its news, not about these.
+
 ## Private turn alerts
 
 During a live draft this bot messages the owner and co-owners in private:

@@ -61,11 +61,11 @@ def claim(chat_id, message_id, who):
         return None
 
 
-def beat(run, bot_id, username, reads_all):
+def beat(run, bot_id, username, reads_all, app=False):
     """Stats HQ: say that we are running, and drop yesterday's notes."""
     from sqlalchemy.exc import IntegrityError
     notes, now = _notes(), datetime.utcnow()
-    said = dict(value=json.dumps(dict(run=run, id=bot_id, name=username, all=bool(reads_all))), at=now)
+    said = dict(value=json.dumps(dict(run=run, id=bot_id, name=username, all=bool(reads_all), app=bool(app))), at=now)
     with _engine().begin() as db:
         db.execute(notes.delete().where(notes.c.key.like("cmd:%") & (notes.c.at < now - KEEP)))
         known = db.execute(notes.update().where(notes.c.key == ALIVE).values(**said)).rowcount
@@ -85,7 +85,7 @@ def rest(run):
 
 
 def running():
-    """``{id, name, all}`` of Stats HQ while it is running, else None."""
+    """``{id, name, all, app}`` of Stats HQ while it is running, else None. ``app``: a link can open its Mini App."""
     notes = _notes()
     try:
         with _engine().connect() as db:

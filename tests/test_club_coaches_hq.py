@@ -177,7 +177,18 @@ def desk(clubs):  # noqa: F811
         asyncio.run(desk.look(context))
         clubs.db.expire_all()
         return [s for s in bot.sent if s[0] == -1005], [s for s in bot.sent if s[0] != -1005]
-    desk.now, desk.bot, desk.context = look, bot, context
+    def stats():
+        """Stats HQ's part, looked at in the same way."""
+        after = D.ClubDesk(("group",))
+
+        def seen():
+            bot.sent.clear()
+            asyncio.run(after.look(context))
+            clubs.db.expire_all()
+            return [s for s in bot.sent if s[0] == -1005], [s for s in bot.sent if s[0] != -1005]
+        seen.desk = after
+        return seen
+    desk.now, desk.bot, desk.context, desk.stats = look, bot, context, stats
     return desk
 
 
@@ -206,8 +217,10 @@ def test_the_draft_is_told_step_by_step(clubs, desk):  # noqa: F811
     (post,), _ = desk.now()
     assert "draft is over" in post[1] and post[2]
     C.pick(clubs.tour, clubs.team.id, clubs.coach("Tom Moody").id)
-    (post,), _ = desk.now()
-    assert "Alpha</b> sign <b>Tom Moody" in post[1] and desk.now() == ([], [])
+    assert desk.now() == ([], [])                                                      # what comes after the draft is told by Stats HQ
+    stats = desk.stats()
+    (post,), _ = stats()
+    assert "Alpha</b> sign <b>Tom Moody" in post[1] and "https://t.me/HQBot" in str(post[3]) and stats() == ([], [])
 
 
 def test_the_owner_is_called(clubs, desk):  # noqa: F811
@@ -216,10 +229,14 @@ def test_the_owner_is_called(clubs, desk):  # noqa: F811
     _, private = desk.now()
     assert {p[0] for p in private} >= {clubs.owner} and "it's your turn" in private[0][1] and "Fleming" in str(private[0][3])
     assert desk.now()[1] == []
-    owner_news.choose(clubs.owner, "off")
+    owner_news.choose(clubs.owner, "off")                                               # of Stats HQ's news about the team, not of this
     C.skip(clubs.tour, clubs.team.id)
     until_mine(clubs)
-    assert clubs.owner not in {p[0] for p in desk.now()[1]}
+    assert clubs.owner in {p[0] for p in desk.now()[1]}
+    owner_news.switch_tournament(clubs.tour.id, False)                                  # the website: nothing to the owners of this tournament
+    C.skip(clubs.tour, clubs.team.id)
+    until_mine(clubs)
+    assert desk.now()[1] == []
 
 
 def test_the_clock_runs_without_anyone(clubs, desk):  # noqa: F811
@@ -374,7 +391,8 @@ def test_the_season_ends_with_a_report_and_the_richest_clubs(clubs, desk, web): 
     clubs.draft("Stephen Fleming")
     C.sign_sponsor(clubs.tour, clubs.team.id, "stage", only=clubs.owner)
     game = clubs.play()
-    desk.now()
+    stats = desk.stats()
+    stats()
     assert not any("season report" in s[1] for s in desk.bot.sent)
     game.stage, game.winner_team_id = "final", clubs.team.id
     game.completed_at = datetime.utcnow() - timedelta(minutes=5)
@@ -390,11 +408,11 @@ def test_the_season_ends_with_a_report_and_the_richest_clubs(clubs, desk, web): 
         assert web.client.get(f"{where}/{team}.jpg").data[:3] == b"\xff\xd8\xff"
     assert web.client.get(f"{where}/99999.jpg").status_code == 404
     assert any(p.key.startswith("hq:values:") for p in after_match.due(clubs.db, clubs.tour))
-    desk.reported = None
-    reports = [s for s in desk.now()[1] if "season report" in s[1]]
+    stats.desk.reported = None
+    reports = [s for s in stats()[1] if "season report" in s[1]]
     assert [s[0] for s in reports].count(clubs.owner) == 1 and reports[0][2][:3] == b"\xff\xd8\xff"
-    desk.reported = None
-    assert not [s for s in desk.now()[1] if "season report" in s[1]]                    # once
+    stats.desk.reported = None
+    assert not [s for s in stats()[1] if "season report" in s[1]]                       # once
 
 
 def test_a_new_season_with_coaches_who_stayed(next_season, desk):  # noqa: F811
@@ -488,7 +506,7 @@ def test_countering_by_button_command_and_app(fight, web):  # noqa: F811
     held["tournament"], now = away.id, H._now
     with patch.object(H, "_now", side_effect=lambda t: N(draft=N(status="live")) if t.id == away.id else now(t)):      # its draft is on, and they have no club there
         for told in (command(H.counter, s.rival, "9"), command(H.sign, s.rival, "Moody", "5")):
-            assert told == "This chat is on Other Cup, and you have no club there. Choose your tournament with /tournaments first."
+            assert told == "This chat is on Other Cup, and you have no club there. Send me the command in our private chat instead."
     assert s.now().bid.p == 5 * C.CRORE
     assert "at least 5.25 Cr" in command(H.counter, s.rival, "5") and "/counter 5.25" in command(H.counter, s.rival, "lots")
     assert "no pick to counter" in command(H.counter, 987654321, "6")

@@ -1,11 +1,15 @@
-"""Stats HQ: /coaches, /sign and /counter, and the buttons to pick in the coach draft."""
+"""/coaches in Stats HQ; /sign, /counter and the buttons to pick in the coach draft.
+
+The draft is in the Draft-auction bot, which registers what belongs to it
+(``franchise_club_drafts``). Stats HQ says so to whoever asks for it there.
+"""
 import logging
 
 from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup
-from telegram.ext import CallbackQueryHandler, CommandHandler
+from telegram.ext import CallbackQueryHandler, CommandHandler, filters
 
 from handlers import stats_bot as S
-from services import club_coaches as C
+from services import club_coaches as C, draft_bot
 
 logger = logging.getLogger(__name__)
 #: ``co:<what>:<tournament>:<turn, team, or pick on the table>``. A button of an earlier pick is told so.
@@ -50,6 +54,14 @@ def _staff(club):
     return [[f"{s.name} {C.stars(s.stars)}", C.KINDS[s.kind][0], f"😡 owed {C.money(s.owed)}" if s.owed else C.money(s.fee)] for s in C._sorted(club.staff)]
 
 
+def _to_the_draft(w):
+    """While the draft is on: a button to the bot it is in. When that bot isn't known, the buttons to pick."""
+    if w.draft.status not in ("live", "paused"):
+        return []
+    link = draft_bot.link("coachdraft")
+    return [[Button("Pick in the Draft-auction bot", url=link)]] if link else turn_rows(w)
+
+
 def pay_rows(w, team_id):
     """A button for each angry coach the club can pay now."""
     club = w.clubs[team_id]
@@ -68,7 +80,7 @@ def coaches_card(session, tour, team=None):
     if team is None:
         card.table(["Club", "Coaches", "Purse"], [[c.team.name, f"{len(c.staff)}" + (" 😡" if any(s.owed for s in c.staff) else ""), C.money(c.purse)] for c in sorted(w.clubs.values(), key=lambda c: (-c.purse, c.team.name))])
         card.note = "Every club pays its coaches after each home match. An unpaid coach gets angry, then leaves."
-        return card, turn_rows(w)
+        return card, _to_the_draft(w)
     club = w.clubs[team.id]
     money = [["Purse", C.money(club.purse)], ["Coaches cost a home match", C.money(sum(s.fee for s in club.staff))], ["Ticket", str(club.ticket)], ["Shirt sponsor", club.sponsor["name"] if club.sponsor else "none yet"]]
     if club.gate:
@@ -83,8 +95,8 @@ def coaches_card(session, tour, team=None):
         rows = []
     elif d.status in ("setup", "done"):        # also when it was ended early, with a club still on the clock
         rows = pay_rows(w, team.id)
-    elif up == team.id:
-        rows = turn_rows(w)
+    else:
+        rows = _to_the_draft(w)
     card.note = "In Stats HQ you make your list of coaches for the draft, set the ticket price and see every rupee."
     return card, rows
 
@@ -182,7 +194,7 @@ async def pressed(update, context):
 
 def outcome(w, coach):
     """What a pick did: is he on the table, or signed?"""
-    return f"{coach.name}: other clubs have {w.draft.counter_seconds} seconds to offer more." if w and w.bid and w.bid.c == coach.id else f"{coach.name} signed!"
+    return f"{coach.name}: other clubs have {C.span(w.draft.counter_seconds)} to offer more." if w and w.bid and w.bid.c == coach.id else f"{coach.name} signed!"
 
 
 def _drafting(session, person, held=None):
@@ -197,7 +209,7 @@ def _drafting(session, person, held=None):
     on = [(tour, teams, w) for tour, teams in found.values() if (w := _now(tour)) and w.draft.status == "live"]
     here = [row for row in on if row[0].id == held]
     if on and not here and held and (tour := session.get(Tournament, held)) and (w := _now(tour)) and w.draft.status == "live":
-        raise C.Refused(f"This chat is on {tour.name}, and you have no club there. Choose your tournament with /tournaments first.")
+        raise C.Refused(f"This chat is on {tour.name}, and you have no club there. Send me the command in our private chat instead.")
     return here or on
 
 
@@ -265,8 +277,15 @@ def _now(tour):
         return C.world(db, tour.id)
 
 
+async def moved(update, context):
+    """Stats HQ, in private: the drafts are in the Draft-auction bot. In a group that bot answers itself."""
+    page = "pitchdraft" if (update.effective_message.text or "").lower().startswith("/pitch") else "coachdraft"
+    link = await S._read(lambda session: draft_bot.link(page))
+    await update.effective_message.reply_text(f"The {'pitch' if page == 'pitchdraft' else 'coach'} draft is in the Draft-auction bot. Send /{page} there.",
+                                              reply_markup=InlineKeyboardMarkup([[Button("Open the draft", url=link)]]) if link else None)
+
+
 def register(application):
     application.add_handler(CommandHandler("coaches", coaches))
-    application.add_handler(CommandHandler("counter", counter))
-    application.add_handler(CommandHandler("sign", sign))
-    application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))
+    application.add_handler(CommandHandler(["coachdraft", "pitchdraft", "sign", "counter"], moved, filters=filters.ChatType.PRIVATE))
+    application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))      # "Pay", and the buttons of a draft told before it moved

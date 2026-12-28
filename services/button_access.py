@@ -87,6 +87,10 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     # hands on either genuinely fights the first in the one chat that has to
     # stay readable. Both commands are free and everything behind them is
     # public, so a copy of your own costs one command.)
+    # The coach draft and the pitch draft of a tournament: whoever sent
+    # /coachdraft in the group, it is the club on the clock that picks. Each
+    # press is checked against that club's owners, or for a Draft Admin.
+    "co:", "pd:", "cd:",
     # A retention offer is posted by the ADMIN who ran /aretain, but it is the
     # franchise that has to answer it. handlers/auction.py lets only that
     # franchise's owner and co-owners accept or decline, on every press.

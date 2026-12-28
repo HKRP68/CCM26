@@ -1,3 +1,33 @@
+## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours
+
+**The user asked**: both drafts belong in the Draft-auction bot, easy to find, with a counter there, and the time for a pick in hours.
+
+**Completed**
+- The Draft-auction bot (`franchise_bot.py`) now runs both drafts: the clock, the posts in the group, the private messages, `/coachdraft`, `/pitchdraft`, `/sign`, `/counter`, two buttons in the `/auction` menu, `?start=coachdraft` / `?start=pitchdraft` links. Draft Admins start, pause, go on, take back, end and set the times with buttons in private.
+- Times: 20 seconds to 24 hours for a pick, 0 to 24 hours to counter. The website takes a number and a unit; the bot has presets. A change counts from the next pick on. With a pick of 30 minutes or more the owner gets a second message shortly before the end.
+- Stats HQ keeps what comes after the draft (signings, season reports, `/coaches`) and points to the Draft-auction bot during it. Its Mini App still shows everything and owners can pick there. Buttons of old posts still work.
+- A draft can't start in a tournament that isn't activated: no bot shows it, so nobody would hear of it.
+
+**Modified files**
+- `services/draft_bot.py` (new): the bot notes every minute that it runs; links to it; which group a draft is told in (the tournament's, else the player auction's); the website's warnings.
+- `handlers/franchise_club_drafts.py` (new): the page, the admin's buttons (`cd:` callbacks, checked with `is_draft_admin` on every press), the commands, `start_clock`.
+- `services/club_coaches.py`, `services/pitch_draft.py`: `span`, `until`, `last_call`, `read_time`, `times`, `longest`, `_is_live`.
+- `services/stats_hub/coach_desk.py`: `CoachDesk` is the draft (Draft-auction bot), `ClubDesk` what comes after (Stats HQ). `pitch_desk.py` follows. Posts are claimed in the database under the same keys as before, so an old and a new version running together don't post twice.
+- `stats_bot.py`, `handlers/stats_bot.py`, `handlers/stats_coaches.py`: the draft jobs and commands are gone from Stats HQ, `moved` answers in private.
+- `franchise_bot.py`, `handlers/franchise_bot.py`, `services/franchise_bot_registry.py`, `services/button_access.py`, `services/auction_bot_handoff.py`, `services/stats_hub/shared_commands.py`, `admin.py`, `templates/admin_tournament_detail.html`, `docs/stats-bot.md`, `docs/franchise-bot.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`)
+- New `test_franchise_club_drafts` 15 passed. `test_club_coaches` 53, `test_club_coaches_hq` 25, `test_pitch_draft` 28, `test_stats_bot` 16, `test_dynamics_admin_web` 13, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_auction_bot_handoff` 13 passed, and every other `stats_`, `franchise`, `auction`, `button`, `club_`, `command` test file too, except the ones below.
+
+**Known bugs, not from this work** (the same failures in a `git worktree` of `6522a45`, or in the baseline taken before the edits)
+- `test_franchise_command_migration` 1, `test_auction_focus` 1 (`abestXI` has a capital, so Telegram commands can't match it), `test_bot_menu_commands` 1, `test_challenge_league_commands` 1, `test_franchise_auction` 1 (`gender` in the details), `test_league_seasons_command` 4, `test_stats_fairness` 1.
+
+**Pending**
+- A pull request, when the user says so. Then they deploy the main bot, the website, Stats HQ and the Draft-auction bot.
+- Unanswered: 11 home and 11 away matches for every team in the 1.5 round-robin.
+
+**Exact next step**: if the user says yes to the home and away question, change `services/partial_round_robin.py::build_schedule`; tests are in `tests/test_partial_round_robin_admin.py`.
+
 ## Save Team Management asked to log in again (pull request 711, merged into `main`)
 
 **Completed:** the form "Save Team Management" on the tournament page had no `csrf_token`, so the website refused every save, ended the login and showed the login page. Token added in `templates/admin_tournament_detail.html`. It was the only POST form of all templates without one.

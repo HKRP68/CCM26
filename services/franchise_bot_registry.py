@@ -29,6 +29,10 @@ NATIVE_COMMANDS = (
     (('sampleplayers',), 'Download the example player CSV.'),
     (('importplayers',), 'Import player CSV in the bound auction group.'),
     (('cancel',), 'Cancel an unfinished guided input.'),
+    (('coachdraft',), 'The coach draft of your tournament: whose turn it is, and the buttons to pick. Draft Admins start, pause and time it here.'),
+    (('pitchdraft',), 'The pitch draft of your tournament: whose turn it is, and the buttons to pick. Draft Admins start, pause and time it here.'),
+    (('sign',), 'In the coach draft: pick a coach at your own price, in crore. /sign Fleming 5.5'),
+    (('counter',), 'In the coach draft: offer more for the coach another club picked, in crore. /counter 5'),
     (('commands', 'cmds'), 'Search commands and aliases with /commands retention or /commands trade.'),
 )
 
