@@ -80,6 +80,8 @@ def tick(session, tour, now):
     by_day = match_days.enabled(tour)
     day, start, deadline = window_for(session, tour, now)
     posts = []
+    if match_days.waiting(session, tour, now):
+        match_days.drop_early_duties(session, tour, now)
     # Close only days that were actually opened. No retroactive obligations.
     past = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, status="pending")
             .filter(TournamentStrictDay.deadline_at <= now).with_for_update().all())

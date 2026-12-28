@@ -37,6 +37,10 @@ def _activity(args):
         now = datetime.utcnow()
         day = args[0] if args else daily.window_for(session, tour, now)[0]
         rows = daily.rows_for_day(session, tour, day)
+        from services import match_days
+        waits = None if args else match_days.waiting(session, tour, now)
+        if waits:
+            return f"{escape(tour.name)}: {waits}. Nothing to play before that, and nothing counts as missed."
         if not rows:
             return "No recorded matchday for this date. Late releases open on the next matchday."
         entries = []

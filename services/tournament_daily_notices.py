@@ -16,12 +16,14 @@ from utils.tournament_time import format_ist
 
 def deadline_lines(session, tour, row, now, include_round=True):
     from services.tournament_watch import fmt_left
-    lines = []
+    from services import match_days
+    lines, waits = [], match_days.waiting(session, tour, now)
+    if waits and (row is None or row.deadline_at > now):
+        return [waits] if include_round else []     # nobody can play before the first match day
     if row is not None:
         lines.append(f"Daily deadline: {format_ist(row.deadline_at)} ({fmt_left(row.deadline_at-now)})")
     else:
         lines.append("Daily deadline: no recorded matchday yet.")
-    from services import match_days
     if include_round and match_days.enabled(tour):
         lines.append(match_days.banner(session, tour, now))
     elif include_round:
@@ -71,7 +73,9 @@ def mark(row, stage, now):
 
 
 def snapshot(session, tour, now):
-    from services import tournament_today
+    from services import match_days, tournament_today
+    if match_days.waiting(session, tour, now):
+        return []
     day = daily.window_for(session, tour, now)[0]
     rows = daily.rows_for_day(session, tour, day)
     return [(row, team, tournament_today.load(session, tour, team, None, now))

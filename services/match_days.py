@@ -270,6 +270,7 @@ def restart(session, tour, now=None):
         start += DAY
     _wipe(session, tour)
     sync(session, tour, now, start=start)
+    _duties(session, tour, days(session, tour), now)
     _clock(session, tour, now)
 
 
@@ -285,6 +286,31 @@ def _restamp(session, tour, rows, now):
     _clock(session, tour, now)
 
 
+def waiting(session, tour, now):
+    """"Day 1 opens …" while a calendar waits for its first day, else None."""
+    return banner(session, tour, now) if enabled(tour) and strict_window(session, tour, now) is None else None
+
+
+def drop_early_duties(session, tour, now):
+    """Before the first match day nobody can play, so nobody owes a match.
+
+    Duties from before the calendar was made would count as missed the moment
+    their own day ends. A match that was played keeps its row, and so do real
+    misses from matches played before the calendar.
+    """
+    from services import tournament_strict_days as daily
+    rows = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, decided_at=None)
+            .filter(TournamentStrictDay.status.in_(("pending", "review"))).with_for_update().all())
+    if not rows:
+        return
+    begun = session.query(TournamentMatch.id).filter(
+        TournamentMatch.tournament_id == tour.id, TournamentMatch.status.in_(("live", "completed"))).first() is not None
+    for row in rows:
+        if not begun or row.status == "pending" and daily.decision(session, row, now).status == "pending":
+            session.delete(row)
+    session.flush()
+
+
 def _duties(session, tour, rows, now):
     """Fit the strict obligations still running to the calendar as it is now.
 
@@ -294,6 +320,7 @@ def _duties(session, tour, rows, now):
     """
     window = _window(rows, tour, now)
     if window is None:
+        drop_early_duties(session, tour, now)
         return
     pending = session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, status="pending").with_for_update().all()
     if not pending:

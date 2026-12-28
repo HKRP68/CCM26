@@ -18,10 +18,11 @@ COOLDOWN = 60
 STATUS = {"open":"🟢 Open", "live":"🔴 Live", "played today":"✅ Played today",
           "resolved":"🛡 Resolved", "withdrawn":"— Withdrawn",
           "pending release":"🔒 Locked", "unavailable":"🔒 Unavailable",
+          "day 1":"🔒 Opens on Day 1",
           "completed":"Completed", "awaiting opponents":"Awaiting opponents"}
 DAY_STATUS = {"pending":"🕒 Pending", "completed":"✅ Completed", "bye":"— No obligation",
               "excused":"🛡 Excused", "protected":"🛡 Protected", "review":"⚠️ Review",
-              "missed":"❌ Missed", "not opened":"Not opened"}
+              "missed":"❌ Missed", "not opened":"Not opened", "before":"🗓 Not started yet"}
 
 
 def _base36(n):
@@ -134,13 +135,15 @@ def _render(data, actor, chat_id, page=0):
     title = f"🏏 {data['team']} · DAILY MATCH CENTRE"
     status = DAY_STATUS.get(data["status"], data["status"])
     progress = f"{data['done']}/{data['target']}" if data["target"] else "Not required"
-    lines = [data["tour"], f"{data['day']} · IST", f"{status} · Daily obligation: {progress}"]
+    lines = [data["tour"], f"{data['day']} · IST", status if data["status"] == "before" else f"{status} · Daily obligation: {progress}"]
     lines.extend(data.get("deadline_lines", []))
     if data["deadline"] and not data.get("deadline_lines"):
         lines.append("Daily deadline: "+data["deadline"])
     if not data["active"]:
         lines.append("Tournament is not currently playable.")
-    if data["status"] == "not opened":
+    if data["status"] == "before":
+        lines.append("Nothing to play before that, and nothing counts as missed." + (" Your first matches:" if data["fixtures"] else " You have no match on Day 1."))
+    elif data["status"] == "not opened":
         lines.append("No daily snapshot yet. Newly released fixtures may become tomorrow's obligation.")
     elif data["status"] == "completed":
         lines.append("Today's obligation fulfilled. Additional matches are optional.")
@@ -168,7 +171,7 @@ def _render(data, actor, chat_id, page=0):
             cells.append([R.cell(number), R.cell(f["rival"]), R.cell(label)])
             html.append(f"{escape(number)} · <b>{escape(f['rival'])}</b> · {escape(label)}")
         blocks.append(R.table(cells, bordered=True, compact=True))
-    else:
+    elif data["status"] != "before":
         blocks.append(R.paragraph("No fixtures in today's snapshot."))
         html.append("No fixtures in today's snapshot.")
     tid, team = data["tid"], data["team_id"]

@@ -1,4 +1,22 @@
-## 2026-12-28: the AI finishes the coach draft (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: no daily duty before Day 1 (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+
+**The user reported** (picture of `/cttoday`): a daily deadline tonight and "obligation 0/1", while Day 1 opens on 1 January.
+
+**Cause**: strict mode had written today's duties while rounds were open. Then the match-day calendar was made, which locks every match until Day 1. `match_days._duties` returned early when no day was open, so the duties stayed, and at midnight every team would have gone to the admins' review as missed.
+
+**Completed**
+- `services/match_days.py`: `waiting` (the words "Day 1 opens …" while a calendar waits), `drop_early_duties` (deletes undecided duties before the first day; keeps a duty that was fulfilled, and past reviews once any match of the tournament was live or completed). Called from `_duties`, `restart`, and by the watch through `tournament_strict_days.tick`, so rows already in the live database go too, also when the deploy comes after midnight.
+- Texts before Day 1: `/cttoday` (`services/tournament_today.py`, `handlers/tournament_today.py`: "Not started yet" and the team's Day 1 matches), `/ctschedule`, `/ctactivity`, `services/tournament_daily_notices.py`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_match_days` 37 (3 new; 34 before the change), `test_match_days_stages` 2, `test_match_days_website` 8, `test_tournament_today` 3, `test_tournament_daily_notices` 3, `test_tournament_strict_panel` 4, `test_match_day_stats` 15, `test_league_seasons` 31.
+
+**Known bugs**: none new; the older ones are in the entries below.
+
+**Pending**: a pull request when the user says so, then the user deploys the main bot and the website. Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
+## 2026-12-28: the AI finishes the coach draft (pull request #715, merged into `main` as `8caaa5b`)
 
 **The user asked**: "Coaches draft can we sim to the end. And everyone will get the all type of coaches as their need and according to the purse left (AI draft)."
 
@@ -16,11 +34,11 @@ With 15 clubs and random purses that together are 20% above the cheapest 90 coac
 
 **Known bugs**: none new. A run made after the draft was already over and then taken back isn't told in the group.
 
-**Pending**: one pull request with the captain choice, coach stats and this, when the user says so. Not tried in real Telegram yet.
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge that pull request.
+**Exact next step**: nothing to build until the user asks.
 
-## 2026-12-28: owners name their captain, and coach stats (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+## 2026-12-28: owners name their captain, and coach stats (pull request #715, merged into `main` as `8caaa5b`)
 
 **The user asked**: "Team can name their captain itself. Also have coaches stats too."
 
@@ -38,9 +56,9 @@ With 15 clubs and random purses that together are 20% above the cheapest 90 coac
 **Known bugs**: none new; the older ones are in the entries below.
 **To know**: a franchise has one captain. If it plays two unfinished tournaments with different owners, both can change it.
 
-**Pending**: a pull request when the user says so; the user deploys (this needs only Stats HQ). Not tried in real Telegram yet.
+**Pending**: the user deploys (this needs only Stats HQ). Not tried in real Telegram yet.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: see the entry above.
 
 ## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up (pull request #714, merged into `main` as `7ea93ba`)
 

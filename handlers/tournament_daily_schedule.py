@@ -23,7 +23,8 @@ def _load(args):
         title = f"📅 {tour.name} · DAILY MATCHDAY SCHEDULE"
         lines = [daily.window_for(session, tour, now)[0]+" · IST", *notices.current_deadline_lines(session,tour,now)]
         if not entries:
-            lines.append("No recorded matchday yet.")
+            from services import match_days
+            lines.append("Nothing to play before that, and nothing counts as missed." if match_days.waiting(session, tour, now) else "No recorded matchday yet.")
         blocks = [R.heading(title,size=2), *[R.paragraph(line) for line in lines]]
         html = [f"<b>{escape(title)}</b>", *[escape(line) for line in lines]]
         if entries:

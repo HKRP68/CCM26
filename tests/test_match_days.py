@@ -460,6 +460,77 @@ class StrictTests(Base):
         self.assertEqual(text.count("· must play"), 2)
         self.assertIn("every match its target counts", D._load([f"#{self.tour.id}"])[1])
 
+    def early_duties(self):
+        """Strict mode ran on open rounds today; then the admin made the calendar."""
+        from services import tournament_strict_days as daily
+        self.now = daily.window(self.now)[1] + timedelta(hours=17)      # 17:00 IST
+        daily.tick(self.session, self.tour, self.now)
+        self.session.commit()
+        self.assertEqual({r.status for r in self.rows()}, {"pending"})
+        self.start = daily.window(self.now)[2] + timedelta(days=3)
+
+    def test_nothing_is_owed_before_the_first_day(self):
+        from handlers import tournament_daily_schedule as D, tournament_today as H
+        from services import tournament_strict_days as daily, tournament_today
+        self.early_duties()
+        self.turn_on()
+        self.assertEqual(self.rows(), [])
+        for hours in (0, 7, 8, 30, 78):
+            self.assertEqual(daily.tick(self.session, self.tour, self.now + timedelta(hours=hours)), [])
+            self.assertEqual(self.rows(), [])
+        data = tournament_today.load(self.session, self.tour, self.teams["Alpha"], None, self.now)
+        text = H._render(data, 1, 1)[1]
+        self.assertIn("Not started yet", text)
+        self.assertIn("Day 1 opens", text)
+        self.assertIn("nothing counts as missed", text)
+        self.assertEqual(text.count("Opens on Day 1"), 2)
+        for wrong in ("Daily deadline", "obligation", "Contact an admin"):
+            self.assertNotIn(wrong, text)
+        with mock.patch.object(D, "datetime", mock.Mock(utcnow=lambda: self.now)):
+            text = D._load([f"#{self.tour.id}"])[1]
+        self.assertIn("nothing counts as missed", text)
+        self.assertNotIn("Daily deadline", text)
+        daily.tick(self.session, self.tour, self.start + timedelta(minutes=1))
+        self.assertEqual({r.opened_at for r in self.rows()}, {self.start})
+
+    def stale(self, status="pending"):
+        """What an older version left behind: today's duties, although every match is locked."""
+        import json
+        from models import TournamentStrictDay
+        from services import tournament_strict_days as daily
+        self.early_duties()
+        self.turn_on()
+        key, start, end = daily.window(self.now)
+        self.session.add_all(TournamentStrictDay(tournament_id=self.tour.id, team_id=t.id, day_key=key, due_json=json.dumps([f.id for f in self.day(1) if t.id in (f.team1_id, f.team2_id)]),
+                                                 target=1, opened_at=start, deadline_at=end, status=status) for t in self.teams.values())
+        self.session.commit()
+        return end
+
+    def test_duties_left_behind_are_dropped_before_or_after_midnight(self):
+        from services import tournament_strict_days as daily, tournament_today
+        for status, hours in (("pending", -1), ("pending", 1), ("review", 1)):
+            with self.subTest(status=status, hours=hours):
+                end = self.stale(status)
+                self.assertEqual(tournament_today.load(self.session, self.tour, self.teams["Alpha"], None, self.now)["target"], 0)
+                self.assertEqual(daily.tick(self.session, self.tour, end + timedelta(hours=hours)), [])
+                self.assertEqual(self.rows(), [])
+                self.md.clear(self.session, self.tour)
+                self.now = datetime.utcnow().replace(microsecond=0)
+
+    def test_a_real_miss_and_a_played_match_stay(self):
+        from services import tournament_strict_days as daily
+        end = self.stale("review")
+        fx = self.day(1)[0]
+        fx.status, fx.match_id, fx.is_simulated = "completed", 1, False
+        fx.host_user_id = fx.target_user_id = 1
+        fx.scorecard_json, fx.completed_at = "[{}]", self.now
+        played = next(r for r in self.rows() if r.team_id == fx.team1_id)
+        played.status = "pending"
+        self.session.commit()
+        daily.tick(self.session, self.tour, end + timedelta(hours=1))
+        self.assertEqual(len(self.rows()), 8)
+        self.assertEqual(played.status, "completed")
+
 
 if __name__ == "__main__":
     import unittest

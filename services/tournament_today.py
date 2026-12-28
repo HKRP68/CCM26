@@ -1,7 +1,7 @@
 """Read-only daily fixture projection, using the same snapshot as discipline."""
 from datetime import datetime
 
-from models import TournamentStrictDay, TournamentTeam
+from models import TournamentMatch, TournamentStrictDay, TournamentTeam
 from services import tournament_strict_days as daily, tournament_intelligence as intel
 from services import tournament_service as ts, league_schedule_service as schedule, tournament_studio
 from services import match_reminder_service as reminders
@@ -41,6 +41,14 @@ def load(session, tour, team, viewer, now=None):
                 active=tour.status == "active", by_day=match_days.enabled(tour))
     from services.tournament_daily_notices import deadline_lines
     data["deadline_lines"] = deadline_lines(session, tour, row, now)
+    if match_days.waiting(session, tour, now):
+        # Before the first match day: nothing is due yet. Show what comes first.
+        first = [fx for fx in match_days.fixtures(session, tour, TournamentMatch.match_day == 1) if team.id in (fx.team1_id, fx.team2_id)]
+        names = dict(session.query(TournamentTeam.id, TournamentTeam.name).filter_by(tournament_id=tour.id))
+        rivals = [fx.team2_id if fx.team1_id == team.id else fx.team1_id for fx in first]
+        data.update(status="before", fixtures=[dict(id=fx.id, match=fx.match_no or fx.id, round=fx.round_no, rival_id=rival, rival=names.get(rival, "—"), status="day 1", required=False)
+                                               for fx, rival in zip(first, rivals)])
+        return data
     if row is None:
         return data
     result = daily.decision(session, row, now)
