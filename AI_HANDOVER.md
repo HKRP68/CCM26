@@ -1,4 +1,4 @@
-## 2026-12-28: warm-ups at the top of Match days, and two menu links (on the branch, no pull request yet)
+## 2026-12-28: warm-ups at the top of Match days, and two menu links (pull request #720, merged into `main` as `54a31d4`)
 
 **The user reported**: "I can't see warmup".
 
@@ -12,9 +12,9 @@
 
 **Known bugs**: `test_tournament_studio` 2 fail, on the list of older failures.
 
-**Pending**: merge and deploy of the website.
+**Pending**: deploy of the website.
 
-**Exact next step**: ask the user whether to open and merge the pull request.
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: coaches let go by mistake can be given back (pull request #719, merged into `main` as `efb7c0d`)
 
