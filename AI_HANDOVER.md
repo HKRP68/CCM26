@@ -1,3 +1,17 @@
+## 2026-12-28: full warm-ups played against a stand-in for Telegram; one fix (on the branch, no pull request yet)
+
+**Completed**
+- The real `bot.main()` with all its guards was run against a local stand-in for the Telegram API, and two scripted owners played warm-ups from `/<command> warmup` to the result: once with the elevens picked by hand, twice with saved team sheets. Results were stored on the warm-up. A comparison of every table before and after showed no change in points, player stats, coins, injuries or club money.
+- Found and fixed in `handlers/warmups.py` (`_between`): in a tournament without the owner lock, two owners whose own match was played were offered the matches of other teams. Now they are told that none is left.
+
+**Test results** (`python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_warmups` 26 passed (the new one fails without the fix), `test_button_access` 32 passed, `test_challenge_league_commands` 70 passed and 1 older failure.
+
+**Known bugs**: none new. The stand-in accepts any text and picture, so it does not show how Telegram draws them.
+
+**Pending**: merge and deploy of the main bot. The stand-in is not in the repo (it was a scratch script).
+
+**Exact next step**: ask the user whether to merge this fix, and whether to keep the stand-in in the repo as a test tool.
+
 ## 2026-12-28: warm-ups start with the tournament command (pull request #722, merged into `main` as `20889d7`)
 
 **The user reported**: "This button is not for you. Please use your own command" on a warm-up button, and asked to start warm-ups like tournament matches, with `warmup` added to the command.

@@ -166,7 +166,10 @@ def _between(session, tour, one, two):
     best = max((sure for sure, _w, _h in found), default=0)      # their own teams before teams that nobody runs
     if found:
         return [(w, at_home) for sure, w, at_home in found if sure == best]
-    return [] if owner_enforced(tour) else [(w, True) for w in left]
+    # Two owners play their own teams only. Without the owner lock, others may take any match, as in the tournament.
+    teams = warmups.teams_of(session, tour.id).values()
+    owners = all(any(is_team_member(t, person) for t in teams) for person in (one, two))
+    return [] if owners or owner_enforced(tour) else [(w, True) for w in left]
 
 
 async def play_handler(update, context, session, league, args, command):
