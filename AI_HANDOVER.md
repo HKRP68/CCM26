@@ -16,7 +16,9 @@
 
 **Pending**: merge (together with the small warm-up fix below) and deploy: main bot with the website, then Stats HQ. The admin then chooses the playoff type. The opening film (40 s) and the countdown (15 s), 1080x1920, are not part of the repo.
 
-**Exact next step**: make the film; when the user sends the info file from the live website, put the real captains, coaches and stadiums in.
+The first version of both films was made without live data and sent to the user (a scratch job, nothing of it is in the repo).
+
+**Exact next step**: ask the user whether to open the pull request and merge. When the info file from the live website comes, put real stadiums, captains and coaches into the films.
 
 ## 2026-12-28: full warm-ups played against a stand-in for Telegram; one fix (on the branch, no pull request yet)
 
