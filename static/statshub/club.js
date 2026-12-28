@@ -6,9 +6,9 @@
   const points = (v) => (v < 0 ? "−" : "+") + Math.abs(v || 0).toFixed(1);
 
   /* A team page's head: its own colour as ice, a white divider, its name on navy. */
-  function coat(team, line, figures) {
+  function coat(team, line, figures, name) {
     return h("div", { class: "hero coat", style: { "--c": team.colour || "#0f2a6b" } },
-      h("div", { class: "hero-top" }, h("span", { class: "side" }, crest(team, "l")), h("div", null, h("h1", null, team.name), line && h("p", null, line))),
+      h("div", { class: "hero-top" }, h("span", { class: "side" }, crest(team, "l")), h("div", null, h("h1", null, name || team.name), line && h("p", null, line))),
       figures && h("div", { class: "hung" }, figures.map(([v, label]) => h("div", null, h("b", null, v), h("small", null, label)))));
   }
   const need = (stands, t) => stands && stands.need && t.status !== "completed" ? h("p", { class: "ribbon" + (stands.mark === "Q" ? " good" : stands.mark === "E" ? " bad" : "") }, stands.need) : null;
@@ -17,15 +17,17 @@
     h("div", { class: "lane " + (tone || ""), "aria-hidden": "true" }, h("i", { style: { width: Math.max(2, Math.min(100, value)) + "%" } })));
   const step = (was, now) => h("span", { class: now > was ? "up" : now < was ? "down" : null }, `${was} → ${now} ${now > was ? "▲" : now < was ? "▼" : "•"}`);
 
-  function captain(r) {
+  function captain(r, own) {
     const played = r.path.filter((p) => p.captain).slice(-5).reverse();
     return section("Captain", null, h("div", { class: "panel" }, r.captain
       ? [h("div", { class: "captain" }, h("span", { class: "who" }, h("b", null, r.captain), h("small", null, r.captain_bonus ? `Gives ${r.captain_bonus}` : r.captain_hurt ? "Injured, so no bonus now" : "No bonus in this tournament")), h("span", { class: "val" }, h("b", null, r.cpi), h("small", null, "form")))]
-      : h("p", null, h("b", null, "No captain is set. "), "The players get no captain bonus until the tournament's admin sets one.")),
+      : h("p", null, h("b", null, "No captain is set. "), own ? "Your players get no captain bonus until you name one." : "The players get no captain bonus until the team's owner names one.")),
+      own && h("div", { class: "actions" }, link(T("captain/" + own.id), { class: "btn" + (r.captain && !r.captain_hurt ? " soft" : "") }, r.captain ? "Change captain" : "Name a captain")),
       played.length > 0 && h("div", { style: { "margin-top": "10px" } }, grid([["Match", (p) => h("span", null, p.no ? `Match ${p.no}` : "Match", h("small", { class: "muted", style: { display: "block", "font-weight": 400 } }, p.vs ? "v " + p.vs : ""))], ["Captain", (p) => h("span", null, p.captain.name, h("small", { class: "muted", style: { display: "block" } }, p.captain.line)), "l"], ["Score", (p) => h("b", null, p.captain.score), null, "Out of 100, by role"]], played)));
   }
   /* Everything that is known about one dressing room. */
-  function room(r) {
+  /* `own`: the club as its owner has it, or nothing for everyone else. */
+  function room(r, own) {
     const last = r.path.slice().reverse();
     const shown = r.path.length > 1 && { title: "Morale and unity", floor: 0, x: ["Start", ...r.path.map((p) => `${p.no ? "Match " + p.no : "Match"}${p.vs ? " v " + p.vs : ""}`)], short: ["", ...r.path.map((p) => p.no || "•")],
       series: [{ name: "Morale", k: 1, values: [r.path[0].morale_was, ...r.path.map((p) => p.morale)] }, { name: "Unity", k: 3, values: [r.path[0].unity_was, ...r.path.map((p) => p.unity)] }] };
@@ -37,7 +39,7 @@
     const review = r.review && h("div", { class: "panel" }, h("div", { class: "captain" }, h("p", { class: "who" }, r.review.text), h("span", { class: "val" }, h("b", null, r.review.score), h("small", null, "of 100"))));
     return [h("div", { class: "cols even" },
       h("div", null, section("Team spirit", null, spirit), club && section("Club", null, club)),
-      h("div", null, captain(r), review && section("Last review", null, review))),
+      h("div", null, captain(r, own), review && section("Last review", null, review))),
       shown && section("Match by match", null, h("div", { class: "panel" }, C.legend([["Morale", 1], ["Unity", 3]]), C.lines(shown, () => null))),
       last.length > 0 ? section("What moved it", null, h("div", { class: "list" }, last.map(moved))) : note("Morale and unity start at 50 and move after every match.")];
   }
@@ -69,18 +71,18 @@
     draw(HQ.news); return box;
   }
   pages.club = async (route, ov) => {
-    const own = (HQ.mine || []).filter((m) => m.t === ov.tournament.id), id = +route.args[0] || (own[0] || {}).id;
+    const own = (HQ.mine || []).filter((m) => m.t === ov.tournament.id), id = +route.args[0] || (own[0] || {}).id, me = own.find((m) => m.id === id), names = me && me.captain ? me : null;
     if (!id) return HQ.initData && !HQ.mine ? h("div", { class: "sk tall" }) : empty("No club here yet", "This page is for the owners of a team in this tournament. The tournament's admin sets who owns which team.", link(T("table"), { class: "btn" }, "See every team"));
     const x = await get(`/api/t/${HQ.tid}/team/${id}`), t = x.team, st = x.stands, mine = own.some((m) => m.id === id), row = ov.table.find((r) => r.team_id === id);
     const all = ov.fixtures.map(fixture).filter((f) => f.t1.id === id || f.t2.id === id), next = all.filter((f) => f.status !== "completed"), hurt = ov.injuries.filter((i) => i.team === t.name);
     const heads = [[st.place ? ordinal(st.place) : DASH, st.group || "place"], [st.points, "points"], [`${x.record.w}-${x.record.l}`, "won, lost"], [st.left, "to play"]];
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("club/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
-      mine && HQ.sheet.reminder(own.find((m) => m.id === id)), mine && HQ.ground.reminder(own.find((m) => m.id === id)), mine && HQ.coaches.reminder(own.find((m) => m.id === id)),
+      HQ.sheet.reminder(me), HQ.captain.reminder(me, x.room), HQ.ground.reminder(me), HQ.coaches.reminder(me),
       coat(t, row && row.form.length ? h("span", { class: "form-line", style: { margin: 0 } }, form(row.form)) : null, heads), need(st, ov.tournament),
       next.length > 0 && section("Next match", next.length > 1 && more(T(`team/${id}/results`), `${next.length} to play`), duel(next[0], id, ov)),
       !next.length && st.left > 0 && section("Next match", null, h("div", { class: "panel" }, `${plural(st.left, "league match", "league matches")} to play. The next one shows here when its round opens.`)),
       hurt.length > 0 && section("Injured", null, h("div", { class: "list" }, hurt.map((i) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, i.player_name), h("small", null, i.injury_type)), h("span", null, plural(i.matches_remaining, "match", "matches")))))),
-      x.room ? room(x.room) : note("Morale, unity and fans are not used in this tournament."),
+      x.room ? room(x.room, names) : note("Morale, unity and fans are not used in this tournament."),
       !mine && HQ.coaches.show(x.staff), !mine && HQ.ground.show(x.ground),
       x.results.length > 0 && section("Results", more(T(`team/${id}/results`), "All results"), h("div", { class: "list" }, x.results.slice(0, 3).map((f) => matchRow(f)))),
       mine && HQ.news && section("Messages from the bot", null, news()),

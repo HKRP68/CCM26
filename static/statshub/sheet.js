@@ -45,7 +45,7 @@
     function row(place, id, number) {
       const p = by.get(id), on = held && same(held, place), marks = p && [ROLE[p.role] || p.role, p.overseas && "overseas", `bat ${p.bat || "–"}`, `bowl ${p.bowl || "–"}`].filter(Boolean).join(" · ");
       return h("button", { type: "button", class: "man" + (on ? " on" : "") + (!p ? " gap" : p.hurt ? " hurt" : ""), "aria-pressed": String(!!on), "data-at": place.join("-"), onclick: () => tap(place) },
-        number != null && h("i", { class: "no" }, number), h("span", { class: "who" }, h("b", null, p ? p.name : "Empty place"), h("small", null, !p ? "Tap here, then a player" : p.hurt ? `Injured, out for ${HQ.plural(p.hurt, "match", "matches")}` : marks)), h("strong", null, p && p.rating != null ? p.rating : ""));
+        number != null && h("i", { class: "no" }, number), h("span", { class: "who" }, h("b", null, p ? p.name : "Empty place", p && p.id === board.captain && h("abbr", { class: "cap", title: "Captain" }, "C")), h("small", null, !p ? "Tap here, then a player" : p.hurt ? `Injured, out for ${HQ.plural(p.hurt, "match", "matches")}` : marks)), h("strong", null, p && p.rating != null ? p.rating : ""));
     }
     async function send(body, done) {
       const at = key(plan), sent = drafts[at];
@@ -71,6 +71,7 @@
         other ? h("div", { class: "panel" }, h("p", null, "Your main team also plays when you bowl first. You can name another eleven for that, for example with one more bowler."),
           h("div", { class: "actions" }, h("button", { type: "button", class: "btn", disabled: !board.saved.main, onclick: () => set(start("bowl")) }, "Name another eleven")), !board.saved.main && note("Save your main team first."))
           : [h("ul", { class: "ticks", "aria-label": "Rules" }, rules.map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, icon(ok ? "check" : "close"), text))),
+            by.has(board.captain) && !mine.xi.includes(board.captain) && h("p", { class: "ribbon", role: "status" }, `Your captain ${by.get(board.captain).name} isn't in this eleven, so nobody gets the captain bonus.`),
             h("p", { class: "note tapping", "aria-live": "polite" }, held ? "Now tap the player to change places with." : "Tap two players and they change places. The order is the batting order."),
             h("div", { class: "cols even picks" },
               h("div", null, section("Playing XI", null, h("div", { class: "men" }, mine.xi.map((id, n) => row(["xi", n], id, n + 1)))),

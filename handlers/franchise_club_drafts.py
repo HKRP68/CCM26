@@ -2,7 +2,8 @@
 
 ``/coachdraft`` and ``/pitchdraft`` show how a draft stands, with the buttons to
 pick. Draft Admins start, pause and end it there, and set the time for a pick.
-``/sold`` sells the coach on the table at once.
+``/sold`` sells the coach on the table at once, ``/aicoach`` lets the AI pick for
+every club until the draft is over.
 Owners pick with those buttons, or with ``/sign`` and ``/counter``. The rules
 are in ``club_coaches`` and ``pitch_draft``, the posts in ``coach_desk`` and
 ``pitch_desk``. Turning clubs and coaches on, and the purses, are on the website.
@@ -16,7 +17,7 @@ from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from handlers import stats_bot as S, stats_coaches as coach_buttons, stats_pitches as pitch_buttons
-from services import club_coaches as C, draft_bot, home_ground as G, pitch_draft as P
+from services import club_coaches as C, coach_ai, draft_bot, home_ground as G, pitch_draft as P
 from services.stats_hub import coach_desk, pitch_desk
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ MARKS = {COACH: "🧢", PITCH: "🏟"}
 PRESS = r"^cd:[cp]:\d{1,9}:[a-z]{2,7}(?:-\d{1,5})?$"
 TIMES = (60, 90, 300, 900, 1800, 3600, 7200, 14400, 28800)
 OFFERS = (0, 20, 60, 300, 900, 1800, 3600, 7200, 14400)
+AI = "🤖 AI picks for every club"
 SORRY = "That didn't work. Try again in a minute."
 
 
@@ -120,11 +122,13 @@ def _admin(w, what, tour_id):
     put = lambda words, act: _press(words, what, tour_id, act)
     times = [put("⏱ Time for a pick", "time"), *([put("⏱ Time to counter", "offer")] if what == COACH else [])]
     if status == "setup":
-        return [[put(f"▶️ Start the {NAMES[what]}", "start")], *([times] if w else [])]
+        return [[put(f"▶️ Start the {NAMES[what]}", "start")], *([times, [put(AI, "ai")]] if w else [])] if what == COACH else [[put(f"▶️ Start the {NAMES[what]}", "start")], *([times] if w else [])]
     if status == "done":
-        return []
+        if what != COACH:
+            return []
+        return [*([[put(AI, "ai")]] if coach_ai.missing(w) else []), *([[put("↩️ Take back what the AI picked", "undo")]] if coach_ai.last(w) else [])]
     first = put("⏸ Pause", "pause") if status == "live" else put("▶️ Go on", "resume")
-    return [[first, put("↩️ Take back last pick", "undo")], times, [put("🏁 End the draft", "end")]]
+    return [[first, put("↩️ Take back last pick", "undo")], times, *([[put(AI, "ai")]] if what == COACH else []), [put("🏁 End the draft", "end")]]
 
 
 def page(session, what, tour, person, private, extra=None):
@@ -214,6 +218,33 @@ def _sell(session, person, chat_id):
     return f"🔨 {coach.name} is sold to {club} for {C.money(price)}."
 
 
+def _ask_ai(session, person, chat_id):
+    """/aicoach: ``(words, rows)``, the question with its button."""
+    from services.franchise_draft import is_draft_admin
+    if not is_draft_admin(session, person):
+        return "Only Draft Admins can do that.", []
+    rows = _held(session, chat_id) if chat_id < 0 else _choices(session, COACH, person, chat_id)
+    on = [t for t in rows if (w := C.world(session, t.id)) and coach_ai.missing(w)]
+    if not on:
+        return "No club misses a coach." if rows else _find(session, COACH, person, chat_id)[0], []
+    if len(on) > 1:
+        return "🤖 The AI picks the coaches: for which tournament?", [[_press(t.name[:50], COACH, t.id, "ai")] for t in on[:10]]
+    said, extra = _act(session, COACH, on[0], "ai", None, chat_id > 0)
+    words, rows = page(session, COACH, on[0], person, chat_id > 0, extra)
+    return f"{words}\n\n❓ {said}", rows
+
+
+async def aicoach(update, context):
+    if update.effective_message is None or update.effective_user is None:
+        return
+    try:
+        words, rows = await S._read(lambda session: _ask_ai(session, update.effective_user.id, update.effective_chat.id))
+    except Exception:
+        logger.exception("/aicoach failed")
+        words, rows = SORRY, []
+    await update.effective_message.reply_text(words[:4000], parse_mode="HTML", reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+
+
 async def sold(update, context):
     if update.effective_message is None or update.effective_user is None:
         return
@@ -239,7 +270,14 @@ def _act(session, what, tour, act, seconds, private):
             return "How long for each pick? The first team is on the clock at once.", [*_grid([_press(C.span(s), what, tour.id, f"go-{s}") for s in TIMES]), back]
         w = C.world(session, tour.id)
         return f"The first club is on the clock at once. With these times the draft takes about {C.span(C.longest(w))} if everyone uses all their time." if w else None, ask("✅ Start now", "go")
+    if act == "ai":
+        w = C.world(session, tour.id)
+        return (f"The AI signs {coach_ai.missing(w)} coaches now, so that every club has all six kinds. It looks at each squad, the owner's own list, the purse and the match fees. "
+                "Nobody can counter, and the draft is over." + (" The coach on the table goes to the highest offer first." if w.bid else "") + " You can take it back.") if w else None, ask("✅ Let the AI pick now", "aiok")
     if act in ("undo", "end"):
+        w = C.world(session, tour.id) if what == COACH else None
+        if act == "undo" and w and coach_ai.last(w):
+            return "Everything the AI picked goes back.", ask("✅ Take it back", "undook")
         words = "The draft stops there until you press Go on." if act == "undo" else "Picks that are left are made for the teams." if what == PITCH else "No more picks. Free coaches can still be signed in Stats HQ."
         return words, ask("✅ Take back the last pick" if act == "undo" else "✅ End the draft now", f"{act}ok")
     if act in ("time", "offer") and seconds is None:
@@ -250,13 +288,15 @@ def _act(session, what, tour, act, seconds, private):
     if act == "go":
         C.start(tour) if what == COACH else P.start(tour, seconds=seconds or P.SECONDS)
         return f"The {NAMES[what]} has started.", None
+    if act == "aiok" and what == COACH:
+        return coach_ai.said(coach_ai.run(tour)), None
     if act == "time":
         rules.times(tour, seconds=seconds)
         return f"Time for a pick: {C.span(seconds)}.", None
     if act == "offer" and what == COACH:
         C.times(tour, counter=seconds)
         return f"Time to counter: {C.span(seconds)}." if seconds else "Nobody can counter a pick now.", None
-    does = dict(pause=(rules.pause, "Paused."), resume=(rules.resume, "The draft goes on."), undook=(rules.undo, "The last pick was taken back. Press Go on when you are ready."), endok=(rules.finish, "The draft is over."))
+    does = dict(pause=(rules.pause, "Paused."), resume=(rules.resume, "The draft goes on."), undook=(rules.undo, "It was taken back." if what == COACH else "The last pick was taken back. Press Go on when you are ready."), endok=(rules.finish, "The draft is over."))
     if act not in does:
         return "This button is too old. Send the command again.", None
     does[act][0](tour)
@@ -289,6 +329,8 @@ async def pressed(update, context):
             return str(no)[:200], True, None, None
         session.expire_all()
         words, rows = page(session, what, tour, me, chat > 0, extra)
+        if act == "aiok":       # too long for the tap's own answer
+            words, said = f"{words}\n\n🤖 {escape(said)}", said.split(". ")[0] + "."
         return (None, False, f"{words}\n\n❓ {said}", rows) if extra else (said, False, words, rows)
     try:
         said, loud, words, rows = await S._read(run)
@@ -327,7 +369,7 @@ def home_rows():
 
 
 def register(application):
-    for name, run in (("coachdraft", coachdraft), ("pitchdraft", pitchdraft), ("sign", sign), ("counter", counter), ("sold", sold)):
+    for name, run in (("coachdraft", coachdraft), ("pitchdraft", pitchdraft), ("sign", sign), ("counter", counter), ("sold", sold), ("aicoach", aicoach)):
         application.add_handler(CommandHandler(name, run))
     application.add_handler(CallbackQueryHandler(pressed, pattern=PRESS))
     application.add_handler(CallbackQueryHandler(coach_buttons.pressed, pattern=coach_buttons.PRESS))

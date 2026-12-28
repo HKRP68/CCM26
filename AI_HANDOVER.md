@@ -1,4 +1,48 @@
-## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up
+## 2026-12-28: the AI finishes the coach draft (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+
+**The user asked**: "Coaches draft can we sim to the end. And everyone will get the all type of coaches as their need and according to the purse left (AI draft)."
+
+**Completed**
+- New `services/coach_ai.py`. `run(tour)`: one locked transaction, from setup, live, paused or done. It settles the coach on the table, adds the extra coaches when the list has too few of a kind, then `plan` gives every club the cheapest of each kind it misses (`_afford` lets clubs change with each other when one can't pay), and after that the clubs take turns to take the better coach that gives them most for the money. Need = `worth` (stars times how many batters, fast bowlers and spinners the likely XI has, with the figures of a match) and the owner's own list; a better coach is only taken while the purse and the expected income pay the season's fees.
+- The run is one entry of the draft's log: `w="ai"`, `ds` the turns of its deals (below zero), `k` the coaches, `a` when. `club_coaches.undo` takes all of it back; signings before the run don't stop that, later ones do.
+- `services/club_coaches.py`: `needs_team_management` and `set_order` split from `start`; `from_website` do `ai`; `website` has `missing` and `ai`.
+- Draft-auction bot: button in `/coachdraft` and `/aicoach` (`handlers/franchise_club_drafts.py`), both ask first, Draft Admins only. Command list and guide: `handlers/franchise_bot.py`, `services/franchise_bot_registry.py`.
+- `services/stats_hub/coach_desk.py`: one post with the picture of every club's coaches, and a private message for each owner (`_letters`). `pitch_desk.py` sends none.
+- Website button (`templates/admin_tournament_detail.html`), one line in Last picks of the Mini App (`static/statshub/coaches.js`).
+- Docs: `docs/franchise-bot.md`, `BOT_COMMANDS.md`.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_coach_ai` (new) 19, `test_club_coaches` 60, `test_club_coaches_hq` 26, `test_franchise_club_drafts` 17, `test_dynamics_admin_web` 13, `test_pitch_draft` 28, `test_coach_stats` 7, `test_stats_bot` 16, `test_stats_club` 21, `test_stats_two_bots` 18, `test_auction_bot_handoff` 13, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_ban_access` 34, `test_team_sheet_hq` 13, `test_home_ground_hq` 19, all passed. One failure each in `test_franchise_command_migration` (`abestXI`) and `test_bot_menu_commands` (commands without a menu), the same ones as before this work (see the older entries).
+With 15 clubs and random purses that together are 20% above the cheapest 90 coaches, every club got six kinds in 60 of 60 tries. Tried on a copy of the demo data, with the page opened in a browser.
+
+**Known bugs**: none new. A run made after the draft was already over and then taken back isn't told in the group.
+
+**Pending**: one pull request with the captain choice, coach stats and this, when the user says so. Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge that pull request.
+
+## 2026-12-28: owners name their captain, and coach stats (on `claude/confident-galileo-cdwhfd`, no pull request yet)
+
+**The user asked**: "Team can name their captain itself. Also have coaches stats too."
+
+**Completed**
+- **Captain**, new `services/team_captain.py`: `board` (squad, what each kind gives, what a change costs in unity), `words` (none set, injured, not in the saved Playing XI), `choose` (checks the owner in the writing transaction, locks the franchise row, keeps the rest of its branding JSON). It is the same captain as on the website's Challenge Data page, so the admin's control still works. A running match keeps the captain it started with (snapshot).
+  - Mini App: `static/statshub/captain.js` (page `/t/<id>/captain/<team>`, and a reminder on My club when something is wrong), a button in the Captain section of My club (`club.js`), a "C" and a warning in the Playing XI editor (`sheet.js`, `team_sheet.board` has `captain`). Address `/api/me/captain/<tid>/<team>` in `services/stats_hub/web.py`; `/api/me` has `captain` for each team.
+  - Bot: `/skipper` and `/skipper Kohli` with buttons `cap:` (`handlers/stats_club.py`). Not `/captain`: that is the main bot's.
+- **Coach stats**, new `services/stats_hub/coach_stats.py`: nothing is stored. `club_coaches.fold` now keeps `club.work` (each coach's matches, price, fees, how it ended) and `world` keeps `club.played`. Kinds are judged by their own work from the scorecards. `one` adds the club without the coach, every club and match, and the league's other seasons.
+  - Mini App: Stats → Coaches and `/t/<id>/coachstats/<coach>` (`static/statshub/coachstats.js`); coaches on a team's page show won and lost and lead there. Addresses `/api/t/<tid>/coachstats[/<id>]`.
+  - Bot: `/coachstats` and `/coachstats Fleming` (`handlers/stats_coaches.py`).
+- Docs: `docs/stats-bot.md`, `BOT_COMMANDS.md`. New tests: `tests/test_team_captain.py`, `tests/test_coach_stats.py` with two `.cjs` files.
+
+**Test results** (each file alone: `python -m pytest -q --asyncio-mode=auto tests/<file>.py`), all passed: `test_team_captain` 9, `test_coach_stats` 7, `test_team_sheet` 43, `test_team_sheet_hq` 13, `test_club_coaches` 60, `test_club_coaches_hq` 26, `test_stats_club` 21, `test_stats_bot` 16, `test_stats_two_bots` 18, `test_stats_hub` 18, `test_stats_hub_evidence` 6, `test_stats_memory` 18, `test_stats_platform` 61, `test_home_ground_hq` 19, `test_pitch_draft` 28, `test_franchise_club_drafts` 17, `test_dynamics_admin_web` 13, `test_captain_review` 15. The screens were also opened in a browser on a copy of the demo data and a captain was changed there.
+
+**Known bugs**: none new; the older ones are in the entries below.
+**To know**: a franchise has one captain. If it plays two unfinished tournaments with different owners, both can change it.
+
+**Pending**: a pull request when the user says so; the user deploys (this needs only Stats HQ). Not tried in real Telegram yet.
+
+**Exact next step**: ask the user whether to open and merge the pull request.
+
+## 2026-12-28: every coach can be countered, and a coach is sold before the counter time is up (pull request #714, merged into `main` as `7ea93ba`)
 
 **The user asked**: with a counter time of 1 hour, how to sell a coach nobody wants to counter; and counters for all kinds of coaches, not only Head Coaches.
 
@@ -13,9 +57,11 @@
 
 **Known bugs**: none new; the older ones are in the entry below.
 
-**Pending**: a pull request when the user says so. Unanswered: 11 home and 11 away matches in the 1.5 round-robin.
+**With pull request #713** (29 more coaches, merged just before): the files above were run again on the merged `main`, all passed (`test_club_coaches` is 60 now).
 
-**Exact next step**: open the pull request if the user says yes. For the home matches: `services/partial_round_robin.py::build_schedule`.
+**Pending**: the user deploys the main bot, the website, Stats HQ and the Draft-auction bot. Not tried in real Telegram yet. Equal home matches need no work: see **Balance home matches** in the entry below.
+
+**Exact next step**: nothing to build until the user asks.
 
 ## 2026-12-28: the coach draft and the pitch draft are in the Draft-auction bot, with times in hours (pull request #712, merged into `main` as `e417b32`)
 

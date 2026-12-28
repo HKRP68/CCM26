@@ -186,7 +186,7 @@ def _spirit(now, steps, latest=True):
             out.append(f"📣 {now['fans']:,} fans" + (f" ({fans:+,})".replace("-", "−") if fans else "") + (f" · {now['tier']} club" if now["tier"] else ""))
         out.append(f"<i>{escape(', '.join(last['why']))}</i>")
     if not now["captain"]:
-        out.append("⚠️ No captain is set, so your players get no captain bonus.")
+        out.append("⚠️ No captain is set, so your players get no captain bonus. Name one with /skipper")
     return out
 
 

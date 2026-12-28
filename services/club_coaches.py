@@ -118,15 +118,22 @@ def crowd(form, ticket, playoff=False, seats=SEATS):
 def fold(opening, events, team_id=0):
     """A club after ``events``, in order: ``("sign", coach, price, fee)``, ``("go", id)``, ``("pay", id)``,
     ``("ticket", price)``, ``("seats", price, how many)``, ``("pitch", price, note)``, ``("sponsor", key[, name])``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
-    playoff, final, counts. ``team_id``: whose sponsors they are."""
-    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={}, on_now=False, seats=SEATS, pitches=[])
+    playoff, final, counts. ``team_id``: whose sponsors they are.
+
+    ``work``: what each coach did here, ``{id: coach, games, price, fees, since, left}``; ``left`` is None while he is
+    in the staff, or go | angry | replaced | taken."""
+    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={}, on_now=False, seats=SEATS, pitches=[], work={})
 
     def move(at, what, amount, **more):
         club.purse += amount
         club.book.append(dict(at=at, what=what, amount=amount, purse=club.purse, **more))
 
-    def drop(c):
+    def drop(c, why="replaced"):
         club.staff.remove(c)
+        club.work[c.id].left = why
+
+    def paid(c, amount):
+        club.work[c.id].fees += amount
     for at, what, *given in events:
         held = {c.id: c for c in club.staff}
         if what in ("sign", "keep"):
@@ -136,19 +143,24 @@ def fold(opening, events, team_id=0):
             for other in [c for c in club.staff if c.kind == coach.kind]:       # the same, and someone else had replaced him
                 drop(other)
             club.staff.append(SimpleNamespace(id=coach.id, name=coach.name, kind=coach.kind, stars=coach.stars, price=price, fee=fee, owed=0, since=at, kept=what == "keep"))
+            job = club.work.setdefault(coach.id, SimpleNamespace(coach=coach, games=[], price=0, fees=0, since=at, left=None))
+            job.left, job.price = None, job.price + (price if what == "sign" else 0)
             if what == "sign":
                 move(at, "sign", -price, coach=coach.name)
         elif what == "owe" and given[0] in held:        # still angry from last season
             held[given[0]].owed = given[1]
         elif what == "taken" and given[0] in held:      # signed elsewhere since: only after a result was taken back
-            drop(held[given[0]])
+            drop(held[given[0]], "taken")
         elif what == "go" and given[0] in held:
             c = held[given[0]]
-            move(at, "go", -min(max(0, club.purse), c.owed or c.fee), coach=c.name)
-            drop(c)
+            last = min(max(0, club.purse), c.owed or c.fee)
+            move(at, "go", -last, coach=c.name)
+            paid(c, last)
+            drop(c, "go")
         elif what == "pay" and given[0] in held and 0 < held[given[0]].owed <= club.purse:
             c = held[given[0]]
             move(at, "pay", -c.owed, coach=c.name)
+            paid(c, c.owed)
             c.owed = 0
         elif what == "ticket":
             club.ticket = given[0]
@@ -166,6 +178,8 @@ def fold(opening, events, team_id=0):
             calm = max((c.stars for c in club.staff if c.kind == "mental" and not c.owed), default=0)
             club.shaken, mood = [], 0.0
             unpaid, left = [], []
+            for c in club.staff:        # whoever is there when it is played has the match, also one who leaves after it
+                club.work[c.id].games.append(game)
             if game.counts:
                 came = crowd(sum(club.form[-5:]), club.ticket, game.playoff, club.seats) if game.home else None
                 if came is not None:
@@ -184,10 +198,11 @@ def fold(opening, events, team_id=0):
                 for c in sorted(club.staff, key=lambda c: c.kind != "head") if game.home else ():
                     if club.purse >= c.owed + c.fee:
                         move(at, "fee", -c.owed - c.fee, match=game.id, coach=c.name)
+                        paid(c, c.owed + c.fee)
                         c.owed = 0
                     elif c.owed:
                         left.append(c.name)
-                        drop(c)
+                        drop(c, "angry")
                     else:
                         c.owed = c.fee
                         unpaid.append(c.name)
@@ -273,13 +288,14 @@ def world(db, tour_id):
         for team in {g.team1_id, g.team2_id} & set(events):
             at = g.completed_at or draft.created_at
             events[team].append((at, 1, "match", SimpleNamespace(
-                id=g.id, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
-                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
+                id=g.id, at=at, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
+                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", nr=g.result_type == "no_result", counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
     clubs = {}
     for team in teams:
         rows = sorted(events[team.id], key=lambda e: e[:2])     # stable: deals of one moment stay in order
         clubs[team.id] = club = fold((team.club_purse or 0) + draft.grant, [(at, *rest) for at, _rank, *rest in rows], team.id)
         club.team, club.opening, club.on_now = team, (team.club_purse or 0) + draft.grant, team.id in on_now
+        club.played = [given[0] for _at, _rank, what, *given in rows if what == "match"]
     hired = {c.id: team_id for team_id, club in clubs.items() for c in club.staff}
     bid = json.loads(draft.bid_json) if draft.bid_json else None
     if bid and not (bid["c"] in coaches and {bid["t"], bid["o"]} <= set(clubs)):     # a team was removed: ``tick`` calls the club again
@@ -764,9 +780,7 @@ def _is_live(tour):
         raise Refused("Activate the tournament first. Until then the bots don't show it, and no owner would hear of the draft.")
 
 
-def start(tour, rng=random):
-    """The smallest purse picks first; equal ones are drawn by lot."""
-    _is_live(tour)
+def needs_team_management(tour):
     from services import tournament_dynamics
     from database import get_session
     session = get_session()
@@ -776,13 +790,23 @@ def start(tour, rng=random):
         session.close()
     if not ready:
         raise Refused("Turn on Team Management for this tournament first: coaches work through it.")
+
+
+def set_order(c, rng=random):
+    """The smallest purse picks first; equal ones are drawn by lot."""
+    order = sorted(c.w.clubs, key=lambda i: (c.w.clubs[i].purse, rng.random()))
+    if len(order) < 2:
+        raise Refused("The draft needs at least two teams.")
+    c.set(order_json=json.dumps(order), turn=0)
+
+
+def start(tour, rng=random):
+    _is_live(tour)
+    needs_team_management(tour)
     with _Change(tour.id) as c:
         if c.w.draft.status != "setup":
             raise Refused("The draft has started already.")
-        order = sorted(c.w.clubs, key=lambda i: (c.w.clubs[i].purse, rng.random()))
-        if len(order) < 2:
-            raise Refused("The draft needs at least two teams.")
-        c.set(order_json=json.dumps(order), turn=0)
+        set_order(c, rng)
         _settle(c, datetime.utcnow())
 
 
@@ -888,7 +912,8 @@ def resume(tour, now=None):
 
 
 def undo(tour):
-    """Take the last pick back, and stop there. The clubs between that couldn't pick are asked again too."""
+    """Take the last pick back, and stop there. The clubs between that couldn't pick are asked again too.
+    What the AI picked (``coach_ai``) is one pick, and goes back as a whole."""
     with _Change(tour.id) as c:
         w, log = c.w, c.w.log
         if w.bid is not None:
@@ -897,10 +922,11 @@ def undo(tour):
         if at is None or w.draft.status == "setup":
             raise Refused("There is no pick to take back.")
         last, deal = log[at], _tables().deal
-        if w.draft.status == "done" and any(d.turn is None and d.what not in ("ticket", "sponsor", "seats", "pitch") for d in w.deals):
+        since = max((d.id for d in w.deals if d.turn in last.get("ds", ())), default=0)        # the AI also picks after the draft
+        if w.draft.status == "done" and any(d.id > since and d.turn is None and d.what not in ("ticket", "sponsor", "seats", "pitch") for d in w.deals):
             raise Refused("Clubs have signed, paid or let go of coaches since the draft, so its picks can't be taken back.")
-        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn == last.get("d", last["n"])))
-        c.set(status="paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None, bid_json=None)
+        c.db.execute(deal.delete().where(deal.c.tournament_id == c.tour_id, deal.c.turn.in_(last.get("ds") or [last.get("d", last["n"])])))
+        c.set(status="done" if _place(w, last["n"]) is None else "paused", turn=last["n"], log_json=json.dumps(log[:at]), left=w.draft.seconds, ends_at=None, bid_json=None)
         c.moods()
 
 
@@ -1144,7 +1170,7 @@ def stars(n):
 
 def _entry(w, e):
     coach = w.coaches.get(e.get("c"))
-    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None, price=e.get("p") or (coach.price if coach else None), lost=e.get("o"))
+    return dict(n=e["n"], team=e["t"], what=e["w"], rev=e["r"], coach=coach.id if coach else None, price=e.get("p") or (coach.price if coach else None), lost=e.get("o"), count=len(e.get("k", ())))
 
 
 def board(session, tour, now=None):
@@ -1175,7 +1201,8 @@ def _sorted(staff):
 def staff(session, tour, team):
     """A club's coaches for its page, or None."""
     w = world(session, tour.id)
-    return [dict(id=s.id, name=s.name, kind=s.kind, about=KINDS[s.kind][0], stars=s.stars, unhappy=bool(s.owed)) for s in _sorted(w.clubs[team.id].staff)] if w and team.id in w.clubs else None
+    return [dict(id=s.id, name=s.name, kind=s.kind, about=KINDS[s.kind][0], stars=s.stars, unhappy=bool(s.owed),
+                 won=sum(g.res > 0 for g in w.clubs[team.id].work[s.id].games), lost=sum(g.res < 0 for g in w.clubs[team.id].work[s.id].games)) for s in _sorted(w.clubs[team.id].staff)] if w and team.id in w.clubs else None
 
 
 def desk(session, tour, team):
@@ -1301,7 +1328,10 @@ def from_website(session, tour, form):
         return "Clubs and coaches are off."
     if what in ("start", "pause", "resume", "undo", "finish"):
         dict(start=start, pause=pause, resume=resume, undo=undo, finish=finish)[what](tour)
-        return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="The last pick was taken back. Press Go on when you are ready.", finish="The draft is over.")[what]
+        return dict(start="The draft has started.", pause="The draft is paused.", resume="The draft goes on.", undo="Taken back. Press Go on when you are ready." if draft_of(session, tour.id).status == "paused" else "What the AI picked was taken back.", finish="The draft is over.")[what]
+    if what == "ai":
+        from services import coach_ai
+        return coach_ai.said(coach_ai.run(tour))
     if what == "sell":
         coach, club, price = sell(tour, n=form.get("n"))
         return f"{coach.name} is sold to {club} for {money(price)}."
@@ -1333,4 +1363,4 @@ def website(session, tour):
     return dict(on=True, table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, up=w.clubs[up].team.name if up in w.clubs else None,
                 clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
-                kept=sum(s.kept for c in w.clubs.values() for s in c.staff), picks=len([e for e in w.log if e["w"] in ("sign", "list", "counter")]))
+                kept=sum(s.kept for c in w.clubs.values() for s in c.staff), missing=sum(len(KINDS) - len({s.kind for s in c.staff}) for c in w.clubs.values()), ai=bool(w.log and w.log[-1]["w"] == "ai"), picks=sum(len(e.get("k", (0,))) for e in w.log if e["w"] in ("sign", "list", "counter", "ai")))

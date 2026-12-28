@@ -191,6 +191,15 @@ def sheet(session, tour_id, team_id):
     return dict(state=found[0], words=found[1]) if found else None
 
 
+def captain(session, tour_id, team_id):
+    """``{name, words}`` of a team's captain, or None where there is no captain to name. ``words``: what is wrong with it."""
+    from models import Tournament, TournamentTeam
+    from services import team_captain
+    tour = session.get(Tournament, tour_id)
+    found = team_captain.board(session, tour, session.get(TournamentTeam, team_id)) if tour and tour.status != "completed" else None
+    return dict(name=found["name"], words=team_captain.words(found)) if found else None
+
+
 def ground(session, tour_id, team_id):
     """``{state, words}`` of a team's home pitches, or None where the tournament has none."""
     from models import Tournament, TournamentTeam

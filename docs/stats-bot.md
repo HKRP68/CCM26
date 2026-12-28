@@ -102,7 +102,9 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
 | `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
 | `/ground` | For a team's owner: the three home pitches, how worn they are, buttons to pick one for the next home match and for the groundstaff |
+| `/skipper` | For a team's owner: who the captain is, what each kind of captain gives, and buttons to change it. `/skipper Kohli` names one at once |
 | `/coaches` | For a team's owner: purse, coaches and last crowd, and during the coach draft a button to the bot it runs in. In a group: every club |
+| `/coachstats` | Every coach's matches, wins and the best of each kind. `/coachstats Fleming` shows one coach |
 | `/spirit` | Morale, unity, captain and fans of every team |
 | `/teamnews on` · `/teamnews off` | The private messages after your matches |
 | `/compare Kohli v Rohit` | Two players side by side |
@@ -120,6 +122,23 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/help` | The list above, with examples |
 
 Add a season to look back: `/table S5`, or a tournament number: `/statstour #12`.
+
+### Your captain
+
+The owner or a co-owner names the captain: **My club → Captain → Change captain** in the Mini App, or `/skipper`. An admin still can on the website's Challenge Data page; it is the same captain.
+
+- A batter or keeper as captain helps all batsmen, a bowler all bowlers, an all-rounder everyone in both. The page says how much.
+- The bonus counts only when the captain is in the starting eleven. If the captain is injured or not in the saved Playing XI, My club says so.
+- A match that has started keeps the captain it started with. A change counts from the next one.
+- A new captain costs the team a little unity, once. Not when the old one is injured.
+
+### Coach stats
+
+**Stats → Coaches** in the Mini App (where clubs have coaches), or `/coachstats`. A match counts for a coach who was in the club's staff when it was played.
+
+- Everyone: matches, won, lost, win rate, home and playoff wins, titles, last five, price, fees, and what each win cost.
+- By kind: the team's run rate for a Batting Coach, wickets of the fast bowlers or the spinners for a Pace or Spin Coach, catches and run outs a match for a Fielding Coach (needs the ball-by-ball record), wins after a defeat for a Mental Coach.
+- One coach's page also has the club's results without that coach, every club, every match, and the same coach in the league's other seasons. "All seasons" adds them up.
 
 ### Your home ground
 

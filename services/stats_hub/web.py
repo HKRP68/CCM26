@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "ground", "pitches", "coaches", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "captain", "ground", "pitches", "coaches", "coachstats", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -279,7 +279,7 @@ def create_app(token=None, health=None, bot=None):
             teams = views.my_teams(session, user)
             for row in teams:
                 row["sheet"], row["ground"] = club.sheet(session, row["t"], row["id"]), club.ground(session, row["t"], row["id"])
-                row["coaches"] = club.coaches(session, row["t"], row["id"])
+                row["coaches"], row["captain"] = club.coaches(session, row["t"], row["id"]), club.captain(session, row["t"], row["id"])
             try:
                 return dict(teams=teams, news=owner_news.wants(user) if teams else None)
             except Exception:
@@ -348,6 +348,17 @@ def create_app(token=None, health=None, bot=None):
             return board and dict(board, state=club.sheet(session, tour.id, team.id))
         return owned(tid, team_id, change, show)
 
+    @app.route("/api/me/captain/<int:tid>/<int:team_id>", methods=["GET", "POST"])
+    def my_captain(tid, team_id):
+        """The captain of a team the viewer runs, and what each player would give."""
+        from services import team_captain
+        from services.stats_hub import club
+
+        def show(session, tour, team):
+            board = team_captain.board(session, tour, team)
+            return board and dict(board, state=club.captain(session, tour.id, team.id))
+        return owned(tid, team_id, lambda session, tour, team, asked, user: team_captain.choose(session, tour, team, asked.get("captain"), only=user), show)
+
     @app.route("/api/me/ground/<int:tid>/<int:team_id>", methods=["GET", "POST"])
     def my_ground(tid, team_id):
         """The three pitches of a team the viewer runs: their types, the next matches and the groundstaff."""
@@ -413,6 +424,16 @@ def create_app(token=None, health=None, bot=None):
         from services import club_coaches
         from services.stats_hub import book
         return answer(lambda session: club_coaches.board(session, book.visible(session, tid)), personal=True)
+
+    @app.get("/api/t/<int:tid>/coachstats")
+    def coach_table(tid):
+        from services.stats_hub import coach_stats
+        return scoped(tid, coach_stats.table)
+
+    @app.get("/api/t/<int:tid>/coachstats/<int:coach_id>")
+    def coach_page(tid, coach_id):
+        from services.stats_hub import coach_stats
+        return scoped(tid, lambda s, t: coach_stats.one(s, t, coach_id))
 
     @app.get("/api/t/<int:tid>/pitches")
     def pitches(tid):
