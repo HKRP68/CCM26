@@ -421,6 +421,13 @@
 .md-no { color: var(--muted); min-width: 2.6rem; }
 .md-match { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
 .md-match small { display: block; color: var(--muted); }
-.md-day .action-btn, .md-tools .action-btn, .md-homes + form .action-btn { width: auto; white-space: nowrap; }
-.md-homes { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
-.md-homes span { border: 1px solid var(--border); border-radius: 8px; padding: .3rem .6rem; }
+.md-day .action-btn, .md-tools .action-btn, #home-away .action-btn { width: auto; white-space: nowrap; }
+#home-away form { margin: .7rem 0; }
+.ha-list { list-style: none; margin: .6rem 0 0; padding: 0; }
+.ha-list li { padding: .55rem 0; border-top: 1px solid var(--border); }
+.ha-list small { color: var(--muted); margin-left: .4rem; }
+.ha-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: .35rem; }
+.ha-row span { display: inline-flex; gap: 2px; border: 1px solid var(--border); border-radius: 7px; padding: 2px; }
+.ha-row i { font-style: normal; font-size: .72rem; line-height: 1.3rem; width: 1.35rem; text-align: center; border-radius: 5px; }
+.ha-home { background: rgba(34, 197, 94, .3); }
+.ha-away { background: rgba(59, 130, 246, .16); }

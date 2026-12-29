@@ -72,21 +72,22 @@ def round_robin_rounds(team_ids, double=False):
 
     Uses the standard circle method: the first slot is fixed and the rest rotate,
     so every team plays exactly once per round. An odd team count gets a ``None``
-    bye slot (that team sits out the round). ``double=True`` appends a mirrored
-    second leg (home/away reversed).
+    bye slot (that team sits out the round); it is the fixed one, which lets
+    every team change between home and away in every match. ``double=True``
+    appends a second leg with home and away reversed.
 
-    The first side of a pairing is at home. Over a single leg every team hosts
-    as often as any other (within one match when the split cannot be even).
+    The first side of a pairing is at home (``services.home_order``). Over a
+    single leg every team hosts as often as any other (within one match when the
+    split cannot be even).
     """
+    from services import home_order
     teams = [t for t in team_ids]
     if len(teams) < 2:
         return []
     if len(teams) % 2:
-        teams.append(None)  # bye marker
+        teams = [None] + teams[1:] + teams[:1]  # bye marker; the first team has the first bye
     n = len(teams)
     half = n // 2
-    seat = {t: i for i, t in enumerate(teams)}
-    odd = teams[-1] is None
     arr = list(teams)
     rounds = []
     for rno in range(n - 1):
@@ -95,17 +96,15 @@ def round_robin_rounds(team_ids, double=False):
             a, b = arr[i], arr[n - 1 - i]
             if a is None or b is None:
                 continue
-            # Odd field: hosting whoever sits an odd distance ahead is exactly
-            # even. Even field: alternate down the round, and flip the fixed
-            # first seat every other round.
-            swap = ((seat[b] - seat[a]) % (n - 1)) % 2 == 0 if odd else (rno if i == 0 else i) % 2
+            # Alternate down the round, and flip the fixed first seat every other round.
+            swap = (rno if i == 0 else i) % 2
             pairs.append((b, a) if swap else (a, b))
         rounds.append(pairs)
         # Rotate everything except the fixed first element.
         arr = [arr[0]] + [arr[-1]] + arr[1:-1]
     if double:
         rounds = rounds + [[(b, a) for (a, b) in pairs] for pairs in rounds]
-    return rounds
+    return home_order.spread(rounds)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -579,71 +578,105 @@ def set_fixture_home(session, fixture_id, team_id):
     return fx
 
 
-def balance_homes(session, tournament_id):
-    """Even out home matches among the unplayed league fixtures. Caller commits.
+def home_games(session, tournament_id, now=None, *, lock=False):
+    """``(tournament, stage, fixtures, fixed)`` of the league whose home sides can be arranged.
 
-    Played matches count but never change, and neither do neutral ones. Moving
-    a match to the other side's home re-stamps its pitch and ground when those
-    follow the home team. Returns how many fixtures moved.
+    ``stage`` is None without Tournament Studio. ``fixed`` holds the ids of the
+    matches that stay as they are: played, being played, on a match day that has
+    opened, or with a pitch both captains were already told. ``lock`` holds the
+    rows, so that none of them starts meanwhile.
     """
-    from collections import Counter, deque
-    from models import Tournament, TournamentMatch
-    tid = int(tournament_id)
-    tour = session.get(Tournament, tid)
+    from datetime import datetime
+    from sqlalchemy.orm import defer
+    from models import Tournament, TournamentMatch as F
+    from services import home_ground, tournament_studio
+    now = now or datetime.utcnow()
+    tour = session.get(Tournament, int(tournament_id))
+    if tour is None:
+        return None, None, [], set()
+    stage = tournament_studio.active_stage(session, tour.id) if tournament_studio.is_enabled(session, tour.id) else None
+    ask = (session.query(F).options(defer(F.scorecard_json))
+           .filter(F.tournament_id == tour.id, F.stage.in_(LEAGUE_STAGES),
+                   F.tournament_stage_id == stage.id if stage else F.tournament_stage_id.is_(None)))
+    if lock:
+        ask = ask.order_by(F.id).with_for_update().populate_existing()
+    rows = ask.all()
+    rows = [fx for fx in rows if fx.team1_id and fx.team2_id and fx.home_team_id in (fx.team1_id, fx.team2_id)]
+    if rows and all(fx.match_day for fx in rows):
+        rows.sort(key=lambda fx: (fx.match_day, fx.round_no, fx.match_no, fx.id))
+    else:
+        rows.sort(key=lambda fx: (fx.round_no, fx.match_no, fx.id))
+    fixed = {fx.id for fx in rows if home_ground.told(fx, now)
+             or (fx.match_day and fx.opens_at and fx.opens_at <= now)}
+    return tour, stage, rows, fixed
+
+
+def _arranged(fixtures, fixed):
+    """``{fixture id: home team}`` after every team takes turns between home and away."""
+    from services import home_order
+    return home_order.arrange([(fx.id, fx.team1_id, fx.team2_id, fx.home_team_id, fx.id in fixed, fx.match_day)
+                               for fx in fixtures])
+
+
+def home_plan(session, tournament_id, now=None):
+    """What the website shows about home and away, or None without league fixtures.
+
+    ``teams`` maps each team to its matches as ``(day or round, at home)`` in
+    playing order. ``turn`` is how many matches ``balance_homes`` would move,
+    and ``chosen`` how many of those have a pitch their owner picked.
+    """
+    from services import home_order
+    _, _, fixtures, fixed = home_games(session, tournament_id, now)
+    if not fixtures:
+        return None
+    home = _arranged(fixtures, fixed)
+    teams, after = {}, {}
+    for fx in fixtures:
+        for team in (fx.team1_id, fx.team2_id):
+            teams.setdefault(team, []).append((fx.match_day or fx.round_no, fx.home_team_id == team))
+            after.setdefault(team, []).append(home[fx.id] == team)
+    turned = [fx for fx in fixtures if home[fx.id] != fx.home_team_id]
+    # The longest row of anybody, an away one before a home one of the same length.
+    longest, away, worst = max((home_order.longest([at for _, at in games], side), not side, team)
+                               for team, games in teams.items() for side in (True, False))
+    return dict(teams=teams, by_day=all(fx.match_day for fx in fixtures), turn=len(turned),
+                chosen=sum(fx.ground_slot is not None for fx in turned), worst=worst, worst_home=not away, longest=longest,
+                after=max(map(home_order.longest, after.values())))
+
+
+def balance_homes(session, tournament_id, now=None):
+    """Let every team take turns between home and away. Caller commits.
+
+    Who meets whom, and when, stays. Two teams that meet twice are at home once
+    each. What ``home_games`` calls fixed counts but never changes, and neither
+    do neutral matches. Moving a match to the other side's home re-stamps its
+    pitch and ground when those follow the home team. Returns how many moved.
+    """
+    from models import TournamentTeam
+    from services import home_ground
+    tour, stage, fixtures, fixed = home_games(session, tournament_id, now, lock=True)
     if tour is None:
         return 0
-    fixtures = [fx for fx in session.query(TournamentMatch)
-                .filter(TournamentMatch.tournament_id == tid,
-                        TournamentMatch.tournament_stage_id.is_(None),
-                        TournamentMatch.stage.in_(LEAGUE_STAGES))
-                .order_by(TournamentMatch.round_no, TournamentMatch.match_no).all()
-                if fx.team1_id and fx.team2_id and fx.home_team_id in (fx.team1_id, fx.team2_id)]
-    hosts = Counter(fx.home_team_id for fx in fixtures)
-    before = {fx.id: fx.home_team_id for fx in fixtures}
-    teams = sorted({t for fx in fixtures for t in (fx.team1_id, fx.team2_id)})
-
-    def chain(start):
-        """The fewest matches to turn round so that one home match goes from
-        ``start`` to a team with two fewer. Teams in between keep their number."""
-        came, line = {start: None}, deque([start])
-        while line:
-            here = line.popleft()
-            if hosts[start] - hosts[here] > 1:
-                turned = []
-                while came[here]:
-                    turned.append(came[here])
-                    here = came[here].home_team_id
-                return turned
-            for fx in fixtures:
-                if fx.status == "scheduled" and fx.home_team_id == here:
-                    other = fx.team2_id if here == fx.team1_id else fx.team1_id
-                    if other not in came:
-                        came[other] = fx
-                        line.append(other)
-        return []
-    while True:  # each round lowers the spread, so this ends
-        turned = next(filter(None, map(chain, sorted(teams, key=lambda t: -hosts[t]))), None)
-        if not turned:
-            break
-        for fx in turned:
-            other = fx.team2_id if fx.home_team_id == fx.team1_id else fx.team1_id
-            hosts[fx.home_team_id] -= 1
-            hosts[other] += 1
-            fx.home_team_id = other
-    changed = [fx for fx in fixtures if before[fx.id] != fx.home_team_id]
-    if changed:
-        from models import TournamentTeam
-        from services import home_ground
-        grounds = {t.id: t.home_stadium for t in
-                   session.query(TournamentTeam).filter_by(tournament_id=tid).all()}
-        for fx in changed:
-            if (tour.pitch_mode or PITCH_MODE_HOST) in (PITCH_MODE_HOME, PITCH_MODE_TEAM_PREF):
-                fx.pitch_type = None
-            home_ground.release(fx)
-            if fx.venue and fx.venue == grounds.get(before[fx.id]):
-                fx.venue = None
-        session.flush()
-        assign_fixture_venues(session, tid)
+    home = _arranged(fixtures, fixed)
+    changed = [fx for fx in fixtures if fx.home_team_id != home[fx.id]]
+    if not changed:
+        return 0
+    one_ground = bool(stage and stage.config.get("venue"))
+    grounds = {t.id: t.home_stadium for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
+    for fx in changed:
+        if (tour.pitch_mode or PITCH_MODE_HOST) in (PITCH_MODE_HOME, PITCH_MODE_TEAM_PREF):
+            fx.pitch_type = None
+        home_ground.release(fx)
+        if fx.venue and not one_ground and fx.venue == grounds.get(fx.home_team_id):
+            fx.venue = None
+        fx.home_team_id = home[fx.id]
+        if fx.team2_id == fx.home_team_id:      # the home team is named first everywhere
+            fx.team1_id, fx.team2_id = fx.team2_id, fx.team1_id
+    session.flush()
+    assign_fixture_venues(session, tour.id)
+    if stage:
+        from services import tournament_studio
+        tournament_studio._event(session, stage, "home sides arranged", changed=len(changed))
     return len(changed)
 
 

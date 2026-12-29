@@ -141,7 +141,14 @@ class PageTests(F.FourTeamCase):
         self.assertIn("moved to Day 3", self.post("move", fixture_id=fx.id, day_no=3))
         self.assertIn("Day 1 is open", self.post("open_next"))
         self.assertTrue(self.lss.fixture_in_open_round(self.session, self.day(1)[0]))
-        self.assertIn("evenly", self.post("balance_homes"))
+        rows = [f for f in self.md.fixtures(self.session, self.tour) if f.status == "scheduled" and f.opens_at > datetime.utcnow()]
+        for f in rows:      # the lower number is at home everywhere, as bad as it gets
+            f.home_team_id = min(f.team1_id, f.team2_id)
+        self.session.commit()
+        page = self.client.get(self.url).get_data(as_text=True)
+        self.assertIn("matches in a row. The button", page)
+        self.assertIn("takes turns between home and away now", self.post("balance_homes"))
+        self.assertIn("already shared as evenly", self.post("balance_homes"))
         self.assertIn("off", self.post("off"))
         self.assertEqual(self.md.days(self.session, self.tour), [])
 

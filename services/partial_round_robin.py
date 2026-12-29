@@ -159,6 +159,9 @@ def build_schedule(team_ids, match_target=None):
     # Repeated pairs reverse their original home/away, even after balancing.
     reverse = {frozenset((a, b)): (b, a) for pairs in first for a, b in pairs}
     second = [[reverse[frozenset(pair)] for pair in pairs] for pairs in second]
+    from services import home_order
+    arranged = home_order.spread(first + second)
+    first, second = arranged[:len(first)], arranged[len(first):]
     rounds = []
     for phase, phase_rounds in ((1, first), (2, second)):
         for pairs in phase_rounds:

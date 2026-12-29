@@ -1,4 +1,25 @@
-## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (branch only, not in `main` yet)
+## 2026-12-29: home and away take turns (not merged yet)
+
+**The user asked**: home and away matches are scattered, a team plays its first home match after seven away matches; fix it and make something better.
+
+**What was wrong**: every team had 14 home and 14 away matches in Season 7, but with an odd number of teams the generator put them in blocks: up to 14 in a row on one side (Bihar Babuaans), first home match as match 8 (Los Reyes Jaipur). The old button only made the *number* even.
+
+**Completed**
+- `services/home_order.py` (new, pure Python): `arrange` decides the home sides of a whole league in playing order: two teams that meet twice are home once each, then home and away take turns, also inside a match day; fixed matches stay. `spread` does it for rounds of pairs. Same answer every time.
+- `services/league_schedule_service.py`: `round_robin_rounds` keeps the free slot of an odd league fixed (so turns can be perfect) and uses `spread`; `balance_homes` rewritten on top of `arrange`, works for Tournament Studio leagues too, and puts the home team first in the fixture; new `home_games` (what may change: not played, live, told, or on an opened day) and `home_plan` (for the website).
+- `services/tournament_studio.py`, `partial_round_robin.py`, `cross_group_schedule.py`, `auction_league_service.py`: new schedules go through `spread`. Studio's `manual` rounds stay as written.
+- `admin.py`, `templates/admin_tournament_match_days.html`, `static/css/admin_tournament.css`: section "Home and away" on Match days with every team's row of home and away; first on the page while somebody has more than two in a row. The button says how many matches change and how many picked pitches are cleared.
+- Tried on the real Season 7 fixtures (from the user's info file): longest row 14 -> 2, latest first home match is a team's 3rd, 14 home and 14 away for everybody, 114 of 210 matches change sides, opponents and days unchanged.
+
+- Leagues above 24 teams skip the slow last polish (`BIG`), so 60 teams take about a second; the number of home matches is exact at every size (`even_out`).
+
+**The user must do**: deploy, then Match days -> "Take turns: change 114 matches" before Day 1 opens (01 Jan 2027 00:00 IST), and before owners pick pitches: a picked pitch of a match that changes sides is cleared.
+
+**Tests** (`python -m pytest --asyncio-mode=auto -q <file>`, each file alone, 53 files that touch schedules, baseline from a worktree of `c893835`): only the same 6 failures as the baseline (test_admin_fixture_delete_and_reset 1, test_event_studio 1, test_tournament_injuries 1, test_webapp_tournament 1, test_tournament_studio 2). New: `tests/test_home_order.py` 11 passed; `tests/test_match_days_website.py` 11 passed.
+
+**Next step**: open the pull request when the user says so, then merge on their word.
+
+## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (pull request #726, merged into `main` as `95c31ed`)
 
 **The user asked**: a Bat First XI and a Bowl First XI in the Mini App, to manage both. Two teams could be saved before (`main` and `bowl`), but as "Main team" and "When bowling first", with the second behind a text and a button, so nobody found it.
 
@@ -16,11 +37,11 @@
 
 **Known bugs**: none new.
 
-**Pending**: a pull request, when the user says yes; it also holds the entry below (both teams in the caption). Then deploy the main bot with the website, and Stats HQ.
+**Pending**: the user deploys the main bot with the website, then Stats HQ.
 
-**Exact next step**: wait for the user's answer about the pull request.
+**Exact next step**: none in the code.
 
-## 2026-12-28: both teams in the caption of the Playing XI picture (branch only, not in `main` yet)
+## 2026-12-28: both teams in the caption of the Playing XI picture (pull request #726, merged into `main` as `95c31ed`)
 
 **The user asked**: whether the Playing XI picture changes when an owner changes the XI during a match, and to show both teams in its caption, as rich text, hidden.
 
@@ -39,9 +60,9 @@
 
 **Known bugs**: none new.
 
-**Pending**: a pull request, when the user says yes. An updated picture after an Impact Player swap was offered, not approved.
+**Pending**: an updated picture after an Impact Player swap was offered, not approved.
 
-**Exact next step**: wait for the user's answer about the pull request.
+**Exact next step**: none in the code.
 
 ## 2026-12-28: a warm-up ends with the pictures of its tournament (pull request #725, merged into `main` as `6246e4b`)
 
