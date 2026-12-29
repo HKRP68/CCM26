@@ -1,4 +1,4 @@
-"""Stats HQ for the people who run a team: /myclub, /teamsheet, /skipper, /ground, /spirit and /teamnews."""
+"""Stats HQ for the people who run a team: /myclub, /ready, /teamsheet, /skipper, /ground, /spirit and /teamnews."""
 import asyncio
 import logging
 
@@ -10,7 +10,7 @@ from services.rich_message import edit_rich
 
 logger = logging.getLogger(__name__)
 TOLD = {
-    "on": "🔔 On. After each match of your team I write to you here: the result, your place, what you still need, and what moved in the dressing room.",
+    "on": "🔔 On. On match days I write to you here in the morning: who you play and whether your team is ready. After each match: the result, your place, what you still need, and what moved in the dressing room.",
     "off": "🔕 Off. I won't write to you about your team. The figures stay in /myclub.",
 }
 NO_TEAM = "You don't run a team in {}. The admin of the tournament sets who owns a team."
@@ -118,6 +118,52 @@ def sheet_card(session, tour, team):
     if state == "ready":
         return card, ()
     return card, ((InlineKeyboardButton("Use my best team" if state == "none" else "Put it right for me", callback_data=f"xi:best:{tour.id}:{team.id}"),),)
+
+
+def ready_card(session, tour, team):
+    """What the team still needs before its next matches, for its owner only."""
+    from services import match_ready as R
+    from services.stats_hub import ready_news as T
+    from utils.tournament_time import format_ist
+    card = S.Card(f"{team.name}: Match Ready", f"/t/{tour.id}/club/{team.id}", button="Open my club").text(tour.name)
+    board = R.board(session, tour, team, scout=True)
+    if board is None:
+        return card.text("There is nothing to prepare now: your team has no match left to play." if tour.status == "completed" or not R.matches(session, tour, team)[1] else
+                         "This tournament asks nothing of you before a match.")
+    when = f"Day {board['day']}" + ("" if board["open"] else f", opens {format_ist(board['opens'])}") if board["day"] else "Next match"
+    card.text("\n\n".join([when, *("\n".join([T.game_line(g), *T.opponent_lines(g)]) for g in board["games"][:T.SHOWN])]))
+    card.text(("✅ You are Match Ready." if board["ready"] else f"Match Ready: {board['done']} of {board['of']}") + "\n" + "\n".join(
+        " ".join(T.item_line(i)) + (f" {T.COMMANDS[i['go']]}" if i["ok"] is False else "") for i in board["items"]))
+    card.note = "Only you see this. The ticks change by themselves."
+    return card
+
+
+async def ready(update, context):
+    """/ready: is the team ready for its next matches, and what is missing."""
+    if update.effective_message is None or update.effective_user is None:
+        return
+    person, text, held = update.effective_user.id, " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+    if update.effective_chat.type != "private":
+        name = getattr(context.bot, "username", None)
+        button = InlineKeyboardButton("✅ Am I ready?", url=f"https://t.me/{name}?start=ready") if name else None
+        await update.effective_message.reply_text("What your team still misses is for you only. See it in our private chat.",
+                                                  reply_markup=InlineKeyboardMarkup([[button]]) if button else None)
+        return
+
+    def build(session):
+        from services.stats_hub import club, owner_news
+        owner_news.reached(person)
+        tour, _rest = S.choose(session, text, held)
+        if tour is None:
+            return None
+        own = club.mine(session, person)
+        here = [row for row in own if row[0].id == tour.id] or ([row for row in own if row[0].status == "active"] if not text else [])
+        if not here:
+            return S.Card("Your team", f"/t/{tour.id}", button="Open Stats HQ").text(NO_TEAM.format(tour.name)), ()
+        card = ready_card(session, *here[0])
+        card.extra = [(team.name[:40], f"/t/{t.id}/club/{team.id}") for t, team in here[1:5]]
+        return card, ()
+    await S._answer(update, context, build)
 
 
 async def teamsheet(update, context):
@@ -456,6 +502,7 @@ def news_button(context):
 
 def register(application):
     application.add_handler(CommandHandler("myclub", myclub))
+    application.add_handler(CommandHandler("ready", ready))
     application.add_handler(CommandHandler("teamsheet", teamsheet))
     application.add_handler(CommandHandler("skipper", skipper))
     application.add_handler(CommandHandler("ground", ground))

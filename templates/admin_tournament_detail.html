@@ -1256,7 +1256,7 @@
 {% if owner_news %}
 <section class="section-card" id="owner-news">
   <h2>🔔 Private messages to team owners</h2>
-  <p>After each match, Stats HQ writes to the owner and co-owners of both teams: the result, their place and what they still need, morale, unity, captain and fans, injuries, and the next match.</p>
+  <p>On match days Stats HQ writes to every owner in the morning whether their team is ready, and once more in the evening if something is still missing. After each match, it writes to the owner and co-owners of both teams: the result, their place and what they still need, morale, unity, captain and fans, injuries, and the next match.</p>
   <p>{% if owner_news.hub %}Stats HQ is running as @{{ owner_news.hub.name }}.{% else %}<strong>Stats HQ is not running now</strong>, so no messages go out.{% endif %}</p>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="set_owner_news"><input type="hidden" name="on" value="{{ 0 if owner_news.on else 1 }}">
     <p>These messages are <strong>{{ 'on' if owner_news.on else 'off' }}</strong> for this tournament.</p>

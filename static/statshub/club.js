@@ -66,9 +66,23 @@
   }
   function news() {
     const box = h("div", { class: "panel switch" });
-    const draw = (state) => box.replaceChildren(h("div", null, h("b", null, state === "off" ? "Messages are off" : state === "blocked" ? "Press Start in the bot first" : "Messages are on"), h("p", null, state === "blocked" ? "Telegram lets me write to you only after you press Start in our chat." : "After each match the bot writes to you: result, place, what you need, dressing room and next match.")),
+    const draw = (state) => box.replaceChildren(h("div", null, h("b", null, state === "off" ? "Messages are off" : state === "blocked" ? "Press Start in the bot first" : "Messages are on"), h("p", null, state === "blocked" ? "Telegram lets me write to you only after you press Start in our chat." : "On match days the bot writes to you in the morning whether your team is ready. After each match: result, place, what you need, dressing room and next match.")),
       h("button", { type: "button", class: "btn" + (state === "off" ? "" : " soft"), onclick: async (e) => { const next = state === "off" || state === "blocked" ? "on" : "off"; e.currentTarget.disabled = true; try { HQ.news = await HQ.choose(next); } catch (x) { HQ.toast(x.message); } draw(HQ.news); } }, state === "off" || state === "blocked" ? "Turn on" : "Turn off"));
     draw(HQ.news); return box;
+  }
+  /* Match Ready: the next matches, a few words on each opponent, and what the team still misses. The bot ticks it. */
+  const PLACES = { xi: "xi/", captain: "captain/", ground: "ground/", coaches: "coaches/" }, DO = { fit: "Change", xi: "Set now", bowl: "Change", captain: "Choose", pitch: "Choose", coaches: "Open" };
+  const either = (list) => list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list.at(-1)}` : list.join("");
+  function ready(b, id) {
+    if (!b) return null;
+    const game = (g) => { const s = g.scout || {}, form5 = s.form && s.form.length > 0, pitch = g.pitch || either(s.pitches || []);
+      return h("li", null, h("b", null, `v ${g.vs}`), h("span", { class: "tag" }, { home: "🏠 Home", away: "✈️ Away" }[g.at] || "Neutral ground"),
+        (form5 || s.man || pitch) && h("small", null, form5 && h("span", { class: "form-line" }, form(s.form.slice().reverse())), s.man && h("span", null, "Watch out for ", h("b", null, s.man)), pitch && h("span", null, `Pitch: ${pitch}`))); };
+    const item = (i) => h("li", { class: i.ok ? "ok" : i.ok === false ? "no" : null }, i.ok == null ? h("span", { class: "dot", "aria-hidden": "true" }) : icon(i.ok ? "check" : "close"),
+      h("span", null, i.ok === false && i.words ? [h("b", null, i.name), h("small", null, i.words)] : i.name), i.ok === false && link(T(PLACES[i.go] + id), { class: "btn", "aria-label": `${DO[i.key]}: ${i.name}` }, DO[i.key]));
+    const when = b.day ? `Day ${b.day}${b.open ? "" : ", " + HQ.opening({ opens: b.opens }).replace("Opens", "opens")}` : "Next match";
+    return h("div", { class: "panel team-set match-ready " + (b.ready ? "ready" : "none") }, h("div", { class: "ready-head" }, h("b", null, b.ready ? "You are Match Ready" : "Match Ready"), h("span", null, b.ready ? icon("check") : `${b.done} of ${b.of}`)),
+      h("p", null, when), h("ul", { class: "ready-games" }, b.games.slice(0, 4).map(game)), b.games.length > 4 && h("p", null, `And ${b.games.length - 4} more.`), !b.ready && h("ul", { class: "ticks ready-items" }, b.items.map(item)));
   }
   /* Pages of the club with nothing to decide now: one line of buttons, no panels. */
   function shortcuts(me, room) {
@@ -80,12 +94,14 @@
   pages.club = async (route, ov) => {
     const own = (HQ.mine || []).filter((m) => m.t === ov.tournament.id), id = +route.args[0] || (own[0] || {}).id, me = own.find((m) => m.id === id), names = me && me.captain ? me : null;
     if (!id) return HQ.initData && !HQ.mine ? h("div", { class: "sk tall" }) : empty("No club here yet", "This page is for the owners of a team in this tournament. The tournament's admin sets who owns which team.", link(T("table"), { class: "btn" }, "See every team"));
-    const x = await get(`/api/t/${HQ.tid}/team/${id}`), t = x.team, st = x.stands, mine = own.some((m) => m.id === id), row = ov.table.find((r) => r.team_id === id);
+    const [x, prep] = await Promise.all([get(`/api/t/${HQ.tid}/team/${id}`), me && HQ.initData ? HQ.private(`/api/me/ready/${me.t}/${id}`).then((r) => r.ready, () => null) : null]);
+    const t = x.team, st = x.stands, mine = own.some((m) => m.id === id), row = ov.table.find((r) => r.team_id === id);
     const next = HQ.toPlay(ov.fixtures, id), hurt = ov.injuries.filter((i) => i.team === t.name);
     const heads = [[st.place ? ordinal(st.place) : DASH, st.group || "place"], [st.points, "points"], [`${x.record.w}-${x.record.l}`, "won, lost"], [st.left, "to play"]];
     const warm = (ov.warmups || []).filter((f) => f.status !== "completed" && (f.team1.id === id || f.team2.id === id));
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("club/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
-      HQ.sheet.reminder(me), HQ.captain.reminder(me, x.room), HQ.ground.reminder(me), HQ.coaches.reminder(me),
+      ready(prep, id), !prep && HQ.sheet.reminder(me), !prep && HQ.captain.reminder(me, x.room), !(prep && me.ground && me.ground.state === "types") && HQ.ground.reminder(me),
+      !(prep && me.coaches && ["unpaid", "hire", "sponsor"].includes(me.coaches.state)) && HQ.coaches.reminder(me),
       coat(t, row && row.form.length ? h("span", { class: "form-line", style: { margin: 0 } }, form(row.form)) : null, heads), need(st, ov.tournament), shortcuts(me, x.room),
       warm.length > 0 && section("Warm-up", null, h("div", { class: "list" }, warm.map((f) => matchRow(f))), note("To play it, reply to the other owner in the group with the tournament command and the word warmup. It counts for nothing.")),
       next.length > 0 && section("Next match", next.length > 1 && more(T(`team/${id}/results`), `${next.length} to play`), duel(next[0], id, ov)),
@@ -96,5 +112,5 @@
       mine && HQ.news && section("Messages from the bot", null, news()),
       h("div", { class: "actions" }, link(T("team/" + id), { class: "btn soft" }, "Team figures"), link(T(`stats/whatif/${id}`), { class: "btn soft" }, "What happens when…"))];
   };
-  HQ.club = { coat, need, room, rooms, shortcuts };
+  HQ.club = { coat, need, room, rooms, shortcuts, ready };
 })();

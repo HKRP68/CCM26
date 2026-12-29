@@ -1,4 +1,23 @@
-## 2026-12-29: home and away take turns (not merged yet)
+## 2026-12-29: Match Ready, a checklist before every match (not merged yet)
+
+**The user asked**: a match-day or match checklist for each team, by text and in the Mini App, or something better. They approved this plan: the bot ticks the list itself, a card in My club, a morning message and a later one only where something is missing, `/ready`, two lines about the opponent, and a list for the admin. No penalty, no names in public.
+
+**Completed**
+- `services/match_ready.py` (new): `board(session, tour, team)` is the one answer for all four places. Matches: what the open match day still holds for the team, else its next day, else (without match days) the next match. Lines: nobody injured but still picked, Bat First XI, Bowl First XI, captain (fit, in both elevens), pitch of each home match, coaches (paid, a Head Coach, a sponsor). While the coach or pitch draft is on those lines are left out: their own panels say it. `scouting` gives public figures of the opponent only. `times`/`stage`: the hours of the two messages. `overview`: the website's list.
+- `services/stats_hub/ready_news.py` (new): the letters and `ReadyDesk`, a `Letters` that looks at the clock. First message at 08:00 IST (or when the day opens, if later), last one six hours before the day closes (never 23:00 to 8:00), checked again every five minutes, so a player hurt in the evening is still told. One note a person, day and team in `tournament_channel_posts` (`ready:<day>:<opens>:<first|last>:<team>`, kind `hq_owner`); same switches as the messages after a match.
+- `handlers/stats_club.py`, `handlers/stats_bot.py`: `/ready`, private only, and `?start=ready`. `stats_bot.py` starts the desk with the owner news.
+- `services/stats_hub/web.py`: `GET /api/me/ready/<tournament>/<team>`, owners only. `static/statshub/club.js`, `style.css`: the card on top of My club; it replaces the separate panels about the Playing XI, captain, pitch types and coaches, so nothing is said twice.
+- `admin.py`, `templates/admin_tournament_match_days.html`: section "Match Ready: 11 of 15 teams" on Match days, with what each team misses and whom to remind.
+
+**One change from the plan, on purpose**: without a Bowl First XI the Bat First XI plays both ways, and the Mini App has a button that says exactly that. So this is shown with a neutral dot and does not count as missing.
+
+**Tests** (each file alone, `python -m pytest --asyncio-mode=auto -q <file>`): new `tests/test_match_ready.py` (22, with `statshub_ready_ui_test.cjs`); more in `test_stats_club.py`, `test_match_days_website.py`, `statshub_club_ui_test.cjs`. 44 files that touch these parts: all pass but `test_bot_menu_commands` 1, which fails the same way without this change (`git stash`). Looked at in Chromium at 390 and 340 px, and the website at 1280 and 390.
+
+**Offered, not built**: a button on the website that reminds the teams that aren't ready right now.
+
+**Next step**: open the pull request when the user says so, then merge on their word. Stats HQ and the website must both be deployed.
+
+## 2026-12-29: home and away take turns (pull request #727, merged into `main` as `2eef3ce`)
 
 **The user asked**: home and away matches are scattered, a team plays its first home match after seven away matches; fix it and make something better.
 
@@ -17,7 +36,7 @@
 
 **Tests** (`python -m pytest --asyncio-mode=auto -q <file>`, each file alone, 53 files that touch schedules, baseline from a worktree of `c893835`): only the same 6 failures as the baseline (test_admin_fixture_delete_and_reset 1, test_event_studio 1, test_tournament_injuries 1, test_webapp_tournament 1, test_tournament_studio 2). New: `tests/test_home_order.py` 11 passed; `tests/test_match_days_website.py` 11 passed.
 
-**Next step**: open the pull request when the user says so, then merge on their word.
+**Next step**: nothing open here. Ask whether the button was pressed on the live tournament before Day 1.
 
 ## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (pull request #726, merged into `main` as `95c31ed`)
 

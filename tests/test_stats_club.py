@@ -175,6 +175,18 @@ def test_knocked_out_and_still_in(hall):
     assert fate == {mum: "through", dlh: "through", che: "through", kol: "out"}
 
 
+def test_what_an_owner_reads_about_the_opponent(hall):
+    """Match Ready, once there are results: public figures of the season."""
+    from services import match_ready
+    from services.stats_hub import book
+    fixture = hall.db.query(TournamentMatch).filter_by(match_no=7).one()
+    foe = hall.db.get(TournamentTeam, fixture.team2_id)
+    seen = match_ready.scouting(hall.db, hall.tour, fixture, foe.id)
+    best = max((p for p in book.read(hall.db, hall.tour).players.values() if p["tid"] == foe.id), key=lambda p: p["mvp"])
+    assert seen["man"].startswith(best["name"] + ", ") and (f"{best['r']} runs" in seen["man"] or f"{best['w']} wicket" in seen["man"])
+    assert seen["form"] and set(seen["form"]) <= set("WLTN") and seen["pitches"] == []
+
+
 def test_the_table_place_before_a_match(hall):
     db, tour = hall.db, hall.tour
     before = club.places(db, tour)

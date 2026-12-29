@@ -341,6 +341,13 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 
 /* Naming the team (sheet.js) */
 .team-set{margin-bottom:18px;border-left:5px solid var(--good)}.team-set.none,.team-set.fix{border-color:var(--pink)}
+/* Match Ready (club.js) */
+.match-ready{display:grid;gap:10px}.match-ready p{color:var(--ink-2);font-size:13.5px;margin:0}.ready-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font:italic 800 27px/1.05 var(--big);text-transform:uppercase}
+.ready-head span{white-space:nowrap;color:var(--pink)}.match-ready.ready .ready-head span{color:var(--good);align-self:center}.ready-head .icon{width:26px;height:26px}
+.ready-games{display:grid;gap:8px;margin:0;padding:0;list-style:none}.ready-games li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding-top:8px;border-top:1px solid var(--line)}
+.ready-games .tag{font-size:13.5px;white-space:nowrap}.ready-games small{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;color:var(--ink-2);font-size:13.5px}.ready-games small b{color:var(--ink)}.ready-games .form-line{margin:0}
+.ticks.ready-items{display:grid;gap:0;margin:0;padding:0;font-size:15px}.ready-items li{display:flex;align-items:center;gap:10px;min-height:42px;padding:5px 0;border-top:1px solid var(--line)}.ready-items li>span:not(.dot){flex:1;min-width:0}
+.ready-items .icon{width:20px;height:20px;flex:none}.ready-items small{display:block;color:var(--ink-2);font-weight:400;font-size:13.5px}.ready-items .btn{flex:none}.ready-items .dot{flex:none;width:8px;height:8px;margin:0 6px;border-radius:50%;background:var(--ink-2)}
 .sheet-edit .choice{margin-bottom:16px}
 .choice.plans{display:grid;grid-template-columns:1fr 1fr;gap:8px}.choice.plans button{display:grid;gap:2px;align-content:center;min-height:60px;padding:8px 14px;text-align:left}.plans b{font:italic 800 23px/1.05 var(--big);text-transform:uppercase;color:var(--ink)}
 .plans small.good{color:var(--good)}.plans small.bad{color:var(--bad)}.choice.plans button[aria-pressed=true] :is(b,small){color:var(--navy)}

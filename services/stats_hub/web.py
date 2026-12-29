@@ -348,6 +348,12 @@ def create_app(token=None, health=None, bot=None):
             return board and dict(board, state=club.sheet(session, tour.id, team.id))
         return owned(tid, team_id, change, show)
 
+    @app.get("/api/me/ready/<int:tid>/<int:team_id>")
+    def my_ready(tid, team_id):
+        """What a team the viewer runs still needs before its next matches."""
+        from services import match_ready
+        return owned(tid, team_id, None, lambda session, tour, team: dict(ready=match_ready.board(session, tour, team, scout=True)), after=True)
+
     @app.route("/api/me/captain/<int:tid>/<int:team_id>", methods=["GET", "POST"])
     def my_captain(tid, team_id):
         """The captain of a team the viewer runs, and what each player would give."""
