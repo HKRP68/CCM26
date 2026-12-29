@@ -36,7 +36,8 @@
       h("div", { class: "meters" }, meter("Morale", r.morale, r.morale_word), meter("Unity", r.unity, r.unity_word, "g"), meter("Captain form", r.cpi, null, "p")),
       r.counts && h("div", { class: "worth" }, h("span", null, "Every player gets ", h("b", null, points(r.spirit))), r.crowd >= 0.05 && h("span", null, "At home the crowd adds ", h("b", null, points(r.crowd)))));
     const club = r.fans != null && h("div", { class: "tiles" }, tile("Fans", r.fans.toLocaleString("en")), r.reputation != null && tile("Reputation", r.reputation), r.tier && tile("Known as", r.tier));
-    const review = r.review && h("div", { class: "panel" }, h("div", { class: "captain" }, h("p", { class: "who" }, r.review.text), h("span", { class: "val" }, h("b", null, r.review.score), h("small", null, "of 100"))));
+    const review = r.review && h("div", { class: "panel" }, h("div", { class: "captain" }, h("p", { class: "who" }, r.review.text), h("span", { class: "val" }, h("b", null, r.review.score), h("small", null, "of 100"))),
+      [["What worked", r.review.best, "up"], ["Work on", r.review.improve, "down"]].map(([title, rows, tone]) => rows && rows.length > 0 && h("div", { class: "told" }, h("h3", { class: tone }, title), h("ul", null, rows.map((p) => h("li", null, h("b", null, p.title), " ", p.detail))))));
     return [h("div", { class: "cols even" },
       h("div", null, section("Team spirit", null, spirit), club && section("Club", null, club)),
       h("div", null, captain(r, own), review && section("Last review", null, review))),

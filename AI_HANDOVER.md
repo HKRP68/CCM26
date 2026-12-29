@@ -1,3 +1,37 @@
+## 29 Dec 2026 (4): results in the channel, a better last review, 40,000 fans, more ways to earn (in progress)
+
+The user asked for: match results with the summary in the channel; a "Last review" that is not always
+"death-overs bowling 100/100"; every team starts with 40,000 fans; merchandise, about 20 physios to hire, more
+ways to earn; ideas.
+
+### Done
+1. **Last review from the real match** (`services/match_review.py`, new). The old score was only the share of
+   overs by "frontline" bowlers, so nearly always 100 and always the same line. Now about 15 kinds of findings
+   (each part of the innings with bat and ball, key spell, use of bowlers, bowling changes, one bad over, pace against
+   spin, stands, collapse, dot balls, sixes, dropped catches, run-outs, wides, chase, defended total, Impact Player,
+   the calls themselves), each worth runs against normal. Names and figures, a tip for each weak point, "again" when it
+   happens twice, another best line when two are close. `captain_review._from_the_match` uses it; without ball-by-ball figures
+   the old rules still judge the calls. Only sides where a person made calls get one, as before. Old saved
+   reviews keep their old words; the next match writes a new one.
+   Shown in Stats HQ (`club._review`, `club.js`: What worked / Work on) and one line on the result card.
+2. **40,000 fans at the start of every season** (`tournament_dynamics_config` fans base 40,000, floor 20,000).
+   `club_fans(session, team)` = 40,000 + what this season's `ClubLedger` rows moved, so older seasons don't count and
+   no stored row has to be changed. `recompute_club` folds each tournament by itself (Lets Play clubs keep
+   one total); losing costs less each time. A full home crowd (rating bonus) now needs 120,000 fans, not 40,000.
+
+### Pending, in this order
+3. Result with the summary picture in the news channel (`Tournament.news_chat_id`), once per result.
+4. Merchandise, 20 physios (own direct hire, not a draft round), more income.
+5. Pictures, answer to the user with ideas, ask about the pull request.
+
+### Tests (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>`)
+`test_match_review` 12 (new), `test_captain_review` 15, `test_dressing_room` 17, all `test_dynamics_*`,
+`test_tournament_dynamics_core` 43, `test_stats_club`, `test_stats_after_match`, `test_club_coaches*`, `test_match_ready`,
+`test_pitch_draft` pass. Old failures: `test_match_dynamics` 2 (same with `git stash`), `test_webapp_tournament` 1.
+
+### Next step
+`services/tournament_channels.py`: let `channels(tour)` readers for match results also include `news_chat_id`.
+
 ## 2026-12-29: Match Ready, a checklist before every match (pull request #728, merged into `main` as `dd3ca0f`)
 
 **The user asked**: a match-day or match checklist for each team, by text and in the Mini App, or something better. They approved this plan: the bot ticks the list itself, a card in My club, a morning message and a later one only where something is missing, `/ready`, two lines about the opponent, and a list for the admin. No penalty, no names in public.

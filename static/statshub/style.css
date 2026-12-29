@@ -325,6 +325,7 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .lane{grid-column:1/-1;height:14px;margin:0 3px;background:var(--panel-2);transform:var(--lean);overflow:hidden;border-radius:1px;box-shadow:inset 0 0 0 1px var(--line)}.lane i{display:block;height:100%;background:var(--ice) center/400px auto,var(--c1)}.lane.g i{background-color:#5ce6a8}.lane.p i{background-color:var(--pink)}
 .worth{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:14px;color:var(--ink-2)}.worth b{color:var(--ink)}
 .captain{display:flex;align-items:center;gap:12px}.captain .who b{white-space:normal;font:italic 700 22px/1.05 var(--big);text-transform:uppercase}.captain .who small{white-space:normal}
+.told{margin-top:12px}.told h3{font:700 13px/1.2 inherit;margin:0 0 4px}.told ul{margin:0;padding:0;list-style:none;display:grid;gap:7px}.told li{font-size:14px;line-height:1.4;color:var(--ink-2);overflow-wrap:anywhere}.told li b{color:var(--ink)}
 .step{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 11px;padding:11px 14px;align-items:center}.step .form{grid-row:1/3}.step small{color:var(--ink-2)}.step>small{grid-column:2/4}
 .moves{display:flex;gap:10px;font-variant-numeric:tabular-nums;font-size:13.5px}.up{color:var(--good)}.down{color:var(--bad)}
 .duel{display:grid;grid-template-columns:minmax(0,1fr) 52px minmax(0,1fr);background:var(--navy);color:#fff;border-radius:var(--r);overflow:hidden}

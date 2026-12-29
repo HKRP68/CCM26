@@ -436,7 +436,7 @@ def _team_dynamics_payload(session, team):
         # 50 only when reputation is None; a stored 0 (the floor) must survive.
         out["reputation"] = int(cp.reputation if cp.reputation is not None else 50)
         out["reputation_tier"] = cp.reputation_tier
-        out["fans"] = int(cp.fans or 0)
+    out["fans"] = td.club_fans(session, team)
     rev = (session.query(CaptainDecisionReview)
            .filter_by(tournament_team_id=team.id)
            .order_by(CaptainDecisionReview.id.desc()).first())

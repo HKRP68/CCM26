@@ -7292,10 +7292,18 @@ def _captain_review_card_line(session, tm):
             continue
         tt = session.get(TournamentTeam, r.tournament_team_id)
         name = html.escape((tt.name if tt else None) or "Team")
-        parts.append(f"{name} {r.score}/100")
+        parts.append((f"{name} {r.score}/100", r))
     if not parts:
         return None
-    return "📝 <b>Captain Review</b> — " + " · ".join(parts)
+    # The winner of the evening's calls also gets its best reason told.
+    import json
+    top = max(parts, key=lambda p: p[1].score)[1]
+    try:
+        best = next((b.get("detail") for b in json.loads(top.best_json or "[]") if b.get("key")), None)
+    except (TypeError, ValueError, AttributeError):
+        best = None
+    return ("📝 <b>Captain Review</b> — " + " · ".join(p[0] for p in parts)
+            + (f"\n<i>{html.escape(best)}</i>" if best else ""))
 
 
 def _completion_text(state, result, result_line, prize_info=None, injury_news=""):

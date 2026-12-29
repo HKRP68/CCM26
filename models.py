@@ -3515,8 +3515,8 @@ class ClubProfile(Base):
     display_name = Column(String(120), nullable=True)
     reputation = Column(Integer, default=50, server_default="50", nullable=False)
     reputation_tier = Column(String(20), nullable=True)
-    fans = Column(BigInteger, default=1000, server_default="1000", nullable=False)
-    fans_peak = Column(BigInteger, default=1000, server_default="1000", nullable=False)
+    fans = Column(BigInteger, default=40000, server_default="40000", nullable=False)
+    fans_peak = Column(BigInteger, default=40000, server_default="40000", nullable=False)
     # Rolling history for trend display: list of {match_id, rep, fans, ts}.
     history_json = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
