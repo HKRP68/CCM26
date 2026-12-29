@@ -102,6 +102,46 @@ class ChannelTests(F.FourTeamCase):
         self.assertIsNone(media[1].caption)
         bot.send_photo.assert_not_awaited(); bot.send_message.assert_not_awaited()
 
+    def played(self, chat_id):
+        final = self.finish()
+        final.match_id = 90011; final.is_simulated = False
+        self.session.commit()
+        bot = self.bot()
+        state = dict(tournament_id=self.tour.id, match_id=90011, chat_id=chat_id, inn1_bat_team='Delhi', bat_team_name='Kolkata')
+        with patch('handlers.cipl_play._build_cipl_summary_image', return_value=self.image), patch('handlers.cipl_play._cipl_potm_select', return_value=None):
+            for _ in range(2):
+                asyncio.run(self.C.publish_match(SimpleNamespace(bot=bot), state, dict(tie=False, winner='Delhi', margin=2, margin_type='runs')))
+        return [c.kwargs['chat_id'] for c in bot.send_photo.call_args_list], bot
+
+    def test_the_news_channel_gets_every_result_once(self):
+        self.tour.news_chat_id = -100777
+        places, bot = self.played(-10042)
+        self.assertEqual(places, [-100777])
+        self.assertIn('DELHI WON BY 2 RUNS', bot.send_photo.call_args.kwargs['caption'].upper())
+
+    def test_a_match_played_in_the_news_chat_is_not_posted_there_again(self):
+        self.tour.news_chat_id = -100777
+        self.C.set_channels(self.tour, '@channel_one')
+        self.assertEqual(self.played(-100777)[0], ['@channel_one'])
+
+    def test_a_channel_known_by_name_and_by_id_is_one_channel(self):
+        from services import news_place
+        news_place.use(self.session, self.tour, dict(id=-100778, title='CMU', type='channel', username='Channel_One'))
+        self.C.set_channels(self.tour, '@channel_one')
+        self.session.commit()
+        self.assertEqual(self.C.result_channels(self.tour), ['@channel_one'])
+        self.C.set_channels(self.tour, '')
+        self.assertEqual(self.C.result_channels(self.tour), ['-100778'])
+
+    def test_a_result_settled_by_an_admin_goes_there_too(self):
+        self.tour.news_chat_id = -100779
+        fx = self.fixtures(1)[0]
+        with patch('services.scorecard_delivery.render_card', return_value=self.image):
+            self.ts.record_manual_result(self.session, fx.id, inn1_runs=170, inn1_wickets=5, inn1_overs='20', inn2_runs=150, inn2_wickets=9, inn2_overs='20')
+        self.session.commit()
+        from models import TournamentChannelPost as Post
+        self.assertEqual([r.chat_id for r in self.session.query(Post).filter_by(tournament_id=self.tour.id, kind='match')], ['-100779'])
+
     def test_unfinished_match_never_publishes(self):
         fx = self.fixtures(1)[0]; fx.match_id = 90002
         self.C.set_channels(self.tour, '@channel_one'); self.session.commit()

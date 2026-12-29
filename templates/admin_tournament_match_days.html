@@ -103,7 +103,7 @@
   {% endif %}
   <section class="section-card{{ ' md-note' if not news }}" id="news-place">
     <h2 class="section-title">Where pictures and news go</h2>
-    {% if news %}<p>They go to <strong>{{ news }}</strong>{{ ', the group of the tournament' if not t.news_chat_id }}.</p>
+    {% if news %}<p>They go to <strong>{{ news }}</strong>{{ ', the group of the tournament' if not t.news_chat_id }}.{% if t.news_chat_id %} The result of every match goes there too, with its summary card.{% endif %}</p>
     {% else %}<p><strong>Nothing is set.</strong> The daily pictures have nowhere to go. Matches still open on time.</p>{% endif %}
     {{ start_form('news_place') }}
       <label for="md-news">{{ 'Another channel' if t.news_chat_id else 'Your channel' }}</label>

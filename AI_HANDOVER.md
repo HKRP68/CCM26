@@ -19,8 +19,12 @@ ways to earn; ideas.
    no stored row has to be changed. `recompute_club` folds each tournament by itself (Lets Play clubs keep
    one total); losing costs less each time. A full home crowd (rating bonus) now needs 120,000 fans, not 40,000.
 
+3. **Results with the summary card in the channel** (`services/tournament_channels.py`). `result_channels(tour, played_in)`
+   = the old channel list plus the news channel (`news_chat_id`), never the chat the match was played in, and not twice when a
+   channel is known by @name and by id (`news_place.use` now keeps the username). Played, warm-up (`_played`), admin-typed
+   and simulated results all use it. Notes on the website say so. The ceremony still uses only the old list.
+
 ### Pending, in this order
-3. Result with the summary picture in the news channel (`Tournament.news_chat_id`), once per result.
 4. Merchandise, 20 physios (own direct hire, not a draft round), more income.
 5. Pictures, answer to the user with ideas, ask about the pull request.
 
@@ -29,8 +33,11 @@ ways to earn; ideas.
 `test_tournament_dynamics_core` 43, `test_stats_club`, `test_stats_after_match`, `test_club_coaches*`, `test_match_ready`,
 `test_pitch_draft` pass. Old failures: `test_match_dynamics` 2 (same with `git stash`), `test_webapp_tournament` 1.
 
+`test_tournament_channels` 24, `test_warmups` 30, `test_news_place` 17 pass; `test_match_summary_delivery` 4 and
+`test_super_over_latency` 1 are old failures.
+
 ### Next step
-`services/tournament_channels.py`: let `channels(tour)` readers for match results also include `news_chat_id`.
+`services/club_coaches.py` + `services/club_business.py`: physios and merchandise as new deal kinds in `fold`.
 
 ## 2026-12-29: Match Ready, a checklist before every match (pull request #728, merged into `main` as `dd3ca0f`)
 

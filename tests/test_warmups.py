@@ -209,6 +209,19 @@ def test_its_super_over_card_wears_the_design_too(ground, monkeypatch):
     assert seen[0]["number"] == "WARM-UP 1" and seen[0]["title"] == "SUPER OVER"
 
 
+def test_the_channel_hears_how_it_ended(ground, monkeypatch):
+    from services import tournament_channels as C
+    state = finish(asyncio.run(begin(ground)))
+    ground.tour.news_chat_id = -1009
+    U.record(ground.db, state, winner_user_id=state["bat_team_id"])
+    ground.db.commit()
+    monkeypatch.setattr(cipl_play, "_cipl_potm_select", lambda *a: None)
+    bot = AsyncMock()
+    asyncio.run(C.publish_match(N(bot=bot), state, dict(tie=False, winner="Bravo", margin=4, margin_type="wickets"), photo=C.fallback_card("SUMMARY")))
+    sent = bot.send_photo.await_args.kwargs
+    assert sent["chat_id"] == -1009 and "WARM-UP 1" in sent["caption"] and "BRAVO WON BY 4 WICKETS" in sent["caption"].upper()
+
+
 def test_a_tie_and_a_super_over(ground):
     state = asyncio.run(begin(ground))
     state = finish(state, (150, 6), (150, 7))

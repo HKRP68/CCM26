@@ -49,7 +49,7 @@ def found(call, text, name):
     said = call("sendMessage", chat_id=chat["id"], text=hello(name), parse_mode="HTML") or {}
     if not said.get("ok"):
         raise refused(place, said.get("description"))
-    return dict(id=int(chat["id"]), title=chat.get("title") or str(place), type=chat.get("type"))
+    return dict(id=int(chat["id"]), title=chat.get("title") or str(place), type=chat.get("type"), username=chat.get("username"))
 
 
 def use(session, tour, chat):
@@ -58,8 +58,9 @@ def use(session, tour, chat):
     tour.news_chat_id = chat["id"]
     row = session.query(BotChat).filter_by(chat_id=chat["id"]).first()
     if row is None:
-        session.add(BotChat(chat_id=chat["id"], chat_type=chat["type"], title=chat["title"]))
+        session.add(BotChat(chat_id=chat["id"], chat_type=chat["type"], title=chat["title"], username=chat.get("username")))
     else:
+        row.username = chat.get("username") or row.username
         row.title, row.is_active = chat["title"], True
 
 
