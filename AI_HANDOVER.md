@@ -1,4 +1,4 @@
-## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (branch only, not in `main` yet)
+## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (pull request #726, merged into `main` as `95c31ed`)
 
 **The user asked**: a Bat First XI and a Bowl First XI in the Mini App, to manage both. Two teams could be saved before (`main` and `bowl`), but as "Main team" and "When bowling first", with the second behind a text and a button, so nobody found it.
 
@@ -16,11 +16,11 @@
 
 **Known bugs**: none new.
 
-**Pending**: a pull request, when the user says yes; it also holds the entry below (both teams in the caption). Then deploy the main bot with the website, and Stats HQ.
+**Pending**: the user deploys the main bot with the website, then Stats HQ.
 
-**Exact next step**: wait for the user's answer about the pull request.
+**Exact next step**: none in the code.
 
-## 2026-12-28: both teams in the caption of the Playing XI picture (branch only, not in `main` yet)
+## 2026-12-28: both teams in the caption of the Playing XI picture (pull request #726, merged into `main` as `95c31ed`)
 
 **The user asked**: whether the Playing XI picture changes when an owner changes the XI during a match, and to show both teams in its caption, as rich text, hidden.
 
@@ -39,9 +39,9 @@
 
 **Known bugs**: none new.
 
-**Pending**: a pull request, when the user says yes. An updated picture after an Impact Player swap was offered, not approved.
+**Pending**: an updated picture after an Impact Player swap was offered, not approved.
 
-**Exact next step**: wait for the user's answer about the pull request.
+**Exact next step**: none in the code.
 
 ## 2026-12-28: a warm-up ends with the pictures of its tournament (pull request #725, merged into `main` as `6246e4b`)
 
