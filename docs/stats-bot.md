@@ -62,7 +62,13 @@ To set it up, **add the Stats HQ bot to that group** and let it send photos. The
 
 ## Private messages to team owners
 
-After each match the bot writes to the owner and co-owners of both teams, in private: the result, their place and what they still need, how morale, unity, captain form and fans moved and why, who is hurt, and the next match. When it is settled, it also tells them that they are through or out.
+**Before a match (Match Ready).** With match days on, every team that plays gets one message in the morning (08:00 IST, or when the day opens if that is later): its matches, a few words on each opponent, and a checklist. Six hours before the day closes a second one goes only to teams that still have a match to play and still miss something. Nothing is sent between 23:00 and 8:00, except on a day that is over by then.
+
+- The bot ticks the list itself: no injured player in the team, Bat First XI, Bowl First XI, a captain who plays in both, the pitch for a home match, and coaches who are paid. Without a Bowl First XI the Bat First XI plays both ways, so that is no fault.
+- The same list is on top of **My club** in the Mini App and under `/ready`.
+- On the website, **Match days** has "Match Ready: 11 of 15 teams" with what each team misses and whom to remind. A team's list is only for its owners and the admins.
+
+**After a match** the bot writes to the owner and co-owners of both teams, in private: the result, their place and what they still need, how morale, unity, captain form and fans moved and why, who is hurt, and the next match. When it is settled, it also tells them that they are through or out.
 
 - **Each owner must press Start in Stats HQ once.** Telegram does not let a bot write first. The link `t.me/<your stats bot>?start=teamnews` does it, and the table posted in the group has the same button.
 - An owner turns the messages off with `/teamnews off`, with the button under each message, or in the Mini App under **My club**.
@@ -100,13 +106,14 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/player Kohli` | A player's figures, or a choice when several match |
 | `/team Mumbai` | A team's season |
 | `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
+| `/ready` | For a team's owner: the next matches, a few words on each opponent, and what the team still misses |
 | `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
 | `/ground` | For a team's owner: the three home pitches, how worn they are, buttons to pick one for the next home match and for the groundstaff |
 | `/skipper` | For a team's owner: who the captain is, what each kind of captain gives, and buttons to change it. `/skipper Kohli` names one at once |
 | `/coaches` | For a team's owner: purse, coaches and last crowd, and during the coach draft a button to the bot it runs in. In a group: every club |
 | `/coachstats` | Every coach's matches, wins and the best of each kind. `/coachstats Fleming` shows one coach |
 | `/spirit` | Morale, unity, captain and fans of every team |
-| `/teamnews on` · `/teamnews off` | The private messages after your matches |
+| `/teamnews on` · `/teamnews off` | The private messages before and after your matches |
 | `/compare Kohli v Rohit` | Two players side by side |
 | `/form` | Best players over their last five matches |
 | `/poster` | The season on one picture |

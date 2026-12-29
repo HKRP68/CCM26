@@ -5,6 +5,7 @@
 ``records``  figures that span several tournaments
 ``club``     a team as its owner sees it: progress, dressing room, what is next
 ``owner_news`` the private messages to owners, and who wants them
+``ready_news`` those before a match: who is Match Ready and what is missing
 ``media``    logos, portraits, cards and scorecard pictures
 ``web``      the Flask application that serves all of it
 

@@ -232,6 +232,21 @@ class PageTests(F.FourTeamCase):
         with m.patch.object(season7, "draw", side_effect=RuntimeError):
             self.assertEqual(self.client.get(f"{self.url}/1/open.png").mimetype, "image/png")
 
+    def test_the_page_says_who_is_match_ready(self):
+        self.tour.team_sheets_enabled = False
+        self.session.commit()
+        self.assertNotIn('id="match-ready"', self.turn_on())            # then nothing is asked of these teams
+        self.tour.team_sheets_enabled, self.tour.pitch_mode = True, "ground"
+        self.session.commit()
+        html = self.client.get(self.url).get_data(as_text=True)
+        self.assertIn("Match Ready: 0 of 8 teams", html)
+        self.assertIn("next matches (Day 1).", html)
+        self.assertIn("Choose the types of your three pitches", html)
+        self.assertIn("Remind ", html)
+        # Trouble with this list never takes the page away.
+        with mock.patch("services.match_ready.overview", side_effect=RuntimeError):
+            self.assertEqual(self.client.get(self.url).status_code, 200)
+
     def test_the_other_pages_still_open(self):
         self.turn_on()
         for page in ("", "/schedule", "/dashboard"):

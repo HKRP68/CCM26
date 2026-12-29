@@ -81,6 +81,23 @@
   {{ home_away if homes and homes.turn and homes.longest > 2 }}
   {{ warmups if warm and not warm.begun }}
 
+  {% if readiness %}
+  <section class="section-card" id="match-ready">
+    <h2 class="section-title">Match Ready: {{ readiness.ready }} of {{ readiness.of }} teams</h2>
+    <p>What each team still misses for its next matches{% if on and readiness.day %} (Day {{ readiness.day }}){% endif %}. The ticks come from what the owners saved. {% if on and readiness.told %}Stats HQ writes to them in the morning of a match day, and in the evening to the ones who still miss something.{% elif on %}<strong>The private messages of this tournament are off</strong>, so nobody is reminded.{% else %}The owners see it in Stats HQ under My club and with /ready.{% endif %}</p>
+    <ul class="md-list">
+      {% for r in readiness.teams if r.missing %}
+      <li><span class="md-no">{{ r.board.done }}/{{ r.board.of }}</span>
+        <span class="md-match"><strong>{{ r.team.name }}</strong>
+          <small>❌ {% for i in r.missing %}<span title="{{ i.words or '' }}">{{ i.name }}{% if i.key == 'fit' %} ({{ i.words }}){% endif %}</span>{{ ', ' if not loop.last }}{% endfor %}</small>
+          <small>Remind {% for who, state in readiness.people.get(r.team.id, []) %}{{ who }}{{ {'off': ' (messages off)', 'blocked': ' (must press Start)'}.get(state, '') }}{{ ', ' if not loop.last }}{% else %}nobody: no owner is set{% endfor %}</small></span></li>
+      {% endfor %}
+    </ul>
+    {% if readiness.ready %}<p class="md-small">✅ Ready: {% for r in readiness.teams if not r.missing %}{{ r.team.name }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    <p class="md-small">Only you and each owner see this. Don't post it: it would help the opponents.</p>
+  </section>
+  {% endif %}
+
   {% if on and t.status != 'active' %}
   <section class="section-card md-note"><strong>This tournament is {{ t.status }}.</strong> The calendar keeps its times, but nothing can be played and nothing is posted until the tournament is active.</section>
   {% endif %}

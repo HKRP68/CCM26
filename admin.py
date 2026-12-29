@@ -20395,9 +20395,25 @@ def admin_tournament_match_days(tournament_id):
             has_fixtures=any(f.status == "scheduled" for f in fixtures),
             unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
             open_days=[d for d in rows if d.closes_at > now],
-            banner=match_days.banner(db, t, now) if on else "", warm=_warmups.website(db, t), news=_news_place.name(db, t))
+            banner=match_days.banner(db, t, now) if on else "", readiness=_match_ready(db, t, now), warm=_warmups.website(db, t), news=_news_place.name(db, t))
     finally:
         db.close()
+
+
+def _match_ready(db, t, now):
+    """Which teams are ready for their next matches, and whom to remind. The page never fails because of it."""
+    from services import match_ready
+    from services.stats_hub import owner_news
+    try:
+        found = match_ready.overview(db, t, now)
+        if found:
+            found["people"] = {team.id: people for team, people in owner_news.audience(db, t)}
+            found["told"] = owner_news.tournament_on(t.id)
+        return found
+    except Exception:
+        logger.exception("the Match Ready list could not be read")
+        db.rollback()
+        return None
 
 
 @app.route("/tournaments/<int:tournament_id>/match-days/<int:day_no>/<kind>.png")
