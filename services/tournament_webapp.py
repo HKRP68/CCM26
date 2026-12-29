@@ -229,7 +229,7 @@ def _fixture(fx, teams, next_id, locked=False):
         "team1": _team_brief(t1), "team2": _team_brief(t2),
         "slot1_label": fx.slot1_label or ("TBD" if t1 is None else None),
         "slot2_label": fx.slot2_label or ("TBD" if t2 is None else None),
-        "home_team_id": fx.home_team_id, "venue": fx.venue,
+        "home_team_id": fx.home_team_id, "venue": fx.venue, "rivalry": bool(fx.rivalry),
         # Everybody sees what comes. The pitch is told when the match opens.
         "pitch_type": None if locked else fx.pitch_type,
         "locked": locked, "opens_at": fx.opens_at.isoformat() + "Z" if locked and fx.opens_at else None,

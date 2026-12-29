@@ -76,9 +76,9 @@
   const either = (list) => list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list.at(-1)}` : list.join("");
   function ready(b, id) {
     if (!b) return null;
-    const game = (g) => { const s = g.scout || {}, form5 = s.form && s.form.length > 0, pitch = g.pitch || either(s.pitches || []);
-      return h("li", null, h("b", null, `v ${g.vs}`), h("span", { class: "tag" }, { home: "🏠 Home", away: "✈️ Away" }[g.at] || "Neutral ground"),
-        (form5 || s.man || pitch) && h("small", null, form5 && h("span", { class: "form-line" }, form(s.form.slice().reverse())), s.man && h("span", null, "Watch out for ", h("b", null, s.man)), pitch && h("span", null, `Pitch: ${pitch}`))); };
+    const game = (g) => { const s = g.scout || {}, form5 = s.form && s.form.length > 0, pitch = g.pitch || either(s.pitches || []), met = s.against || [];
+      return h("li", null, h("b", null, `v ${g.vs}`), h("span", { class: "tag" }, { home: "🏠 Home", away: "✈️ Away" }[g.at] || "Neutral ground"), s.rival && h("span", { class: "tag hot" }, "🔥 Rivals"),
+        (form5 || s.man || met.length || s.rival || pitch) && h("small", null, form5 && h("span", { class: "form-line" }, form(s.form.slice().reverse())), s.rival && h("span", null, s.rival), met.length > 0 ? met.map((who) => h("span", null, `Watch out for ${who}`)) : s.man && h("span", null, "Watch out for ", h("b", null, s.man)), pitch && h("span", null, `Pitch: ${pitch}`))); };
     const item = (i) => h("li", { class: i.ok ? "ok" : i.ok === false ? "no" : null }, i.ok == null ? h("span", { class: "dot", "aria-hidden": "true" }) : icon(i.ok ? "check" : "close"),
       h("span", null, i.ok === false && i.words ? [h("b", null, i.name), h("small", null, i.words)] : i.name), i.ok === false && link(T(PLACES[i.go] + id), { class: "btn", "aria-label": `${DO[i.key]}: ${i.name}` }, DO[i.key]));
     const when = b.day ? `Day ${b.day}${b.open ? "" : ", " + HQ.opening({ opens: b.opens }).replace("Opens", "opens")}` : "Next match";

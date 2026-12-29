@@ -64,6 +64,11 @@ def pick_xi(session, tournament_id):
     floor = max(1, int(most * 0.4 + 0.5))
     pool = [r for r in rows if r.matches >= floor] or rows
     pool.sort(key=lambda r: (r.points, r.awards, r.wins), reverse=True)
+    return choose(session, pool)
+
+
+def choose(session, pool):
+    """The eleven from ``pool``, best row first: one keeper, four batters, two all-rounders, four bowlers."""
     from models import Player
     ids = {int(r.player_id) for r in pool if getattr(r, "player_id", None)}
     # Held while the picks are made, so each look-up below finds its player here.
@@ -117,7 +122,7 @@ def render_text(tour, xi):
     return "\n".join(out)
 
 
-def render_image(tour, xi):
+def render_image(tour, xi, title="TEAM OF THE TOURNAMENT"):
     """PNG bytes of the XI as cards, or None (any card missing → text only)."""
     if len(xi) < 11 or any(c.player is None for c in xi):
         return None
@@ -126,9 +131,9 @@ def render_image(tour, xi):
         pairs = [(SimpleNamespace(id=i), c.player) for i, c in enumerate(xi)]
         cap = next((i for i, c in enumerate(xi) if c.captain), None)
         return build_xi_image(pairs, team_name=tour.name or "Tournament",
-                              captain_roster_id=cap, title="TEAM OF THE TOURNAMENT")
+                              captain_roster_id=cap, title=title)
     except Exception:
-        logger.exception("Team of the Tournament image failed for %s", tour.id)
+        logger.exception("The picture of an eleven failed for %s", tour.id)
         return None
 
 

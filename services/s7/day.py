@@ -236,7 +236,7 @@ def view_of(session, tour, facts):
             pair.append((who, _upper(words, "TO BE DECIDED"), score(runs, wickets, balls) if played else None, state,
                          tid == fx.home_team_id if fx.home_team_id and not done else None))
         label = STAGE_LABEL.get(fx.stage, "Playoff") if _is_playoff(fx) else f"Round {fx.round_no}" if fx.round_no else ""
-        place = "  ·  ".join(filter(None, (f"MATCH {fx.match_no}" if fx.match_no else "", _upper(label))))
+        place = "  ·  ".join(filter(None, (f"MATCH {fx.match_no}" if fx.match_no else "", "RIVALRY" if fx.rivalry else _upper(label))))
         if played:
             words, under = _upper(verdict(fx, teams)), "SIMULATED" if fx.is_simulated else ""
         elif done:

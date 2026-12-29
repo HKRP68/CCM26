@@ -32,7 +32,11 @@ def opponent_lines(game):
         return out
     if seen["form"]:
         out.append(f"Last {len(seen['form'])}, newest first: {' '.join(seen['form'])}" if len(seen["form"]) > 1 else f"Last match: {seen['form'][0]}")
-    if seen["man"]:
+    if seen.get("rival"):
+        out.insert(0, f"🔥 Rivalry match. {seen['rival']}")
+    if seen.get("against"):
+        out += [f"Watch out for {who}" for who in seen["against"]]
+    elif seen["man"]:
         out.append(f"Watch out for {seen['man']}")
     if game["pitch"] or seen["pitches"]:
         out.append(f"Pitch: {game['pitch']}" if game["pitch"] else f"Pitch: {' or '.join(filter(None, [', '.join(seen['pitches'][:-1]), seen['pitches'][-1]]))}")

@@ -7,7 +7,7 @@
   /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
   const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
   const CLUB = ["club", "My club", "shield"];
-  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club", ground: "club", coaches: "club", pitches: "club", captain: "club", coachstats: "stats" };
+  const OWNER = { m: "matches", p: "stats", team: "table", guide: "", xi: "club", ground: "club", coaches: "club", pitches: "club", captain: "club", coachstats: "stats", rivals: "matches" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
   let home = null, depth = 0, turn = 0, timer = 0, touched = false, redraw = 0, early = 0, gone = false;

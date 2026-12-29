@@ -88,6 +88,8 @@ def match_caption(tour, fixture, state, result, *, super_over=None):
     match_link = play_match_url(match_id, state.get('chat_id')) if match_id else None
     from services.warmups import label
     stage = 'FINAL MATCH 🏆' if fixture.stage == 'final' else (label(state) or f'MATCH {fixture.match_no or fixture.id}').upper()
+    if getattr(fixture, 'rivalry', False):
+        stage += ' · 🔥 RIVALRY'
     def build(limit=70, detail=True):
         name = lambda value: _short(value, limit)
         lines = [f'🏏 {name(tour.name)} — {stage}', f'{name(a)} vs {name(b)}', '']

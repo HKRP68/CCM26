@@ -867,6 +867,7 @@ def _apply_match(session, tm, sides, *, simulated):
                 "opp_strength": side["opp_strength"],
                 "own_strength": side["own_strength"],
                 "stage": tm.stage,
+                "rivalry": bool(tm.rivalry),
                 "simulated": bool(simulated),
                 "fan_eligible": (not simulated) and rt not in ("no_result",),
             }
@@ -1454,6 +1455,8 @@ def _fan_points(rt, f, win_run, loss_run, fc):
     gap = f.get("opp_strength", 0.5) - f.get("own_strength", 0.5)
     if rt in ("win", "forfeit_win") and gap > 0.08:
         pts += fc["upset_pts"] * min(1.0, gap * 2.0)
+    if rt == "win" and f.get("rivalry"):
+        pts += fc["rivalry_pts"]
     if f.get("title"):
         pts += fc["title_pts"]
     elif f.get("runner_up") or f.get("stage") == "final":

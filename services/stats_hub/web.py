@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "captain", "ground", "pitches", "coaches", "coachstats", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "captain", "ground", "pitches", "coaches", "coachstats", "rivals", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -607,6 +607,21 @@ def create_app(token=None, health=None, bot=None):
         if not left or not right:
             abort(404)
         return scoped(tid, lambda s, t: records.rivalry(s, t, left, right))
+
+    @app.get("/api/t/<int:tid>/rivals")
+    def rivals_board(tid):
+        from services import rivals
+        return scoped(tid, rivals.board)
+
+    @app.get("/api/t/<int:tid>/rivals/<int:one>/<int:two>")
+    def rivals_page(tid, one, two):
+        """Any two teams of the tournament: how they stand, and whom to watch out for."""
+        def view(session, tour):
+            from models import TournamentTeam
+            from services import rivals
+            a, b = (session.query(TournamentTeam).filter_by(id=i, tournament_id=tour.id).first() for i in (one, two))
+            return rivals.view(session, tour, a, b) if a and b and a.id != b.id else None
+        return scoped(tid, view)
 
     @app.get("/api/t/<int:tid>/match/<int:match_id>")
     def match(tid, match_id):

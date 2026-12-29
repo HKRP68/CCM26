@@ -204,7 +204,7 @@ def view_of(session, tour, first, second, *, pitch=None, stadium=None, warmup=No
     fixture = None if warmup else lss.fixture_for_pair(session, tour.id, a.name, b.name)
     stage = (fixture.stage if fixture is not None else None) or "league"
     playoff = stage not in ("league", "group")
-    title = ("PLAYOFFS" if playoff else "MATCH DAY", STAGE_LABEL.get(stage, stage).upper() if playoff else
+    title = ("PLAYOFFS" if playoff else "RIVALRY" if fixture is not None and fixture.rivalry else "MATCH DAY", STAGE_LABEL.get(stage, stage).upper() if playoff else
              f"ROUND {fixture.round_no}" if fixture is not None and fixture.round_no else "LEAGUE STAGE")
     number = f"MATCH {fixture.match_no}" if fixture is not None and fixture.match_no else ""
     if warmup:
@@ -242,7 +242,7 @@ def _made(draft):
 
 def caption(view):
     safe = lambda text: html.escape(str(text))
-    head = "🏆 <b>THE FINAL</b>" if view["final"] else f"❄️ <b>{safe(view['title'][1].title() if view['title'][0] == 'PLAYOFFS' else 'Warm-up match' if view['title'][0] == 'WARM-UP' else 'Match day')}</b>"
+    head = "🏆 <b>THE FINAL</b>" if view["final"] else f"❄️ <b>{safe(view['title'][1].title() if view['title'][0] == 'PLAYOFFS' else 'Warm-up match' if view['title'][0] == 'WARM-UP' else 'Rivalry match' if view['title'][0] == 'RIVALRY' else 'Match day')}</b>"
     return f"{head}\n<b>{safe(view['a'].name)}</b> v <b>{safe(view['b'].name)}</b>"
 
 

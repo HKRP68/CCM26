@@ -64,9 +64,9 @@ def earns(item, fans, res, came, playoff=False):
     return round((spent * (1.5 if playoff and item.kind == "shop" else 1) + item.match) / 1000) * 1000
 
 
-def guess(fans, res):
+def guess(fans, res, rivalry=False):
     """Fans after a match, where the tournament doesn't count them (``tournament_dynamics`` is off)."""
-    return max(FEWEST, fans + {1: 5_000, -1: -2_000}.get(res, 0))
+    return max(FEWEST, fans + {1: 8_000 if rivalry else 5_000, -1: -2_000}.get(res, 0))
 
 
 # ── Physios ──────────────────────────────────────────────────────────

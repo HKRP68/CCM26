@@ -76,8 +76,8 @@ def player_of_round(session, tour, round_no):
     return best_player(session, tour, {fx.id for fx in round_fixtures(session, tour.id, round_no)})
 
 
-def best_player(session, tour, ids):
-    """The same for any set of fixture ids (a match day uses it too)."""
+def impact(session, tour, ids):
+    """What everybody did in these fixtures, by impact points and nothing else: no awards, no wins."""
     from services import tournament_mvp, tournament_service
     agg = {}
     for match, lines in tournament_service.match_scorecards(session, tour.id):
@@ -90,17 +90,26 @@ def best_player(session, tour, ids):
             key = tournament_service.player_identity(line)
             row = agg.setdefault(key, {"name": line.get("name"),
                                        "team": line.get("team_name"),
-                                       "points": 0.0, "bits": []})
+                                       "points": 0.0, "bits": [], "bat_points": 0.0, "bowl_points": 0.0,
+                                       "player_id": line.get("player_id"), "roster_id": line.get("roster_id")})
             row["points"] += bat + bowl
+            row["bat_points"] += bat
+            row["bowl_points"] += bowl
             if line.get("batted") and int(line.get("bat_balls") or 0):
                 row["bits"].append(f"{int(line.get('bat_runs') or 0)} "
                                    f"({int(line.get('bat_balls') or 0)})")
             if line.get("bowled") and int(line.get("bowl_balls") or 0):
                 row["bits"].append(f"{int(line.get('bowl_wickets') or 0)}/"
                                    f"{int(line.get('bowl_runs') or 0)}")
+    return list(agg.values())
+
+
+def best_player(session, tour, ids):
+    """The same for any set of fixture ids (a match day uses it too)."""
+    agg = impact(session, tour, ids)
     if not agg:
         return None
-    best = max(agg.values(), key=lambda r: r["points"])
+    best = max(agg, key=lambda r: r["points"])
     if best["points"] <= 0:
         return None
     return best["name"] or "—", best["team"] or "", round(best["points"]), \

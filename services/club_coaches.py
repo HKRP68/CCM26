@@ -112,16 +112,16 @@ def cost(kind, stars):
 
 # ── A club's money, without a database ───────────────────────────────
 
-def crowd(form, ticket, playoff=False, seats=SEATS, fans=Biz.FANS):
-    """Who comes to a home match. ``form``: wins less losses in the last five. A club with many fans fills more of it."""
-    share = .625 + .03 * form + (.15 if playoff else 0) - .5 * (ticket / 100 - 1) + max(-.05, min(.15, (fans - Biz.FANS) / 400_000))
+def crowd(form, ticket, playoff=False, seats=SEATS, fans=Biz.FANS, rivalry=False):
+    """Who comes to a home match. ``form``: wins less losses in the last five. A club with many fans fills more of it, and so does a rival."""
+    share = .625 + .03 * form + (.15 if playoff else 0) + (.12 if rivalry else 0) - .5 * (ticket / 100 - 1) + max(-.05, min(.15, (fans - Biz.FANS) / 400_000))
     return round(seats * max(.1, min(1.0, share)))
 
 
 def fold(opening, events, team_id=0):
     """A club after ``events``, in order: ``("sign", coach, price, fee)``, ``("go", id)``, ``("pay", id)``,
     ``("ticket", price)``, ``("seats", price, how many)``, ``("pitch", price, note)``, ``("sponsor", key[, name])``, ``("season", what everybody has now)``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, ``("shop", item, price)``, ``("physio", name or None, price, fee)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
-    playoff, final, counts, fans (before it), after (fans after it). ``team_id``: whose sponsors they are.
+    playoff, final, counts, fans (before it), after (fans after it), rivalry. ``team_id``: whose sponsors they are.
 
     ``work``: what each coach did here, ``{id: coach, games, price, fees, since, left}``; ``left`` is None while he is
     in the staff, or go | angry | replaced | taken."""
@@ -196,13 +196,13 @@ def fold(opening, events, team_id=0):
             calm = max((c.stars for c in club.staff if c.kind == "mental" and not c.owed), default=0)
             club.shaken, mood = [], 0.0
             unpaid, left, walked = [], [], None
-            known, after = getattr(game, "fans", None), getattr(game, "after", None)
+            known, after, hot = getattr(game, "fans", None), getattr(game, "after", None), getattr(game, "rivalry", False)
             before = club.fans if known is None else known
-            club.fans = Biz.guess(before, game.res) if after is None else after
+            club.fans = Biz.guess(before, game.res, hot) if after is None else after
             for c in club.staff:        # whoever is there when it is played has the match, also one who leaves after it
                 club.work[c.id].games.append(game)
             if game.counts:
-                came = crowd(sum(club.form[-5:]), club.ticket, game.playoff, club.seats, before) if game.home else None
+                came = crowd(sum(club.form[-5:]), club.ticket, game.playoff, club.seats, before, hot) if game.home else None
                 if came is not None:
                     club.gate = dict(match=game.id, crowd=came, ticket=club.ticket, income=came * club.ticket)
                     club.crowds.append(came)
@@ -295,7 +295,7 @@ def world(db, tour_id):
     deals = db.execute(select(t.deal).where(of(t.deal)).order_by(t.deal.c.at, t.deal.c.id)).all()
     m = t.match
     fans = _fans(db, draft.tournament_id)
-    games = db.execute(select(m.c.id, m.c.match_id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at, m.c.status)
+    games = db.execute(select(m.c.id, m.c.match_id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.rivalry, m.c.inn1_balls, m.c.result_type, m.c.completed_at, m.c.status)
                        .where(of(m), m.c.status.in_(("completed", "live"))).order_by(m.c.completed_at, m.c.id)).all()
     on_now = {i for g in games if g.status == "live" for i in (g.team1_id, g.team2_id)}
     games = [g for g in games if g.status == "completed"]
@@ -337,7 +337,7 @@ def world(db, tour_id):
             now[team] = None if fans is None else before + fans.get((team, g.match_id or -g.id), 0)
             events[team].append((at, 1, "match", SimpleNamespace(
                 id=g.id, at=at, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
-                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", nr=g.result_type == "no_result", fans=None if fans is None else max(Biz.FEWEST, before), after=now[team] and max(Biz.FEWEST, now[team]), counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
+                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", nr=g.result_type == "no_result", rivalry=bool(g.rivalry), fans=None if fans is None else max(Biz.FEWEST, before), after=now[team] and max(Biz.FEWEST, now[team]), counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
     if draft.season_purse and draft.season_at:
         for rows in events.values():
             rows.append((draft.season_at, .5, "season", draft.season_purse))

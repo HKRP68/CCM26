@@ -235,6 +235,8 @@ DEFAULTS = {
         # Winning-run reinforcement (per extra match), capped.
         "streak_bonus_pts": 6.0, "streak_cap": 24.0,
         "upset_pts": 15.0,
+        # Beating a rival (services.rivals): on top of ``win``.
+        "rivalry_pts": 25.0,
         # Tournament-stage bonuses.
         "playoff_pts": 30.0, "final_pts": 60.0, "title_pts": 150.0,
         # Extra decline only once a poor run reaches this many losses.

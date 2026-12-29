@@ -1269,7 +1269,7 @@ TOURNAMENT_RUN_STATE = (
     "fixture_initial_round_from", "fixture_initial_round_to", "fixture_initial_deadline_at",
     # Set from the season itself, and dates that were last season's.
     "season_number", "fixture_open_through", "fixture_next_release_at", "registration_closes_at",
-    "round_deadline_at", "round_tracked", "round_reminder_stage", "recap_round",
+    "round_deadline_at", "round_tracked", "round_reminder_stage", "recap_round", "rivals_json",
     "bracket_posted_key", "awards_given_at", "awards_announced_at", "ceremony_claimed_at",
     "activated_at", "completed_at", "created_at", "updated_at",
 )

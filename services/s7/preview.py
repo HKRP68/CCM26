@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, caps, club_report, coach, day, lineups, matchday, milestone, pitch, playoffs, summary
+from services.s7 import award, board, brand as B, caps, club_report, coach, day, eleven, lineups, matchday, milestone, pitch, playoffs, rivalry, summary
 
 
 def _sides(sides):
@@ -132,10 +132,34 @@ def caps_view(cap="orange", sides=(), tournament="CMU Season 7"):
                 rows=[dict(name=name, who=who, figure=figure, cells=cells) for name, who, figure, *cells in people])
 
 
+def rivalry_view(sides=(), tournament="CMU Season 7"):
+    a, b = _sides(sides)
+    man = lambda name, kind, line, more, against: dict(name=name, kind=kind, line=line, more=more, against=against, face=None)
+    return dict(a=a, b=b, match="MATCH 24", met="9 MATCHES BEFORE", lead=f"{a.name} LEAD 5-4".upper(), won=(5, 4), form=[1, 0, 0, 1, 0],
+                watch=([man("SANJU SAMSON", "bat", "312 RUNS IN 6 INNINGS", "STRIKE RATE 158, OUT 5 TIMES", "V RAHUL"), man("SHIMRON HETMYER", "bat", "184 RUNS IN 5 INNINGS", "STRIKE RATE 171, OUT 3 TIMES", "V RAHUL"),
+                        man("TRENT BOULT", "bowl", "11 WICKETS IN 6 MATCHES", "ECONOMY 7.1", "V RAHUL")],
+                       [man("PHIL SALT", "bat", "268 RUNS IN 7 INNINGS", "STRIKE RATE 149, OUT 6 TIMES", "V VIKRAM"), man("SHREYAS IYER", "bat", "201 RUNS IN 6 INNINGS", "STRIKE RATE 138, OUT 4 TIMES", "V VIKRAM"),
+                        man("VARUN CHAKARAVARTHY", "bowl", "9 WICKETS IN 7 MATCHES", "ECONOMY 6.8", "V VIKRAM")]),
+                battles=[dict(side=0, bat="SANJU SAMSON", bowl="VARUN CHAKARAVARTHY", line="54 RUNS OFF 38 BALLS, OUT 3 TIMES"), dict(side=1, bat="PHIL SALT", bowl="TRENT BOULT", line="41 RUNS OFF 22 BALLS, OUT TWICE")],
+                foot=f"{B.latin(tournament)}  ·  Sample Stadium  ·  Bigger crowd, extra fans for the winner")
+
+
+def eleven_view(sides=(), tournament="CMU Season 7"):
+    a, b = _sides(sides)
+    c, d = (list(sides)[2:4] + [B.franchise("Bihar Babuaans"), B.franchise("Gujarati Sherrs")])[:2]
+    men = [dict(name=name.upper(), who=who, role=role, points=points, line=line, face=None) for name, who, role, points, line in (
+        ("Sanju Samson", a, "wk", "168", ["101* (54)"]), ("Phil Salt", b, "bat", "121", ["84 (47)"]), ("Abhishek Sharma", d, "bat", "109", ["72 (31)"]), ("Rajat Patidar", c, "bat", "98", ["66 (40)", "12 (9)"]),
+        ("Shreyas Iyer", b, "bat", "91", ["61 (38)"]), ("Hardik Pandya", d, "ar", "117", ["41 (22)", "2/24"]), ("Axar Patel", c, "ar", "104", ["28 (17)", "3/21"]), ("Arshdeep Singh", c, "bowl", "124", ["4/14"]),
+        ("Varun Chakaravarthy", b, "bowl", "111", ["3/19", "1/28"]), ("Trent Boult", a, "bowl", "97", ["3/27"]), ("Rashid Khan", d, "bowl", "92", ["2/12"]))]
+    return dict(day="DAY 2", said=B.latin(tournament).upper(), captain=men[0], men=men[1:])
+
+
 def cards(sides=(), tournament="CMU Season 7"):
     a, b = _sides(sides)
     yield "The day's fixtures", day.draw(day_view(sides, tournament))
     yield "The day's results", day.draw(day_view(sides, tournament, done=True))
+    yield "Team of the Day, after the results", eleven.draw(eleven_view(sides, tournament))
+    yield "Rivalry match, when its day opens", rivalry.draw(rivalry_view(sides, tournament))
     yield "Match day", matchday.draw(matchday_view(sides, tournament))
     yield "Pitch report, with home grounds", pitch.draw(pitch_view(sides, tournament))
     yield "Playing XIs, after the toss", lineups.draw(lineups_view(sides, tournament))

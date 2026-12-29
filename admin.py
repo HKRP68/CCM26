@@ -20260,6 +20260,27 @@ def _match_day_action(db, t, action):
             warmups.clear(db, t)
             return "The warm-up matches are removed."
         raise ValueError("Unknown action.")
+    if action.startswith("rivals_"):
+        from services import rivals
+        if action == "rivals_find":
+            found = rivals.suggest(db, t)
+            if not found:
+                raise ValueError("No two teams of this tournament have met in an earlier season. Choose the rivals yourself.")
+            marked = rivals.choose(db, t, found)
+        else:
+            teams = {tt.id: tt.name for tt in db.query(TournamentTeam).filter_by(tournament_id=t.id)}
+            pairs, a, b = [p for p in rivals.saved(t) or [] if p["a"] in teams and p["b"] in teams], _int_form("a"), _int_form("b")
+            if action == "rivals_add":
+                pairs = pairs + [dict(a=a, b=b, why=rivals.Past(db, t).why(teams[a], teams[b]) if a in teams and b in teams else "")]
+            elif action == "rivals_drop":
+                pairs = [p for p in pairs if {p["a"], p["b"]} != {a, b}]
+            elif action == "rivals_off":
+                pairs = []
+            else:
+                raise ValueError("Unknown action.")
+            marked = rivals.choose(db, t, pairs)
+        n = len(rivals.saved(t))
+        return f"{n} {'rivalry' if n == 1 else 'rivalries'}, {marked} unplayed matches." if n else "No rivalry matches now. Played ones keep what they had."
     if action == "news_place":
         from services import news_place
         if request.form.get("remove"):
@@ -20301,11 +20322,17 @@ def _match_day_action(db, t, action):
         return f"Match {fx.match_no} moved to Day {fx.match_day}, open from {format_ist(fx.opens_at)}."
     if action == "post":
         day = db.get(match_days.Day, (t.id, _int_form("day_no")))
-        kind = "close" if request.form.get("kind") == "close" else "open"
+        kind = request.form.get("kind") if request.form.get("kind") in ("close", "best") else "open"
         if day is None or not t.news_chat:
             raise ValueError("Choose the channel or group first." if day else "That day does not exist.")
         now = datetime.utcnow()
-        post = (match_days.closing_post if kind == "close" else match_days.opening_post)(db, t, day, now)
+        if kind == "best":
+            from services import team_of_day
+            post = next(iter(team_of_day.posts(db, t, day)), None)
+            if post is None:
+                raise ValueError("Too few players have played that day for a Team of the Day.")
+        else:
+            post = (match_days.closing_post if kind == "close" else match_days.opening_post)(db, t, day, now)
         payload = {"chat_id": t.news_chat, "parse_mode": "HTML"}
         # Marked as posted only when Telegram has it; otherwise the bot still posts it.
         if not (_tg_send_photo_now({**payload, "caption": post.text}, post.photo, filename="match_day.png") if post.photo
@@ -20313,7 +20340,7 @@ def _match_day_action(db, t, action):
             raise ValueError("Telegram did not take the message. Check that the bot is still there and may post, then try again.")
         if kind == "close":
             day.closed_posted_at = day.closed_posted_at or now
-        elif day.opens_at <= now:
+        elif kind == "open" and day.opens_at <= now:
             day.opened_posted_at = day.opened_posted_at or now
         return f"Day {day.day_no} sent."
     raise ValueError("Unknown action.")
@@ -20395,9 +20422,18 @@ def admin_tournament_match_days(tournament_id):
             has_fixtures=any(f.status == "scheduled" for f in fixtures),
             unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
             open_days=[d for d in rows if d.closes_at > now],
-            banner=match_days.banner(db, t, now) if on else "", readiness=_match_ready(db, t, now), warm=_warmups.website(db, t), news=_news_place.name(db, t))
+            rivalries=_rivalries(db, t, fixtures), banner=match_days.banner(db, t, now) if on else "", readiness=_match_ready(db, t, now), warm=_warmups.website(db, t), news=_news_place.name(db, t))
     finally:
         db.close()
+
+
+def _rivalries(db, t, fixtures):
+    """The pairs, with their unplayed and played rivalry matches. ``pairs`` is None until they are found."""
+    from services import rivals
+    pairs = rivals.saved(t)
+    for p in pairs or ():
+        p["games"] = [f for f in fixtures if f.rivalry and {f.team1_id, f.team2_id} == {p["a"], p["b"]}]
+    return dict(pairs=pairs, most=rivals.MOST)
 
 
 def _match_ready(db, t, now):
@@ -20421,14 +20457,21 @@ def _match_ready(db, t, now):
 def admin_tournament_match_day_card(tournament_id, day_no, kind):
     """The day's picture, exactly as the group gets it."""
     from services import match_day_card, match_days
-    if kind not in ("open", "close"):
+    if kind not in ("open", "close", "best"):
         abort(404)
     with get_session() as db:
         t = db.get(Tournament, tournament_id)
         day = db.get(match_days.Day, (tournament_id, day_no)) if t else None
         if day is None:
             abort(404)
-        png = match_day_card.render(db, t, day, kind)
+        if kind == "best":
+            from services import team_of_day
+            xi = team_of_day.pick(db, t, day)
+            if not xi:
+                return "Too few players have played that day for a Team of the Day.", 404
+            png = team_of_day.picture(db, t, day, xi)
+        else:
+            png = match_day_card.render(db, t, day, kind)
     if not png:
         return "The picture could not be drawn.", 503
     kind = "image/png" if png.startswith(b"\x89PNG") else "image/jpeg"

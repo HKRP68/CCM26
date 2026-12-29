@@ -3171,6 +3171,8 @@ class Tournament(Base):
     match_carry_days = Column(Integer, default=1, server_default="1", nullable=False)
     match_playoffs_per_day = Column(Integer, default=1, server_default="1", nullable=False)
     match_day_cards = Column(Boolean, default=True, server_default=text("true"), nullable=False)
+    # Pairs of rival teams, [{"a", "b", "why"}]; NULL until they are found (services.rivals).
+    rivals_json = Column(Text, nullable=True)
 
     # How the surface for a tournament match is decided:
     #   "host"    – the host picks it during setup (the original behaviour)
@@ -3850,6 +3852,8 @@ class TournamentMatch(Base):
     ground_slot = Column(Integer, nullable=True)
     ground_wear = Column(Integer, nullable=True)
     ground_damp = Column(Boolean, nullable=True)
+    # A match of two rivals: a bigger crowd, and more fans for the winner.
+    rivalry = Column(Boolean, nullable=True)
     pitch_shown_at = Column(DateTime, nullable=True)
     planned_super_overs = Column(Integer, default=0, server_default="0", nullable=False)
     planned_winner_team_id = Column(

@@ -1098,6 +1098,8 @@ def _migrate_add_columns():
     _try_add("tournament_matches", "ground_slot", "INTEGER")
     _try_add("tournament_matches", "ground_wear", "INTEGER")
     _try_add("tournament_matches", "ground_damp", "BOOLEAN")
+    _try_add("tournament_matches", "rivalry", "BOOLEAN")
+    _try_add("tournaments", "rivals_json", "TEXT")
     _try_add("tournament_matches", "pitch_shown_at", "TIMESTAMP")
     _try_add("tournament_teams", "morale", "INTEGER DEFAULT 50 NOT NULL")
     _try_add("tournament_teams", "unity", "INTEGER DEFAULT 50 NOT NULL")

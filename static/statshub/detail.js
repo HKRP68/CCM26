@@ -98,8 +98,9 @@
     const place = [m.stage === "league" ? `Match ${m.no}${m.round ? `, round ${m.round}` : ""}` : m.stage_label, m.match_id && `Game #${m.match_id}`, m.venue, m.pitch && `${m.pitch} pitch`, m.day, when(m.date)].filter(Boolean).join(" · ");
     if (m.status !== "completed") {
       const pick = (t) => ov.table.find((r) => r.team_id === t.id) || {}, a = pick(m.t1), b = pick(m.t2);
+      const past = m.t1.id && m.t2.id && !live ? await get(api(`rivals/${m.t1.id}/${m.t2.id}`)).catch(() => null) : null;
       return [h("div", { class: "live-slot", "data-m": id }, live ? HQ.liveBoard(live) : h("div", { class: "board" }, h("p", { class: "board-title" }, h("b", null, m.status === "live" ? "About to start" : m.locked ? HQ.opening(m) : "Not played yet")), HQ.boardHead(), HQ.boardRow(m.t1, null), HQ.boardRow(m.t2, null))),
-        note(place), live && h("div", { class: "live-cards" }, liveCards(live)),
+        note(place), m.hot && h("p", { class: "ribbon hot" }, "🔥 Rivalry match"), past && past.met > 0 && h("p", { class: "note" }, link(T(`rivals/${m.t1.id}/${m.t2.id}`), null, `${past.lead}. See all their matches.`)), ...(past ? HQ.watch(past) : []), live && h("div", { class: "live-cards" }, liveCards(live)),
         a.team_id && b.team_id && a.played + b.played > 0 && section("How they compare", null, h("div", { class: "panel" }, C.legend([[m.t1.name, 1], [m.t2.name, 2]]), h("div", { class: "versus" }, HQ.vs("Points", a.points, b.points), HQ.vs("Won", a.won, b.won), HQ.vs("Net run rate", a.nrr, b.nrr, 1, "avg")))),
         x.meetings && x.meetings.length > 0 && section("Earlier this tournament", null, h("div", { class: "list" }, x.meetings.map((f) => matchRow(f))))];
     }
