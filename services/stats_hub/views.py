@@ -8,7 +8,7 @@ from collections import defaultdict
 import logging
 import time
 
-from services.stats_hub import book as B
+from services.stats_hub import book as B, feats
 from services.stats_hub.book import norm, num, overs, rate
 
 logger = logging.getLogger(__name__)
@@ -341,6 +341,11 @@ def stories(book, head):
         add("knock", f"The highest score belongs to {best['name']}", f"{best['r']}{'' if best['out'] else '*'}",
             f"off {best['b']}", f"Against {best['opp']['name']}." if best["opp"] else "",
             match=best["match"].id, player=_player(book.players.get(best["key"], best)))
+    stand = max(((s, m) for m in book.matches for s in m.stands if len(s.get("names") or ()) == 2), key=lambda x: (num(x[0].get("runs")), -num(x[0].get("balls"))), default=None)
+    if stand and num(stand[0]["runs"]) >= 50:
+        s, m = stand
+        add("stand", f"{' and '.join(s['names'])} have the highest partnership", f"{num(s['runs'])}{'' if s.get('closed') else '*'}", f"off {num(s.get('balls'))}",
+            f"For {s['team']}." if s.get("team") else "", match=m.id)
     chases = [m for m in games if m.winner and m.t2 and m.winner == m.t2["id"] and num(m.r2) > num(m.r1)]
     if chases:
         best = max(chases, key=lambda m: num(m.r2))
@@ -386,7 +391,7 @@ def players(session, tour):
     book = B.read(session, tour)
     return dict(metrics=B.metric_list(), min_bat=book.min_bat, min_bowl=book.min_bowl, min_phase=12,
                 recorded=sum(bool(m.balls) for m in book.matches), matches=len(book.matches),
-                players=list(book.players.values()), innings=innings_boards(book), updated=int(book.built))
+                players=[dict(p, craft=feats.craft(p.get("role"), p["b"], p["bb"])) for p in book.players.values()], innings=innings_boards(book), updated=int(book.built))
 
 
 def _entry(row, **more):
@@ -452,7 +457,23 @@ def innings_boards(book, limit=25):
                                 match=m.id, date=m.date, stage=stage(m.stage)))
     out.append(dict(key="margins", label="Biggest wins by runs", type="team", rows=sorted(margins, key=lambda t: -t["v"])[:limit]))
     out.append(dict(key="closest", label="Closest wins by runs", type="team", rows=sorted(margins, key=lambda t: t["v"])[:limit]))
-    return [b for b in out if b["rows"]]
+    games, by_id = [], {m.id: m for m in book.matches}
+    for m in book.matches:
+        if m.kind != "no_result" and m.t1 and m.t2:
+            games.append(feats.game(m.id, m.t1["name"], m.t2["name"], m.r1, m.r2, (book.teams.get(m.winner) or {}).get("name"), m.result, m.lines, m.stands, m.w1, m.w2))
+
+    def row(r, unit):
+        m = by_id.get(r["source"])
+        side = m and B.side_of(m, r["team"] or r["name"])
+        return dict(v=r["v"], unit=unit, name=r["name"], team=r["team"], tid=(side or {}).get("id"), opp=(B.other(m, side) or {}).get("short") if side else None,
+                    note=r["note"], rank=r["rank"], match=r["source"], date=m.date if m else None, stage=stage(m.stage) if m else None)
+    # What the lists above have already.
+    for b in feats.boards(games, skip=("sixinn", "spell", "low", "bigruns", "closeruns")):
+        out.append(dict(key=b["key"], label=b["label"], type=b["kind"], note=b["note"], group=b["group"], rows=[row(r, b["unit"]) for r in b["rows"][:limit]]))
+    for b in out:
+        b.setdefault("group", dict(bat="Batting", bowl="Bowling", stand="Partnerships").get(b["type"], "Teams"))
+    order = ("Batting", "Bowling", "Partnerships", "Teams")
+    return sorted((b for b in out if b["rows"]), key=lambda b: order.index(b["group"]))
 
 
 def _log(row, kind):

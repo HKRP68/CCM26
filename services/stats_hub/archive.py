@@ -11,7 +11,7 @@ import re
 from types import SimpleNamespace
 
 from services import scorecard_lines
-from services.stats_hub import book as B, dbcache, records, room, seasons
+from services.stats_hub import book as B, dbcache, feats, records, room, seasons
 from services.stats_hub.book import norm, num, rate
 
 _GAMES = dbcache.Kept(24, seconds=600)
@@ -140,10 +140,15 @@ def matches(session, scope, ref):
 ASK = ("player", "team", "opponent", "pitch", "venue", "stage")
 
 
+def _dots(s):
+    """Dot balls bowled as a share of all, or None where a season didn't save them."""
+    return rate(s["bowl_dots"], s["bowled"], 100, 1) if s.get("bowl_dots") is not None and s["bowled"] else None
+
+
 def _figures(s, legacy=False):
     return dict(m=s["matches"], inn=s["innings"], r=s["runs"], b=s["balls"], out=s["outs"], avg=s["average"], sr=s["sr"], hs=s["highest_score"], s4=s["fours"], s6=s["sixes"],
                 f50=s["fifties"], f100=s["hundreds"], bdp=s["dot_percentage"], wi=s["bowling_innings"], w=s["wickets"], rc=s["conceded"], bb=s["bowled"], econ=s["economy"],
-                bavg=s["bowling_average"], bsr=s["bowling_strike_rate"], bf=s["best_bowling"], potm=s["potm"])
+                bavg=s["bowling_average"], bsr=s["bowling_strike_rate"], bf=s["best_bowling"], w3=s["three_fers"], w5=s["five_fers"], wdp=_dots(s), potm=s["potm"])
 
 
 def explore(session, scope, ref, given):
@@ -279,7 +284,19 @@ def versus(session, scope, ref, given):
         return dict(message=str(exc))
     side = lambda p, met: dict(_figures(p["selected"]), name=p["name"], met=_figures(met), **faces.get(norm(p["name"]), {}))
     return dict(a=side(data["left"], data["shared_left"]), b=side(data["right"], data["shared_right"]), met=data["shared_matches"],
+                on=feats.compared(*(_craft(session, data[k]) for k in ("left", "right"))),
                 duels=[dict(bat=d["batter"], bowl=d["bowler"], r=d["runs"], b=d["balls"], dots=d["dots"], s4=d["fours"], s6=d["sixes"], out=d["dismissals"], sr=d["sr"]) for d in data["duels"]])
+
+
+def _craft(session, person):
+    """A batter, a bowler or both: by the card, by every card of that name if they agree, else by the balls of the whole career."""
+    from sqlalchemy import func
+    from models import Player
+    role = person["identity"].get("role")
+    if not role:
+        roles = {r for (r,) in session.query(Player.category).filter(func.lower(func.trim(Player.name)) == norm(person["name"])) if r}
+        role = roles.pop() if len(roles) == 1 else None
+    return feats.craft(role, person["career"]["balls"], person["career"]["bowled"])
 
 
 def _teams(shown, data):
@@ -291,9 +308,12 @@ def _teams(shown, data):
 
 # ── The record book ──────────────────────────────────────────────────
 
-GROUPS = (("Batting", "runs hs f50 f100 f150 sr avg fours sixes fifties hundreds"), ("Bowling", "wkts fig econ bavg bsr three five"),
-          ("Teams and pairs", "total chase partnership p50 p100"), ("Fielding", "catches keeping runouts"),
+GROUPS = (("Batting", "runs hs f50 f100 f150 sr avg fours sixes fifties hundreds srinn foursinn sixinn"), ("Bowling", "wkts fig econ bavg bsr three five spell costly"),
+          ("Partnerships", "partnership bywicket pairruns pair50 p50 p100"), ("Teams", "total chase low defended aggregate bigruns bigwkts closeruns teamsixes"), ("Fielding", "catches keeping runouts"),
           ("Powerplay, middle and death", "powerplay_runs powerplay_wkts middle_runs middle_wkts death_runs death_wkts"))
+#: The best of these is on a league's front page, below its highest score and best bowling.
+FIRST = dict(partnership="Highest partnership", total="Highest total", chase="Highest chase", low="Lowest all-out total", bigruns="Biggest win by runs",
+             bigwkts="Biggest win by wickets", f50="Fastest fifty", f100="Fastest hundred", sixinn="Most sixes in an innings", pairruns="Most runs as a pair")
 
 
 def _record_book(session, shown, season):
@@ -305,17 +325,21 @@ def _record_book(session, shown, season):
         read = lambda db, item: shown.held_games(db, item)
         data, out = R.boards(session, shown, season, source=read), {}
         least = {**dict.fromkeys(("sr", "avg"), ("balls faced", data["config"].min_bat_balls)), **dict.fromkeys(("econ", "bavg", "bsr"), ("balls bowled", data["config"].min_bowl_balls))}
+        def place(game):
+            at, tour = shown.where.get(game.get("season_id"), (None, None))
+            return dict(ref=at, t=tour, m=game.get("fixture_id") if tour else None, date=game.get("date"), venue=game.get("venue"))
         for board in data["boards"]:
             rows = []
             for entry in board["entries"]:
-                game = entry.get("source") or {}
-                at, tour = shown.where.get(game.get("season_id"), (None, None))
-                rows.append(dict(rank=entry["rank"], name=entry["name"], team=entry.get("team"), v=str(entry["display"]), ref=at, t=tour, m=game.get("fixture_id") if tour else None,
-                                 date=game.get("date"), venue=game.get("venue")))
+                rows.append(dict(rank=entry["rank"], name=entry["name"], team=entry.get("team"), v=str(entry["display"]), **place(entry.get("source") or {})))
             if rows:
                 need = least.get(board["key"])
                 out[board["key"]] = dict(key=board["key"], label=board["label"], unit=board["unit"], rows=rows, need=f"Minimum {need[1]} {need[0]}." if need else None,
                                          kind="team" if board["key"] in ("total", "chase") else "pair" if board["key"] in ("partnership", "p50", "p100") else "player")
+        games = [feats.game(g, g.get("team1"), g.get("team2"), g.get("runs1"), g.get("runs2"), g.get("winner"), g.get("result"), g.get("lines"), (g.get("analytics") or {}).get("partnerships")) for g in data["matches"]]
+        for board in feats.boards(games, skip=out):
+            out[board["key"]] = dict(key=board["key"], label=board["label"], unit=board["unit"], need=board["note"], kind=board["kind"], rows=[
+                dict({k: r[k] for k in ("rank", "name", "team", "v")}, note=", ".join(filter(None, (r["note"], r["foe"] and f"v {r['foe']}"))) or None, **place(r["source"] or {})) for r in board["rows"]])
         return out
     return _BOOKS.get((str(session.get_bind().url), shown.id, season.id if season else None), build)
 
@@ -325,6 +349,10 @@ def record_book(session, scope, ref, given):
     if found is None:
         return None
     boards = _record_book(session, *found)
+    if given.get("key") == "first":
+        tops = [dict(boards[k]["rows"][0], key=k, label=label, unit=boards[k]["unit"], kind=boards[k]["kind"], level=sum(r["rank"] == 1 for r in boards[k]["rows"])) for k, label in FIRST.items() if k in boards]
+        faces = _faces(session, scope) if tops else {}
+        return dict(first=[dict(r, **(faces.get(norm(r["name"]), {}) if r["kind"] == "player" else {})) for r in tops])
     labels = [[group, [[key, boards[key]["label"]] for key in keys.split() if key in boards]] for group, keys in GROUPS]
     board = boards.get(given.get("key")) or next(iter(boards.values()), None)
     if board is None:

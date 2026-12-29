@@ -46,6 +46,7 @@ STATS = {
     "sr": "sr strike strikerate", "avg": "average avg", "econ": "economy econ eco", "bavg": "bowlingaverage",
     "bf": "best figures bestfigures", "ct": "catches catch", "potm": "potm awards", "sr_pp": "powerplay", "sr_dth": "death finisher",
     "ec_dth": "deathbowling", "wdp": "dots dotballs"}
+PAIRS = re.compile(r"\b(partnerships?|stands?|pairs?)\b", re.I)
 ALIASES = {word: key for key, words in STATS.items() for word in words.split()}
 
 
@@ -218,6 +219,14 @@ def _ranked(book, key):
 def leaders_card(session, tour, arg=""):
     from services.stats_hub import book as B
     book = B.read(session, tour)
+    if PAIRS.search(arg):
+        from services.stats_hub import views
+        board = next((b for b in views.innings_boards(book, 10) if b["key"] == "stands"), None)
+        card = Card(f"{tour.name}: highest partnerships", f"/t/{tour.id}/stats/records", button="All records")
+        if board is None:
+            return card.text("No partnership is on record yet.")
+        card.draw(["#", "PAIR", "TEAM", "RUNS", "BALLS"], [[i, r["name"], r["team"], r["v"], r["b"]] for i, r in enumerate(board["rows"], 1)])
+        return card.table(["Pair", "Runs"], [[f"{i}. {r['name']}", f"{r['v']} ({r['b']})"] for i, r in enumerate(board["rows"], 1)])
     key = ALIASES.get(re.sub(r"[^a-z0-9]", "", arg.lower())) or next((ALIASES[w] for w in arg.lower().split() if w in ALIASES), None)
     if key:
         metric, rows = _ranked(book, key)
@@ -228,7 +237,7 @@ def leaders_card(session, tour, arg=""):
         card.note = least
         card.draw(["#", "PLAYER", "TEAM", (metric["unit"] or "Best").upper(), "M"], [[i, p["name"], p["team"], _show(p, key), p["m"]] for i, p in enumerate(rows[:10], 1)])
         return card.table(["Player", metric["unit"] or "Best"], [[f"{i}. {p['name']}", _show(p, key)] for i, p in enumerate(rows[:10], 1)])
-    card = Card(f"{tour.name}: leaders", f"/t/{tour.id}/stats", note="For one list, add a stat: /leaders sixes, /leaders economy, /leaders average.")
+    card = Card(f"{tour.name}: leaders", f"/t/{tour.id}/stats", note="For one list, add a stat: /leaders sixes, /leaders economy, /leaders partnership.")
     for key in ("r", "w", "mvp", "s6"):
         metric, rows = _ranked(book, key)
         if rows:
@@ -309,15 +318,24 @@ def poster_card(session, tour, _arg=""):
 
 def alltime_card(session, tour, arg=""):
     """The record book across every season, saved ones included."""
-    from services.stats_hub import records
-    data = records.all_time(session, records.scope_for(session, tour), 10)
+    from services.stats_hub import archive, records
+    scope = records.scope_for(session, tour)
+    if PAIRS.search(arg):
+        found = archive.record_book(session, scope, "all", dict(key="partnership"))
+        rows = found["rows"][:10] if found and found.get("key") == "partnership" else []
+        card = Card("Highest partnerships, all time", f"/l/{scope}/all/records/key.partnership", button="All records")
+        if not rows:
+            return card.text("No partnership is on record yet.")
+        card.draw(["#", "PAIR", "TEAM", "RUNS", "SEASON"], [[r["rank"], r["name"], r["team"], r["v"], r["ref"]] for r in rows])
+        return card.table(["Pair", "Runs"], [[f"{r['rank']}. {r['name']}", r["v"]] for r in rows])
+    data = records.all_time(session, scope, 10)
     label = next((s["label"] for s in data["scopes"] if s["key"] == data["scope"]), "All time")
     path = f"/l/{data['scope']}/all/stats"
     key = ALIASES.get(re.sub(r"[^a-z0-9]", "", arg.lower()))
     boards = {b["key"]: b for b in data["boards"]}
     board = boards.get("bfv" if key == "bf" else key) if key else None
     if key and board is None:
-        return Card(f"{label}: all time", path).text("There is no all-time list for that yet. Try /alltime runs, wickets, sixes, highest, average, economy or awards.")
+        return Card(f"{label}: all time", path).text("There is no all-time list for that yet. Try /alltime runs, wickets, sixes, highest, average, economy, partnership or awards.")
     show = lambda v: f"{v:.2f}" if isinstance(v, float) else str(v)
     if board:
         card = Card(f"{label}: {board['label'].lower()}, all time", path, note=f"Minimum {data['min_balls']} balls." if board["needs"] else None)
@@ -416,9 +434,11 @@ def compare_card(session, tour, text):
     a, b = picked
     if a is b:
         return card.text(f"Both names match {a['name']}. Use fuller names.")
-    rows = [[label, _show(a, key), _show(b, key)] for label, key in (
-        ("Matches", "m"), ("Runs", "r"), ("Average", "avg"), ("Strike rate", "sr"), ("Highest", "hs"), ("Sixes", "s6"), ("Wickets", "w"),
-        ("Economy", "econ"), ("Best", "bf"), ("MVP points", "mvp")) if a.get(key) or b.get(key)]
+    from services.stats_hub import feats
+    on = feats.compared(*(feats.craft(p.get("role"), p["b"], p["bb"]) for p in (a, b)))      # two bowlers: bowling only
+    bat = (("Runs", "r"), ("Average", "avg"), ("Strike rate", "sr"), ("Highest", "hs"), ("50s", "f50"), ("100s", "f100"), ("Sixes", "s6"))
+    bowl = (("Wickets", "w"), ("Economy", "econ"), ("Best", "bf"), ("Bowling average", "bavg"), ("3 wickets or more", "w3"))
+    rows = [[label, _show(a, key), _show(b, key)] for label, key in (("Matches", "m"), *(bat if on != "bowl" else ()), *(bowl if on != "bat" else ()), ("MVP points", "mvp")) if a.get(key) or b.get(key)]
     return Card(f"{a['name']} v {b['name']}", f"/t/{tour.id}/stats/compare/{a['key']}/{b['key']}", button="Full comparison").text(tour.name).table(
         ["", a["name"].split()[-1], b["name"].split()[-1]], rows)
 
