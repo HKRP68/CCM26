@@ -1,4 +1,49 @@
-## 2026-12-28: a warm-up ends with the pictures of its tournament (branch only, not in `main` yet)
+## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (branch only, not in `main` yet)
+
+**The user asked**: a Bat First XI and a Bowl First XI in the Mini App, to manage both. Two teams could be saved before (`main` and `bowl`), but as "Main team" and "When bowling first", with the second behind a text and a button, so nobody found it.
+
+**Completed**
+- My club, "Playing XI: bat first, bowl first": two tabs, each with its state (Saved, Not saved, Changes not saved, Needs a change, Same as Bat First XI).
+- The Bowl First tab opens the editor at once with the Bat First XI in it. Changing and saving it makes a separate team; "Same as Bat First XI" removes it. A line says who comes in for whom.
+- `/teamsheet` and the website use the same two names. The toss works as before: the bot takes the right one, and without a Bowl First XI the Bat First XI plays both ways.
+
+**Modified files**
+- `static/statshub/sheet.js` (`standing`, `different`, the tabs), the Stats HQ style sheet, `static/statshub/club.js` (name of the button).
+- `services/team_sheet.py` (`PLANS`, one refusal), `handlers/stats_club.py`, `templates/admin_tournament_detail.html` (words). The stored plans are still `main` and `bowl`: no migration.
+- `tests/statshub_sheet_ui_test.cjs`, `tests/test_team_sheet.py`, `tests/test_team_sheet_hq.py`.
+
+**Test results** (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_team_sheet` 44, `test_team_sheet_hq` 13, `test_club_coaches_hq` 26, `test_club_coaches` 69, `test_stats_hub` 18, `test_stats_platform` 61, `test_home_ground` 33, `test_home_ground_hq` 19: all passed. The page was used in a browser at 390 and 340 pixels: both teams saved, switched and removed, no page errors.
+
+**Known bugs**: none new.
+
+**Pending**: a pull request, when the user says yes; it also holds the entry below (both teams in the caption). Then deploy the main bot with the website, and Stats HQ.
+
+**Exact next step**: wait for the user's answer about the pull request.
+
+## 2026-12-28: both teams in the caption of the Playing XI picture (branch only, not in `main` yet)
+
+**The user asked**: whether the Playing XI picture changes when an owner changes the XI during a match, and to show both teams in its caption, as rich text, hidden.
+
+**Completed**
+- Under the picture each team has a folded quote (`<blockquote expandable>`): the eleven in batting order and the Impact options. The folded part shows the first lines, a tap opens it.
+- Telegram takes 1,024 characters under a picture. If a caption would be too long, the options are left out first, then both teams, so the picture is always sent.
+- When there is no picture, the message in words is as before, open and not folded.
+
+**How it works today (answered, not changed)**: the teams are read once, when the toss winner chooses, and the picture is made then. A team saved in Stats HQ after that is for the next match, and `/change` is refused. Only the Impact Player swap changes the team in a match; it is told in the chat and at the end of overs, and the Playing XI picture stays as posted.
+
+**Modified files**
+- `handlers/named_teams.py`: `_shown`, `_under`, used by `_words`.
+- `tests/test_team_sheet.py`: the caption in the match test, and one new test for long captions.
+
+**Test results** (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>.py`): `test_team_sheet` 44, `test_warmups` 29, `test_home_ground` 33, `test_s7_graphics` 62, `test_dressing_room` 17, `test_challenge_squad` 15: all passed. `test_challenge_league_commands` 70 passed, 1 failed (`test_picker_blocks_tick_the_rules_the_text_ticks`, on the list of older failures).
+
+**Known bugs**: none new.
+
+**Pending**: a pull request, when the user says yes. An updated picture after an Impact Player swap was offered, not approved.
+
+**Exact next step**: wait for the user's answer about the pull request.
+
+## 2026-12-28: a warm-up ends with the pictures of its tournament (pull request #725, merged into `main` as `6246e4b`)
 
 **The user reported**: when a warm-up ends, the match summary has the seasonal Christmas theme and not the Season 7 graphics.
 
@@ -21,9 +66,9 @@
 
 **Known bugs**: older failures only, the same with `git stash` of this change: `test_match_summary_delivery` 4, `test_super_over_latency` 1, `test_card_identity` 1, `test_tournament_summary_card` 2 (no headless browser of that version here).
 
-**Pending**: a pull request, when the user says yes. Then deploy the main bot. A warm-up that ended before keeps the picture that was already sent.
+**Pending**: deploy of the main bot by the user. A warm-up that ended before keeps the picture that was already sent.
 
-**Exact next step**: wait for the user's answer about the pull request.
+**Exact next step**: none in the code.
 
 ## 2026-12-28: "Download all info" names the captain again; the Season 7 movie (pull request #724, merged into `main` as `f5be539`)
 

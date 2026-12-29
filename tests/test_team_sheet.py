@@ -135,7 +135,7 @@ def test_nobody_from_another_squad_nobody_injured_and_no_nonsense(world):
         T.save(world.db, world.tour, world.team, [*world.ids(ELEVEN[:10]), world.foes["Bowl 5"].id], world.ids(FIVE))
     with pytest.raises(T.Refused, match="could not be read"):
         T.save(world.db, world.tour, world.team, ["x"] * 11, [])
-    with pytest.raises(T.Refused, match="main team"):
+    with pytest.raises(T.Refused, match="Bat First XI or the Bowl First XI"):
         world.save(plan="other")
     world.hurt("Bat 1")
     with pytest.raises(T.Refused, match="Injured: Bat 1"):
@@ -278,7 +278,10 @@ def test_after_the_toss_nobody_picks_the_teams_are_posted_and_the_host_can_start
     assert C._challenge_xi_ready(draft) and draft["xi_selections"]["host"]["player_ids"] == match.ids(ELEVEN)
     assert draft["xi_selections"]["host"]["impact_ids"] == match.ids(FIVE)
     picture, caption = match.bot.photos[0]
-    assert picture[:2] == b"\xff\xd8" and "Bravo</b> saved no team that can play" in caption and "Alpha</b>" not in caption
+    assert picture[:2] == b"\xff\xd8" and "Bravo</b> saved no team that can play" in caption and "Alpha</b> saved" not in caption
+    alpha, bravo = caption.split("<blockquote expandable>")[1:]             # both teams, folded until a tap
+    assert alpha.startswith("<b>Alpha</b>\n1. Keeper\n") and "11. " in alpha and "Impact options: Bat 5, Bat 6" in alpha and bravo.startswith("<b>Bravo</b>\n1. ")
+    assert caption.count("</blockquote>") == 2 and N._shown(caption) <= 1024
     toss, ready = match.said
     assert "Alpha: team saved" in toss[0] and "Bravo: no team saved" in toss[0] and "pick your" not in toss[0]
     assert toss[1].inline_keyboard[-1][0].url == "https://t.me/HQBot?start=teamsheet"
@@ -299,6 +302,16 @@ def test_the_captain_is_told_who_came_in_for_an_injured_player(match):
     match.hurt("Bowl 3")
     match.play()
     assert "Alpha</b>: Bowl 6 for Bowl 3" in match.bot.photos[0][1] and "needs a change" in match.said[0][0]
+
+
+def test_a_caption_that_is_too_long_drops_the_options_and_then_the_teams():
+    def under(name, options=5):
+        sides = {k: dict(team=SimpleNamespace(name=k), xi=[SimpleNamespace(name=name)] * 11, impact=[SimpleNamespace(name=name)] * options) for k in ("A & B", "C")}
+        return N._under("📋 <b>Playing XIs</b>", sides)
+    short, longer, longest = under("Rassie <Dussen>"), under("x" * 30), under("x" * 60)
+    assert "Impact options" in short and "<b>A &amp; B</b>" in short and "Rassie &lt;Dussen&gt;" in short
+    assert "Impact options" not in longer and longer.count("11. ") == 2 and longest == "📋 <b>Playing XIs</b>"
+    assert all(N._shown(c) <= 1024 for c in (short, longer, longest)) and N._shown("<b>📋 &amp;</b>") == 4
 
 
 def test_when_the_picture_fails_the_teams_go_out_in_words(match, monkeypatch):

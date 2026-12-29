@@ -806,7 +806,7 @@
 {% if team_sheets %}
 <section class="section-card" id="team-sheets">
   <h2>📋 Playing XIs before the match</h2>
-  <p>Owners save their Playing XI and five Impact Player options in Stats HQ, any time. After the toss nobody picks: both teams are posted as a picture. The Impact Player can only be one of the five. A team that saved nothing plays its last Playing XI, or its best one.</p>
+  <p>Owners save their Bat First XI and five Impact Player options in Stats HQ, any time, and a Bowl First XI if they want another team for that. After the toss nobody picks: both teams are posted as a picture. The Impact Player can only be one of the five. A team that saved nothing plays its last Playing XI, or its best one.</p>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="switch_team_sheets"><input type="hidden" name="on" value="{{ 0 if team_sheets.on else 1 }}">
     <p>This is <strong>{{ 'on' if team_sheets.on else 'off' }}</strong> for this tournament.{% if not team_sheets.on %} Captains pick in the chat after the toss.{% endif %}</p>
     <button class="btn" type="submit">{{ 'Turn off' if team_sheets.on else 'Turn on' }}</button>
@@ -816,7 +816,7 @@
   {% if team_sheets.team %}
   <h3 style="margin-top:1.2rem;">{{ team_sheets.team.name }}: {{ team_sheets.plans[team_sheets.plan] }}</h3>
   <p>{% for key, name in team_sheets.plans.items() if key != team_sheets.plan %}<a href="{{ url_for('admin_tournament_detail', tournament_id=t.id, sheet=team_sheets.team.id, plan=key, _anchor='team-sheets') }}">{{ name }}</a>{% endfor %}</p>
-  {% if not team_sheets.kept %}<p>Not saved yet. This is {{ 'the main team' if team_sheets.plan == 'bowl' else 'a suggestion' }}.</p>{% endif %}
+  {% if not team_sheets.kept %}<p>Not saved yet. This is {{ 'the Bat First XI' if team_sheets.plan == 'bowl' else 'a suggestion' }}.</p>{% endif %}
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="team" value="{{ team_sheets.team.id }}"><input type="hidden" name="plan" value="{{ team_sheets.plan }}">
     <p>Give eleven players a place in the batting order{% if team_sheets.options %} and {{ team_sheets.options }} players “Impact”{% endif %}.</p>
     <div class="table-wrap"><table><thead><tr><th>Player</th><th>Overall</th><th>Place</th></tr></thead><tbody>

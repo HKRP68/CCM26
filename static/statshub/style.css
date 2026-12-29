@@ -342,10 +342,12 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 /* Naming the team (sheet.js) */
 .team-set{margin-bottom:18px;border-left:5px solid var(--good)}.team-set.none,.team-set.fix{border-color:var(--pink)}
 .sheet-edit .choice{margin-bottom:16px}
+.choice.plans{display:grid;grid-template-columns:1fr 1fr;gap:8px}.choice.plans button{display:grid;gap:2px;align-content:center;min-height:60px;padding:8px 14px;text-align:left}.plans b{font:italic 800 23px/1.05 var(--big);text-transform:uppercase;color:var(--ink)}
+.plans small.good{color:var(--good)}.plans small.bad{color:var(--bad)}.choice.plans button[aria-pressed=true] :is(b,small){color:var(--navy)}
 .ticks{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px}.ticks li{display:inline-flex;align-items:center;gap:5px;color:var(--ink-2)}.ticks .icon{width:16px;height:16px}
 .m-result .icon,.muted>.icon{width:16px;height:16px;vertical-align:-2px}
 .ticks .ok .icon{color:var(--good)}.ticks .no{color:var(--ink);font-weight:600}.ticks .no .icon{color:var(--bad)}
-.tapping{margin:12px 0 18px}.picks{margin-top:0}
+.sheet-edit .note+.ticks{margin-top:14px}.ticks+.ribbon{margin:14px 0}.tapping{margin:12px 0 18px}.picks{margin-top:0}
 .men{display:grid;gap:4px}.man{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 14px 6px 0;text-align:left;background:var(--panel);border-radius:3px;overflow:hidden}
 .man .no{align-self:stretch;flex:none;width:46px;margin:-6px 0;display:grid;place-items:center;padding-right:6px;background:var(--blue);color:#fff;font:italic 800 22px/1 var(--big);clip-path:polygon(0 0,100% 0,calc(100% - 9px) 100%,0 100%)}
 .man>.who:first-child{padding-left:14px}.man .who{flex:1;min-width:0}.man .who b{display:block;font:italic 700 21px/1.1 var(--big);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.man .who small{color:var(--ink-2)}

@@ -54,8 +54,8 @@ def test_nobody_else_sees_or_changes_it(world, web):
 
 def test_a_team_against_the_rules_is_refused_in_words(world, web):
     for body, words in ((dict(plan="main", xi=world.ids(ELEVEN[:10]), impact=world.ids(FIVE)), "You have 10"), (dict(plan="main", xi=world.ids(ELEVEN), impact=world.ids(FIVE[:4])), "exactly 5"),
-                        (dict(plan="other", xi=world.ids(ELEVEN), impact=world.ids(FIVE)), "main team"), (dict(plan="main", xi=["x"] * 11, impact=[]), "could not be read"),
-                        (dict(plan="main", xi=5, impact={}), "could not be read"), ([1], "could not be read"), (dict(plan=["main"], xi=world.ids(ELEVEN), impact=world.ids(FIVE)), "main team")):
+                        (dict(plan="other", xi=world.ids(ELEVEN), impact=world.ids(FIVE)), "Bat First XI"), (dict(plan="main", xi=["x"] * 11, impact=[]), "could not be read"),
+                        (dict(plan="main", xi=5, impact={}), "could not be read"), ([1], "could not be read"), (dict(plan=["main"], xi=world.ids(ELEVEN), impact=world.ids(FIVE)), "Bat First XI")):
         answer = web(world.owner, body)
         assert answer.status_code == 400 and words in answer.json["message"], (body, answer.json)
     assert T.saved(world.db, world.team.id) == {}
@@ -123,14 +123,14 @@ def test_a_group_never_sees_the_team(world):
 def test_the_button_at_the_toss_opens_it(world):
     world.save()
     html, _ = Asked(world.owner, text="/start teamsheet").run(S.start)
-    assert "1. Keeper" in html and "Impact options: Bat 5" in html
+    assert "Bat First XI:" in html and "1. Keeper" in html and "Impact options: Bat 5" in html and "Bowl First XI: the same team." in html
 
 
 def test_an_injury_is_said_and_put_right(world):
     world.save()
     world.save(["Bowl 6" if n == "Bat 4" else n for n in ELEVEN], ["Bat 4" if n == "Bowl 6" else n for n in FIVE], plan="bowl")
     html, _ = Asked(world.owner).run(H.teamsheet)
-    assert "When you bowl first: Bowl 6 for Bat 4." in html
+    assert "Bowl First XI: Bowl 6 for Bat 4." in html
     world.hurt("Bat 1")
     html, keys = Asked(world.owner).run(H.teamsheet)
     assert "Bat 1" in html.split("⚠️")[1]
