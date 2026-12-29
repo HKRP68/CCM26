@@ -1,7 +1,7 @@
 """Any two players, teams or managers side by side, and the matches between them."""
 from collections import Counter
 
-from services.stats_hub import facts as F, guru as G
+from services.stats_hub import facts as F, feats, guru as G
 from services.stats_hub.reports import RES, game, rival, score, table, team
 from services.stats_hub.reports_teams import margin
 
@@ -29,6 +29,13 @@ def _figures(session, tour, what, slugs, span):
     return out
 
 
+def _craft(data, slug, figures, side):
+    """A batter, a bowler or both: the role saved with the latest match, else by the balls."""
+    role = next((l.role for d in reversed(data) for l in reversed(d.lines) if l.role and G._slug(l.name) == slug), None)
+    held = lambda kind, label: next((r[side] for _t, _n, rows, k in figures if k == kind for r in rows if r[0] == label), None) or 0
+    return feats.craft(role, held("bat", "Balls"), 6 * float(held("bowl", "Overs")))
+
+
 def report(session, tour, what, a, b, span="this"):
     """``None`` when either side has no finished match here."""
     if what not in KINDS or span not in ("this", "all") or a == b:
@@ -37,9 +44,15 @@ def report(session, tour, what, a, b, span="this"):
     names = [next((n[i] for _t, n, _r, _k in figures if n[i]), None) for i in (0, 1)]
     if None in names:
         return None
-    parts = [table(title, ["", *names], rows, better=[BETTER[kind].get(r[0], 0) for r in rows]) for title, _n, rows, kind in figures]
     data = [F.read(session, t) for t in G.seasons_of(session, tour, span)]
+    on = "both"
     if what == "player":
+        on = feats.compared(*(_craft(data, slug, figures, i) for i, slug in enumerate((a, b), 1)))
+        figures = [f for f in figures if on == "both" or f[3] == on] or figures
+    parts = [table(title, ["", *names], rows, better=[BETTER[kind].get(r[0], 0) for r in rows]) for title, _n, rows, kind in figures]
+    if what == "player" and on != "both":
+        pass        # two bowlers or two batters: nobody bats against the other here
+    elif what == "player":
         for one, two in ((a, b), (b, a)):
             found = G.ask(session, tour, G.parse(dict(by="player,bowler", player=one, bowler=two, span=span)))
             for r in found["all"][:1]:

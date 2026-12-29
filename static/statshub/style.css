@@ -408,3 +408,8 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .rival .duel{border-radius:0}.rival p{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin:0;padding:12px 14px}.rival p.left{justify-content:flex-start;padding-top:0}
 .watch-team{display:flex;align-items:center;gap:8px;margin:0 0 8px}.watch .said{margin-left:auto;text-align:right;font-weight:700;max-width:42%}.watch .who small{white-space:normal}.cols>div+div>.watch-team{margin-top:14px}
 .rivals{margin-top:14px}.note+.ribbon.hot{margin-top:12px}
+
+/* Two players side by side, and the records on a league's front page. */
+.sides{display:grid;gap:12px}.sides .panel{margin:0}.sides .panel h3{margin:0 0 4px}
+.firsts:not(:empty){margin-top:26px}
+.tiles.records{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles.records .tile{background:var(--panel);color:inherit;text-decoration:none}@media(min-width:700px){.tiles.records{grid-template-columns:repeat(4,minmax(0,1fr))}}

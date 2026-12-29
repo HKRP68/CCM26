@@ -1,3 +1,27 @@
+## 29 Dec 2026 (6): players compared on what they do, and the missing records
+
+The user asked for: in head to head, two bowlers show bowling figures only, two batters batting only, all-rounders both; and the
+highest partnership and other missing records in tournaments and seasons.
+
+**Completed**
+- **Head to head by role.** `feats.craft` (bat, bowl, both) and `feats.compared`: two of a kind are compared on that, a mixed pair or an all-rounder on both. The role is the card's category; without one clear card, all cards of that name if they agree; else balls faced v bowled over the career. Keepers count as batters. Used on All seasons > Head to head, a tournament's Compare, "Compare any two" (`versus.py`) and `/compare`. More figures than before (best bowling, average, balls for each wicket, dot balls, hauls, fifties, hundreds, fours); a figure neither player has is left out.
+- **Records.** The highest partnership existed already, but only deep in the lists. `services/stats_hub/feats.py` (new) adds 17 lists: highest strike rate, most fours, most sixes in an innings; most economical spell, most runs conceded; highest partnership for each wicket, most runs as a pair (3 times together or more), most and fastest fifty and hundred partnerships; lowest all-out total, lowest total defended, most runs in a match, biggest wins by runs and by wickets, closest wins, most sixes by a team. The same code serves the record book of a league and the Records page of a tournament.
+- **Easier to find.** "All-time records" / "Season records" on a league's and a season's front page (`archive.firsts`, `/records?key=first`); Records of a tournament in four groups; Partnerships and Teams on the Leaders page; the highest partnership in "The story so far"; `/leaders partnership`, `/alltime partnership`; most ducks.
+
+**Modified files**
+- `services/stats_hub/feats.py` (new), `archive.py` (`versus` sends `on`, `_record_book`, `GROUPS`, `FIRST`), `views.py` (`innings_boards` with `group`, `craft` for each player, a story), `versus.py`, `handlers/stats_bot.py`.
+- `static/statshub/{archive,stats,league}.js`, `style.css`; `docs/stats-bot.md`.
+- `tests/test_stats_feats.py`, `tests/statshub_versus_ui_test.cjs` (new; run by the former, it needs answers piped in).
+- On purpose NOT in `league_records.CATEGORIES`: those also make the "NEW RECORD" posts, the website and the old portal.
+
+**Known bugs**: none new. `test_stats_fairness` 1 failure is an old one, recorded in earlier entries.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_stats_feats` 8; every `test_stats_*`, `test_cricket_portal_*`, `test_league_records`, `test_rivals`, `test_s7_graphics` and the files that run the other `statshub_*_ui_test.cjs` pass, but for the old one above. Pages looked at in Chromium at 340 and 390 px, no script errors, nothing wider than the screen.
+
+**Pending**: these changes are on the development branch only; the owner has not yet been asked to approve a pull request for them.
+
+**Next step**: open a pull request to `main` once the owner says so.
+
 ## 29 Dec 2026 (5): rivalry matches, players to watch, Team of the Day
 
 **Completed**
@@ -16,9 +40,9 @@
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `tests/test_rivals.py` 16, `test_match_days_website.py` 13, `test_s7_graphics.py` 62, `test_league_seasons.py` 31, and the 120 or so files that use fixtures, recaps or Stats HQ: all pass but those above. The migration was run on a copy of an older database. Pages looked at in Chromium at 340 and 390 px: no errors, nothing too wide.
 
-**Pending**: the owner of the bot has not said yet whether to open the pull request and merge. After deploying: the bot finds the rivals within two minutes, if no match has been played.
+**Pending**: pull request #729 (everything since #728) is merged into `main`; the deploy is the owner's. After deploying: the bot finds the rivals within two minutes, if no match has been played.
 
-**Next step**: ask for the pull request (everything since #728). Then, if wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
+**Next step**: nothing is open. If wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
 
 ## 29 Dec 2026 (4): results in the channel, a better last review, 40,000 fans, more ways to earn
 

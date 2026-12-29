@@ -67,13 +67,25 @@
     const on = chosen(args), d = await get(api + "/records?" + query(on)), set = setter(ctx, "records", on);
     if (!d.boards.length) return [head(ctx, "Record book"), empty("No records yet", "They appear after the first match.")];
     const row = (r) => {
-      const kids = [h("span", { class: "rank" }, r.rank), d.kind === "player" && avatar(r), who(r.name, [r.team !== r.name && r.team, r.ref && !ctx.one && "S" + r.ref, r.venue].filter(Boolean).join(", ")), val(r.v)];
+      const kids = [h("span", { class: "rank" }, r.rank), d.kind === "player" && avatar(r), who(r.name, [r.note, r.team !== r.name && r.team, r.ref && !ctx.one && "S" + r.ref, !r.note && r.venue].filter(Boolean).join(", ")), val(r.v)];
       return r.t && r.m ? link(`/t/${r.t}/m/${r.m}`, { class: "row person" }, ...kids) : at(ctx, r, { class: "row person" }, ...kids);
     };
     return [head(ctx, "Record book"), h("div", { class: "filters" }, select("List", d.boards.map(([group, items]) => ({ group, items })), d.key, set("key")), typed("Find", on.q || "", set("q"), "Player, team or ground")),
       h("div", { class: "block-head" }, h("h2", null, d.label), h("small", { class: "muted" }, d.unit)), d.need && note(d.need),
       d.rows.length ? h("div", { class: "list" }, d.rows.map(row)) : empty("Nothing found", "Check the spelling, or try part of the name."), pager(d, set("page")),
       note(d.rows.some((r) => r.m) ? "Tap a record to open its match. Equal records share a place." : "Equal records share a place.")];
+  };
+
+  /* The best of the main lists, on a league's front page. It is added up after the page is shown. */
+  archive.firsts = (ctx, api) => {
+    if (!ctx.league.series) return null;
+    const box = h("div", { class: "firsts" });
+    get(api + "/records?key=first").then((d) => {
+      if (!d.first.length) return;
+      const card = (r) => link(ctx.L("records/" + enc("key." + r.key)), { class: "tile" }, h("small", null, r.label), h("b", null, r.v), h("small", null, [r.name, r.level > 1 && `and ${r.level - 1} more`].filter(Boolean).join(" ")));
+      box.replaceChildren(section(ctx.one ? "Season records" : "All-time records", HQ.more(ctx.L("records"), "Record book"), h("div", { class: "tiles records" }, d.first.map(card))));
+    }, () => {});
+    return box;
   };
 
   /* ── Grounds ───────────────────────────────────────────────────── */
@@ -101,8 +113,8 @@
   };
 
   /* ── Head to head ──────────────────────────────────────────────── */
-  const duel = (label, a, b, text, less) => { const x = Number(a) || 0, y = Number(b) || 0, most = Math.max(x, y) || 1, win = a == null || b == null || x === y ? 0 : (x > y) !== !!less ? 1 : 2, t = text || show;
-    return h("div", { class: "vs" }, h("b", { class: win === 1 ? "up" : null }, a == null ? HQ.DASH : t(a)), h("div", null, h("small", null, label), h("div", { class: "duo" }, h("span", null, h("i", { style: { width: (x / most) * 100 + "%" } })), h("span", null, h("i", { style: { width: (y / most) * 100 + "%" } })))), h("b", { class: win === 2 ? "up" : null }, b == null ? HQ.DASH : t(b))); };
+  const duel = (label, a, b, text, less) => { const x = Number(a) || 0, y = Number(b) || 0, most = Math.max(x, y, 0) || 1, win = a == null || b == null || x === y ? 0 : (x > y) !== !!less ? 1 : 2, t = text || show;
+    return h("div", { class: "vs" }, h("b", { class: win === 1 ? "up" : null }, a == null ? HQ.DASH : t(a)), h("div", null, h("small", null, label), h("div", { class: "duo" }, h("span", null, h("i", { style: { width: (Math.max(x, 0) / most) * 100 + "%" } })), h("span", null, h("i", { style: { width: (Math.max(y, 0) / most) * 100 + "%" } })))), h("b", { class: win === 2 ? "up" : null }, b == null ? HQ.DASH : t(b))); };
   const names = (a, b) => h("div", { class: "block-head" }, h("h2", null, a), h("h2", { style: { "text-align": "right" } }, b));
   archive.versus = async (ctx, api, args) => {
     const on = chosen(args), players = on.kind === "players", set = setter(ctx, "versus", on), all = await get(api + "/versus" + (players ? "?kind=players" : "")), list = all.names.slice().sort((a, b) => a.localeCompare(b));
@@ -123,12 +135,22 @@
       d.seasons.length > 1 && section("Season by season", null, grid([["Season", (s) => "S" + s.ref], ["Met", (s) => s.m], [d.a.name, (s) => s.a], [d.b.name, (s) => s.b]], d.seasons)),
       section("Meetings", null, h("div", { class: "list" }, d.games.map((m) => game(m, !ctx.one))))];
   }
+  /* Best figures as one number, so that 4/20 beats 4/31, and back again. */
+  const figure = (p) => { const m = /^(\d+)\/(\d+)$/.exec(p.bf || ""); return m ? m[1] * 1000 - m[2] : null; };
+  const figureText = (n) => { const w = Math.max(0, Math.ceil(n / 1000)); return `${w}/${w * 1000 - n}`; };
+  /* Two bowlers are compared on bowling, two batters on batting, everybody else on both. */
   function people(ctx, d) {
-    const { a, b } = d, bars = (x, y) => [duel("Matches", x.m, y.m), duel("Runs", x.r, y.r), duel("Batting average", x.avg, y.avg, (v) => show(v, "avg")), duel("Strike rate", x.sr, y.sr, (v) => show(v, "sr")), duel("Highest score", x.hs, y.hs), duel("Sixes", x.s6, y.s6),
-      (x.wi || y.wi) ? [duel("Wickets", x.w, y.w), duel("Economy", x.econ, y.econ, (v) => show(v, "econ"), true)] : null];
-    return [h("div", { class: "block-head" }, at(ctx, a, { class: "more" }, a.name), at(ctx, b, { class: "more" }, b.name)), h("div", { class: "panel versus" }, bars(a, b)),
-      d.duels.length > 0 && section("When they faced each other", null, grid([["Batter", (x) => x.bat], ["Bowler", (x) => x.bowl], ["Runs", (x) => x.r], ["Balls", (x) => x.b], ["Out", (x) => x.out], ["Dots", (x) => x.dots], ["4s", (x) => x.s4], ["6s", (x) => x.s6], ["SR", (x) => show(x.sr, "sr")]], d.duels), note("From matches with a ball-by-ball record.")),
-      d.met > 0 ? section(`In the ${plural(d.met, "match", "matches")} both played`, null, h("div", { class: "panel versus" }, bars(a.met, b.met))) : note("They haven't played in the same match.")];
+    const a = d.a, b = d.b, both = d.on === "both", rate = (key) => (v) => show(v, key);
+    /* A figure neither of them has yet says nothing. */
+    const any = (key, label, x, y, ...more) => !!(x[key] || y[key]) && duel(label, x[key], y[key], ...more);
+    const batting = (x, y) => [duel("Runs", x.r, y.r), any("avg", "Batting average", x, y, rate("avg")), duel("Strike rate", x.sr, y.sr, rate("sr")), duel("Highest score", x.hs, y.hs), any("f50", "Fifties", x, y), any("f100", "Hundreds", x, y), any("s4", "Fours", x, y), any("s6", "Sixes", x, y)];
+    const bowling = (x, y) => [duel("Wickets", x.w, y.w), duel("Best bowling", figure(x), figure(y), figureText), duel("Economy", x.econ, y.econ, rate("econ"), true), any("bavg", "Bowling average", x, y, rate("bavg"), true), any("bsr", "Balls for each wicket", x, y, rate("bsr"), true),
+      x.wdp != null && y.wdp != null && duel("Dot balls %", x.wdp, y.wdp, rate("wdp")), any("w3", "3 wickets or more", x, y), any("w5", "5 wickets or more", x, y)];
+    const part = (title, rows) => h("div", { class: "panel versus" }, both && h("h3", null, title), rows);
+    const bars = (x, y) => [d.on !== "bowl" && part("Batting", batting(x, y)), d.on !== "bat" && part("Bowling", bowling(x, y))];
+    return [h("div", { class: "block-head" }, at(ctx, a, { class: "more" }, a.name), at(ctx, b, { class: "more" }, b.name)), h("div", { class: "sides" }, h("div", { class: "panel versus" }, duel("Matches", a.m, b.m), any("potm", "Player of the Match", a, b)), bars(a, b)),
+      both && d.duels.length > 0 && section("When they faced each other", null, grid([["Batter", (x) => x.bat], ["Bowler", (x) => x.bowl], ["Runs", (x) => x.r], ["Balls", (x) => x.b], ["Out", (x) => x.out], ["Dots", (x) => x.dots], ["4s", (x) => x.s4], ["6s", (x) => x.s6], ["SR", (x) => show(x.sr, "sr")]], d.duels), note("From matches with a ball-by-ball record.")),
+      d.met > 0 ? section(`In the ${plural(d.met, "match", "matches")} both played`, null, h("div", { class: "sides" }, bars(a.met, b.met))) : note("They haven't played in the same match.")];
   }
 
   /* ── A player's career page, closer ────────────────────────────── */

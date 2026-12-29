@@ -4,7 +4,7 @@
   const { h, icon, show, plural, when, link, avatar, section, more, empty, note, choice, select, grid, get, pages, best } = HQ;
   const BAT = 100, BOWL = 100; // Balls an all-time rate needs; one season uses its tournament's own limit.
   const STATS = [
-    ["Batting", [["r", "Most runs", "runs"], ["hs", "Highest score", ""], ["avg", "Batting average", "", 1, "bat"], ["sr", "Batting strike rate", "", 1, "bat"], ["s6", "Most sixes", "sixes"], ["s4", "Most fours", "fours"], ["f50", "Most fifties", "50s"], ["f100", "Most hundreds", "100s"]]],
+    ["Batting", [["r", "Most runs", "runs"], ["hs", "Highest score", ""], ["avg", "Batting average", "", 1, "bat"], ["sr", "Batting strike rate", "", 1, "bat"], ["s6", "Most sixes", "sixes"], ["s4", "Most fours", "fours"], ["f50", "Most fifties", "50s"], ["f100", "Most hundreds", "100s"], ["dk", "Most ducks", "ducks"]]],
     ["Bowling", [["w", "Most wickets", "wkts"], ["bf", "Best figures", ""], ["econ", "Best economy", "", -1, "bowl"], ["bavg", "Bowling average", "", -1, "bowl"], ["bsr", "Bowling strike rate", "", -1, "bowl"], ["w3", "Three-wicket hauls", "3w"], ["w5", "Five-wicket hauls", "5w"], ["ht", "Hat-tricks", ""]]],
     ["Awards and matches", [["potm", "Player of the Match awards", "awards"], ["m", "Most matches", "matches"]]]];
   const METRIC = Object.fromEntries(STATS.flatMap(([group, rows]) => rows.map(([key, label, unit, way, needs]) => [key, { key, label, unit, way: way || 1, needs, group }])));
@@ -90,7 +90,7 @@
   function overview(ctx) {
     const { d, L } = ctx, got = d.seasons.filter(played), now = d.seasons.find((x) => x.live), won = d.seasons.filter((x) => x.champion);
     return [h("div", { class: "board league-head" }, h("h1", null, d.label), h("p", null, [plural(d.seasons.length, "season"), ctx.people.length && plural(ctx.people.length, "player"), now && `${label(now)} is being played`].filter(Boolean).join(", ")), now && now.t && link("/t/" + now.t, { class: "board-more" }, `Go to ${label(now)}`, icon("right"))),
-      got.length > 0 && numbers(ctx, got), HQ.archive.doors(ctx),
+      got.length > 0 && numbers(ctx, got), HQ.archive.doors(ctx), HQ.archive.firsts(ctx, `/api/seasons/${ctx.league.key}/all`),
       won.length > 0 && section("Champions", more(L("seasons"), "Every season"), h("div", { class: "list" }, won.slice(0, 6).map((x) => link(L("", x.ref), { class: "row" }, who(x.champion.team || x.champion.player, label(x) + (x.runner_up ? `, beat ${x.runner_up.team || x.runner_up.player}` : "")), icon("right"))))),
       HQ.archive.latest(ctx, ctx.trades),
       d.titles.length > 0 && d.titles[0].n > ((d.titles[1] || { n: 1 }).n) && note(`${d.titles[0].team} have won it most: ${d.titles[0].n} titles.`),
@@ -105,7 +105,7 @@
     return [h("div", { class: "board league-head" }, h("p", null, `${ctx.d.label}${x.no ? "" : ", one tournament"}`), h("h1", null, label(x)),
         x.champion ? h("p", { class: "league-won" }, h("small", null, "Champions"), h("b", null, x.champion.team || x.champion.player)) : h("p", null, x.live ? "Being played now" : x.stage),
         x.t && link("/t/" + x.t, { class: "board-more" }, "Table, matches and scorecards", icon("right"))),
-      played(x) && numbers(ctx, [x]), HQ.archive.doors(ctx),
+      played(x) && numbers(ctx, [x]), HQ.archive.doors(ctx), HQ.archive.firsts(ctx, `/api/seasons/${ctx.league.key}/${x.ref}`),
       prizes(x).length > 0 && section("Awards", null, h("div", { class: "panel" }, prizeList(x))),
       HQ.archive.latest(ctx, ctx.trades),
       x.xi.length > 0 && section("Team of the season", null, h("p", { class: "note" }, x.xi.join(", "))),

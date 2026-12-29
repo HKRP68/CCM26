@@ -102,7 +102,7 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/hub` | Opens the Mini App |
 | `/table` | Points table |
 | `/live` · `/fixtures` · `/results` | Matches |
-| `/leaders` | Top three in four lists. `/leaders sixes`, `/leaders economy`, `/leaders strike rate` and others give one list |
+| `/leaders` | Top three in four lists. `/leaders sixes`, `/leaders economy`, `/leaders strike rate` `/leaders partnership` and others give one list |
 | `/player Kohli` | A player's figures, or a choice when several match |
 | `/team Mumbai` | A team's season |
 | `/myclub` | For a team's owner: place, what they need, next match and the dressing room. `/myclub Mumbai` shows another team |
@@ -114,12 +114,12 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/coachstats` | Every coach's matches, wins and the best of each kind. `/coachstats Fleming` shows one coach |
 | `/spirit` | Morale, unity, captain and fans of every team |
 | `/teamnews on` · `/teamnews off` | The private messages before and after your matches |
-| `/compare Kohli v Rohit` | Two players side by side |
+| `/compare Kohli v Rohit` | Two players side by side: two bowlers on bowling, two batters on batting, others on both |
 | `/form` | Best players over their last five matches |
 | `/poster` | The season on one picture |
 | `/phases` | Best in the powerplay, middle and death overs |
 | `/scout 88` | Best players rated 88 or lower |
-| `/alltime` | Records across every season. `/alltime sixes` gives one list |
+| `/alltime` | Records across every season. `/alltime sixes` gives one list, `/alltime partnership` the highest partnerships |
 | `/grounds` | Scoring at each ground. `/grounds Eden` shows one ground and who does well there |
 | `/trades` | Trades between teams |
 | `/download` | Every player's figures as an Excel file. `/download csv` gives CSV, `/download S5` one season |
@@ -212,7 +212,7 @@ Open a league in the Mini App to find these on its first page. Each works for al
 
 - **Matches**: every result and fixture, by team
 - **Stats explorer**: runs and wickets by team, opponent, ground, pitch, stage or player
-- **Record book**: every list with full rankings, from most runs to fastest fifty partnership; tap a record to open its match
+- **Record book**: every list with full rankings, from most runs to fastest fifty partnership; tap a record to open its match. It has partnerships (highest, for each wicket, most runs as a pair), single innings and spells, and team records; the best of them are on the league's front page
 - **Head to head**: two teams or two players, with their direct duels
 - **Grounds**: scoring at each ground and on each pitch, and the best players there
 - **Download**: Excel or CSV
