@@ -1,4 +1,4 @@
-## 2026-12-29: Match Ready, a checklist before every match (not merged yet)
+## 2026-12-29: Match Ready, a checklist before every match (pull request #728, merged into `main` as `dd3ca0f`)
 
 **The user asked**: a match-day or match checklist for each team, by text and in the Mini App, or something better. They approved this plan: the bot ticks the list itself, a card in My club, a morning message and a later one only where something is missing, `/ready`, two lines about the opponent, and a list for the admin. No penalty, no names in public.
 
@@ -15,7 +15,7 @@
 
 **Offered, not built**: a button on the website that reminds the teams that aren't ready right now.
 
-**Next step**: open the pull request when the user says so, then merge on their word. Stats HQ and the website must both be deployed.
+**Next step**: nothing open here. The user deploys the main bot with the website, then Stats HQ, before Day 1 opens (01 Jan 2027 00:00 IST).
 
 ## 2026-12-29: home and away take turns (pull request #727, merged into `main` as `2eef3ce`)
 
