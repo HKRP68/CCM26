@@ -16,9 +16,9 @@
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `tests/test_rivals.py` 16, `test_match_days_website.py` 13, `test_s7_graphics.py` 62, `test_league_seasons.py` 31, and the 120 or so files that use fixtures, recaps or Stats HQ: all pass but those above. The migration was run on a copy of an older database. Pages looked at in Chromium at 340 and 390 px: no errors, nothing too wide.
 
-**Pending**: the owner of the bot has not said yet whether to open the pull request and merge. After deploying: the bot finds the rivals within two minutes, if no match has been played.
+**Pending**: pull request #729 (everything since #728) is merged into `main`; the deploy is the owner's. After deploying: the bot finds the rivals within two minutes, if no match has been played.
 
-**Next step**: ask for the pull request (everything since #728). Then, if wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
+**Next step**: nothing is open. If wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
 
 ## 29 Dec 2026 (4): results in the channel, a better last review, 40,000 fans, more ways to earn
 
