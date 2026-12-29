@@ -390,6 +390,7 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .lots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:6px}.lots span{padding:5px 6px;background:var(--soil,transparent);color:#0b1330;font:italic 800 16px/1 var(--big);text-transform:uppercase;text-align:center;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%)}.lots .open{background:var(--panel-2);color:var(--ink-2)}
 .bid{margin:-10px 0 18px}.bid .actions{align-items:center;margin-top:10px}.row.coach.open{flex-wrap:wrap}.row.coach .own{order:9;flex-basis:100%;display:flex;align-items:center;gap:10px}
 .coach{flex-wrap:wrap}.coach .who{flex:1;min-width:128px}.coach .who b,.coach .who small{white-space:normal}.note.about{margin:10px 0}
+.row.coach.item{align-items:start}.row.coach .who small{display:block}.item .brings{color:var(--ink)}.item.have{box-shadow:inset 5px 0 var(--good)}.tiles+.list{margin-top:8px}
 .tiles.four{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:700px){.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr))}}.coach.gone{opacity:.55}.coach .btn{min-height:44px;padding:0 14px}.coach.angry{box-shadow:inset 5px 0 var(--pink)}
 .kind-mark{flex:none;display:grid;place-items:center;width:46px;height:34px;font:italic 800 16px/1 var(--big);background:var(--blue);color:#fff;clip-path:polygon(0 0,100% 0,calc(100% - 8px) 100%,0 100%);padding-right:5px}
 .stars{color:#e3a008;letter-spacing:1px;white-space:nowrap}.stars i{font-style:normal;color:var(--line)}

@@ -112,20 +112,21 @@ def cost(kind, stars):
 
 # ── A club's money, without a database ───────────────────────────────
 
-def crowd(form, ticket, playoff=False, seats=SEATS):
-    """Who comes to a home match. ``form``: wins less losses in the last five."""
-    share = .625 + .03 * form + (.15 if playoff else 0) - .5 * (ticket / 100 - 1)
+def crowd(form, ticket, playoff=False, seats=SEATS, fans=Biz.FANS):
+    """Who comes to a home match. ``form``: wins less losses in the last five. A club with many fans fills more of it."""
+    share = .625 + .03 * form + (.15 if playoff else 0) - .5 * (ticket / 100 - 1) + max(-.05, min(.15, (fans - Biz.FANS) / 400_000))
     return round(seats * max(.1, min(1.0, share)))
 
 
 def fold(opening, events, team_id=0):
     """A club after ``events``, in order: ``("sign", coach, price, fee)``, ``("go", id)``, ``("pay", id)``,
-    ``("ticket", price)``, ``("seats", price, how many)``, ``("pitch", price, note)``, ``("sponsor", key[, name])``, ``("season", what everybody has now)``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
-    playoff, final, counts. ``team_id``: whose sponsors they are.
+    ``("ticket", price)``, ``("seats", price, how many)``, ``("pitch", price, note)``, ``("sponsor", key[, name])``, ``("season", what everybody has now)``, from last season ``("keep", coach, price, fee)`` and ``("owe", id, amount)``, ``("shop", item, price)``, ``("physio", name or None, price, fee)``, or ``("match", game)`` with ``game``: id, home, res (1, -1 or 0),
+    playoff, final, counts, fans (before it), after (fans after it). ``team_id``: whose sponsors they are.
 
     ``work``: what each coach did here, ``{id: coach, games, price, fees, since, left}``; ``left`` is None while he is
     in the staff, or go | angry | replaced | taken."""
-    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={}, on_now=False, seats=SEATS, pitches=[], work={})
+    club = SimpleNamespace(purse=opening, ticket=100, staff=[], book=[], form=[], games={}, shaken=[], gate=None, sponsor=None, crowds=[], marks={}, done={}, on_now=False, seats=SEATS, pitches=[], work={},
+                           shop={}, physio=None, walked=None, fans=Biz.FANS, crowds_won={})
 
     def move(at, what, amount, **more):
         club.purse += amount
@@ -176,17 +177,32 @@ def fold(opening, events, team_id=0):
         elif what == "pitch":
             club.pitches.append(given[1])
             move(at, "pitch", -given[0], name="Pitch {}: {}".format(*(given[1] or "?:?").split(":")))
+        elif what == "shop" and given[0] in Biz.ITEM and given[0] not in club.shop:
+            club.shop[given[0]] = SimpleNamespace(since=at, earned=0)
+            if given[1]:
+                move(at, "stock", -given[1], name=Biz.ITEM[given[0]].title)
+        elif what == "physio":
+            name, price, fee = given
+            club.physio = SimpleNamespace(name=name, stars=Biz.PHYSIOS[name], price=price or Biz.CARE[Biz.PHYSIOS[name]][0], fee=fee, since=at) if name in Biz.PHYSIOS else None
+            club.walked = None
+            if club.physio and price:
+                move(at, "physio", -price, coach=name)
+        elif what == "nophysio" and club.physio and club.physio.name == given[0]:     # signed elsewhere since: only after a result was taken back
+            club.physio = None
         elif what == "sponsor" and Biz.may_sign(club):
             club.sponsor = Biz.sponsor(team_id, *given)
         elif what == "match":
             game = given[0]
             calm = max((c.stars for c in club.staff if c.kind == "mental" and not c.owed), default=0)
             club.shaken, mood = [], 0.0
-            unpaid, left = [], []
+            unpaid, left, walked = [], [], None
+            known, after = getattr(game, "fans", None), getattr(game, "after", None)
+            before = club.fans if known is None else known
+            club.fans = Biz.guess(before, game.res) if after is None else after
             for c in club.staff:        # whoever is there when it is played has the match, also one who leaves after it
                 club.work[c.id].games.append(game)
             if game.counts:
-                came = crowd(sum(club.form[-5:]), club.ticket, game.playoff, club.seats) if game.home else None
+                came = crowd(sum(club.form[-5:]), club.ticket, game.playoff, club.seats, before) if game.home else None
                 if came is not None:
                     club.gate = dict(match=game.id, crowd=came, ticket=club.ticket, income=came * club.ticket)
                     club.crowds.append(came)
@@ -195,6 +211,16 @@ def fold(opening, events, team_id=0):
                 first = game.playoff and not club.marks.get("playoffs")
                 if club.sponsor:
                     move(at, "sponsor", Biz.pays(club.sponsor, game.res, first), match=game.id, name=club.sponsor["name"])
+                for kind in ("shop", "ground"):
+                    sold = {key: Biz.earns(Biz.ITEM[key], before, game.res, came, game.playoff) for key in club.shop if Biz.ITEM[key].kind == kind}
+                    for key, amount in sold.items():
+                        club.shop[key].earned += amount
+                    if sum(sold.values()):
+                        move(at, kind, sum(sold.values()), match=game.id, name=", ".join(Biz.ITEM[key].title for key in sorted(sold, key=sold.get, reverse=True)[:2]))
+                for need, bonus in Biz.CROWDS:
+                    if club.fans >= need and need not in club.crowds_won:
+                        club.crowds_won[need] = game.id
+                        move(at, "fans", bonus, match=game.id, name=f"{need:,} fans")
                 Biz.count(club.marks, game.res, game.home, came, game.playoff, game.final)
                 for target in Biz.TARGETS:
                     if target.key not in club.done and club.marks[target.key] >= target.need:
@@ -211,9 +237,15 @@ def fold(opening, events, team_id=0):
                     else:
                         c.owed = c.fee
                         unpaid.append(c.name)
+                if game.home and club.physio:
+                    if club.purse >= club.physio.fee:
+                        move(at, "care", -club.physio.fee, match=game.id, coach=club.physio.name)
+                    else:
+                        walked = club.walked = club.physio.name
+                        club.physio = None
                 club.shaken, mood = left, UNPAID * len(unpaid) + LEFT * len(left)
             club.form.append(game.res)
-            club.games[game.id] = dict(unpaid=unpaid, left=left, mood=mood, calm=1 - .12 * calm)
+            club.games[game.id] = dict(unpaid=unpaid, left=left, walked=walked, mood=mood, calm=1 - .12 * calm)
     return club
 
 
@@ -262,11 +294,12 @@ def world(db, tour_id):
     coaches = {c.id: c for c in db.execute(select(t.coach).where(of(t.coach)).order_by(t.coach.c.stars.desc(), t.coach.c.id))}
     deals = db.execute(select(t.deal).where(of(t.deal)).order_by(t.deal.c.at, t.deal.c.id)).all()
     m = t.match
-    games = db.execute(select(m.c.id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at, m.c.status)
+    fans = _fans(db, draft.tournament_id)
+    games = db.execute(select(m.c.id, m.c.match_id, m.c.team1_id, m.c.team2_id, m.c.home_team_id, m.c.winner_team_id, m.c.stage, m.c.inn1_balls, m.c.result_type, m.c.completed_at, m.c.status)
                        .where(of(m), m.c.status.in_(("completed", "live"))).order_by(m.c.completed_at, m.c.id)).all()
     on_now = {i for g in games if g.status == "live" for i in (g.team1_id, g.team2_id)}
     games = [g for g in games if g.status == "completed"]
-    events, taken = {team.id: [] for team in teams}, {}
+    events, taken, cares = {team.id: [] for team in teams}, {}, {}
     for d in deals:
         if d.tournament_team_id not in events:
             continue
@@ -286,15 +319,25 @@ def world(db, tour_id):
             given = (d.what, d.price, d.fee)
         elif d.what == "pitch":
             given = (d.what, d.price, d.note)
+        elif d.what == "shop":
+            given = (d.what, d.note, d.price)
+        elif d.what == "physio":
+            for other in {cares.get(d.note)} - {None, d.tournament_team_id} if d.note else ():
+                events[other].append((d.at, 0, "nophysio", d.note))
+            cares[d.note] = d.tournament_team_id
+            given = (d.what, d.note, d.price or 0, d.fee or 0)
         else:
             given = (d.what, d.price if d.what == "ticket" else d.coach_id)
         events[d.tournament_team_id].append((d.at, 0, *given))
+    now = {}
     for g in games:
         for team in {g.team1_id, g.team2_id} & set(events):
             at = g.completed_at or draft.created_at
+            before = now.get(team, Biz.FANS)
+            now[team] = None if fans is None else before + fans.get((team, g.match_id or -g.id), 0)
             events[team].append((at, 1, "match", SimpleNamespace(
                 id=g.id, at=at, home=g.home_team_id == team, res=0 if not g.winner_team_id else 1 if g.winner_team_id == team else -1,
-                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", nr=g.result_type == "no_result", counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
+                playoff=(g.stage or "league") not in ("league", "group"), final=g.stage == "final", nr=g.result_type == "no_result", fans=None if fans is None else max(Biz.FEWEST, before), after=now[team] and max(Biz.FEWEST, now[team]), counts=bool(g.inn1_balls and g.result_type != "no_result" and at >= draft.created_at))))
     if draft.season_purse and draft.season_at:
         for rows in events.values():
             rows.append((draft.season_at, .5, "season", draft.season_purse))
@@ -309,6 +352,27 @@ def world(db, tour_id):
     if bid and not (bid["c"] in coaches and {bid["t"], bid["o"]} <= set(clubs)):     # a team was removed: ``tick`` calls the club again
         bid = None
     return SimpleNamespace(draft=draft, coaches=coaches, clubs=clubs, hired=hired, deals=deals, bid=bid and SimpleNamespace(**bid), order=json.loads(draft.order_json or "[]"), log=json.loads(draft.log_json or "[]"))
+
+
+def _fans(db, tour_id):
+    """``{(team, match): how many fans it brought or cost}`` as ``tournament_dynamics`` counted them, or None where it doesn't."""
+    from models import ClubLedger, Tournament, TournamentTeam
+    L, T, tour = ClubLedger.__table__, TournamentTeam.__table__, Tournament.__table__
+    if not db.execute(select(tour.c.dynamics_enabled).where(tour.c.id == int(tour_id))).scalar():
+        return None
+    team = {f"challenge:{side}": i for i, side in db.execute(select(T.c.id, T.c.challenge_team_id).where(T.c.tournament_id == int(tour_id))) if side}
+    return {(team[key], match): int(moved or 0) for key, match, moved in db.execute(select(L.c.club_key, L.c.source_match_id, L.c.fan_delta).where(L.c.tournament_id == int(tour_id))) if key in team}
+
+
+def physios(w):
+    """``{name: team id}`` of those who have a club."""
+    return {club.physio.name: team_id for team_id, club in w.clubs.items() if club.physio}
+
+
+def care(session, tour_id):
+    """``{team id: stars}`` of the clubs with a physio, for ``injury_service``."""
+    w = world(session, tour_id)
+    return {i: club.physio.stars for i, club in w.clubs.items() if club.physio} if w is not None else {}
 
 
 def free(w, kind=None):
@@ -607,7 +671,7 @@ def _same_clubs(session, tour, was):
 
 def _carry(session, tour, was, now):
     """Last season's list of coaches, and with each club that is back the coaches and the sponsor it ended with:
-    at the same fees, and with what it still owes them. New stands stay too. Its money is new."""
+    at the same fees, and with what it still owes them. New stands, what was built at the ground and the physio stay too. Its money is new."""
     from models import TournamentClubDeal, TournamentCoach, TournamentTeam
     new = {old: TournamentCoach(tournament_id=tour.id, name=c.name, kind=c.kind, stars=c.stars, price=c.price, fee=c.fee) for old, c in sorted(was.coaches.items())}
     session.add_all(new.values())
@@ -632,6 +696,11 @@ def _carry(session, tour, was, now):
             deal(team, "sponsor", price=[o.key for o in Biz.OFFERS].index(offer), fee=Biz.SPONSORS[offer].index(club.sponsor["name"]))
         if club.seats > SEATS:
             deal(team, "seats", price=0, fee=club.seats - SEATS)
+        for key in club.shop:
+            if Biz.ITEM[key].kind == "ground":
+                deal(team, "shop", price=0, note=key)
+        if club.physio:
+            deal(team, "physio", price=0, fee=club.physio.fee, note=club.physio.name)
         coaches, sponsors = coaches + len(club.staff), sponsors + bool(club.sponsor)
     return coaches, sponsors
 
@@ -1009,6 +1078,62 @@ def add_seats(tour, team_id, *, by=None, only=None, seats=None):
         return c.w.clubs[int(team_id)].seats
 
 
+def _season(c):
+    """What is bought before the season's purse is there would be for nothing."""
+    if c.w.draft.status != "done":
+        raise Refused("This opens when the coach draft is over.")
+
+
+def buy(tour, team_id, key, *, by=None, only=None):
+    """Something new for the club shop or the ground. Returns its name."""
+    with _Change(tour.id) as c:
+        club, item = _team(c, team_id, only), Biz.ITEM.get(key) if isinstance(key, str) else None
+        _season(c)
+        if item is None:
+            raise Refused("Choose something from the list.")
+        if key in club.shop:
+            raise Refused(f"You have it already: {item.title}.")
+        if club.fans < item.need:
+            raise Refused(f"{item.title}: you need {item.need:,} fans and have {club.fans:,}.")
+        if club.purse < item.price:
+            raise Refused(f"{item.title}: {money(item.price)}, and you have {money(club.purse)}.")
+        c.deal(int(team_id), "shop", price=item.price, note=key, done_by=by)
+        c.set()
+        return item.title
+
+
+def hire_physio(tour, team_id, name, *, by=None, only=None):
+    """First come, first served. A physio the club has now makes room."""
+    from models import Tournament
+    from services import injury_service
+    with _Change(tour.id) as c:
+        club, n = _team(c, team_id, only), Biz.PHYSIOS.get(name) if isinstance(name, str) else None
+        _season(c)
+        T = Tournament.__table__
+        if not c.db.execute(select(T.c.injuries_enabled).where(T.c.id == c.tour_id)).scalar():
+            raise Refused("Injuries are off in this tournament, so a physio has nothing to do.")
+        if n is None:
+            raise Refused("Choose a physio from the list.")
+        there = physios(c.w).get(name)
+        if there is not None:
+            raise Refused(f"{name} works for {'you already' if there == int(team_id) else c.w.clubs[there].team.name}.")
+        price, fee = Biz.CARE[n]
+        if club.purse < price:
+            raise Refused(f"{name} costs {money(price)} and you have {money(club.purse)}.")
+        c.deal(int(team_id), "physio", price=price, fee=fee, note=name, done_by=by)
+        c.set()
+
+
+def drop_physio(tour, team_id, *, by=None, only=None):
+    with _Change(tour.id) as c:
+        club = _team(c, team_id, only)
+        _season(c)
+        if not club.physio:
+            raise Refused("You have no physio.")
+        c.deal(int(team_id), "physio", price=0, fee=0, note="", done_by=by)
+        c.set()
+
+
 def pay(tour, team_id, coach_id, *, by=None, only=None):
     """Pay an angry coach what he is owed."""
     with _Change(tour.id) as c:
@@ -1279,9 +1404,27 @@ def desk(session, tour, team):
         fees=sum(s.fee for s in club.staff), wishes=wishes(club.team), can=[c.id for c in options(w, team.id)] if out["status"] != "setup" and not over else [],
         seats=dict(now=club.seats, more=Biz.MORE_SEATS, price=Biz.STAND, most=Biz.MOST_SEATS,
                    brings=(crowd(0, club.ticket, seats=club.seats + Biz.MORE_SEATS) - crowd(0, club.ticket, seats=club.seats)) * club.ticket),
+        fans=dict(now=club.fans, steps=[dict(need=need, bonus=bonus, done=need in club.crowds_won) for need, bonus in Biz.CROWDS]),
+        shop=_shop(club) if out["status"] == "done" else None, physio=_physio(tour, w, club) if out["status"] == "done" else None,
         counter=dict(no=no_counter(w, team.id), left=COUNTERS - counters(w, team.id), out=team.id in getattr(w.bid, "out", ())) if w.bid and w.draft.status == "live" else None,
         staff=[dict(id=s.id, name=s.name, kind=s.kind, stars=s.stars, price=s.price, fee=s.fee, owed=s.owed, kept=s.kept) for s in _sorted(club.staff)],
         book=_book(club)))
+
+
+def _shop(club):
+    """Everything an owner can add, with what it would bring now: a lost and a won match, at home where that matters."""
+    came = crowd(sum(club.form[-5:]), club.ticket, seats=club.seats, fans=club.fans)
+    return [dict(key=i.key, kind=i.kind, title=i.title, about=i.about, price=i.price, need=i.need, home=bool(i.visitor or i.home), only_win=bool(i.win), by_fans=bool(i.fan or i.win),
+                 low=Biz.earns(i, club.fans, -1, came), high=Biz.earns(i, club.fans, 1, came), have=i.key in club.shop, earned=club.shop[i.key].earned if i.key in club.shop else 0) for i in Biz.ITEMS]
+
+
+def _physio(tour, w, club):
+    """The club's physio and all the others, or None where nobody gets injured."""
+    if not getattr(tour, "injuries_enabled", False):
+        return None
+    have = physios(w)
+    row = lambda name, n: dict(name=name, stars=n, price=Biz.CARE[n][0], fee=Biz.CARE[n][1], fewer=round(Biz.FEWER * n * 100), shorter=n >= Biz.SHORTER, team=have.get(name))
+    return dict(mine=club.physio and row(club.physio.name, club.physio.stars), walked=club.walked, all=[row(name, n) for name, n in Biz.PHYSIOS.items()])
 
 
 def _book(club, most=60):
@@ -1332,13 +1475,17 @@ def after_match(session, tour, team, fixtures):
     for b in rows:
         if b["what"] == "tickets":
             said.append(f"🎟 {b['crowd']:,} fans at {b['ticket']} a ticket: +{money(b['amount'])}")
-    tv, shirt, fees = (sum(b["amount"] for b in rows if b["what"] == what) for what in ("tv", "sponsor", "fee"))
-    moves = [f"TV money +{money(tv)}" if tv else "", f"{club.sponsor['name']} +{money(shirt)}" if shirt else "", f"coaches {money(fees)}" if fees else ""]
+    tv, shirt, fees, shop, ground, physio = (sum(b["amount"] for b in rows if b["what"] == what) for what in ("tv", "sponsor", "fee", "shop", "ground", "care"))
+    moves = [f"TV money +{money(tv)}" if tv else "", f"{club.sponsor['name']} +{money(shirt)}" if shirt else "", f"club shop +{money(shop)}" if shop else "", f"stadium +{money(ground)}" if ground else "",
+             f"coaches {money(fees)}" if fees else "", f"physio {money(physio)}" if physio else ""]
     if any(moves):
         said.append("💰 " + " · ".join(filter(None, moves)) + f" · purse {money(club.purse)}")
     said += [f"🎯 Target reached: {b['name'].lower()}. +{money(b['amount'])}" for b in rows if b["what"] == "target"]
+    said += [f"📣 {b['name']}! +{money(b['amount'])}" for b in rows if b["what"] == "fans"]
     for f in fixtures:
         game = club.games.get(f.id) or {}
+        if game.get("walked"):
+            said.append(f"🚪 {game['walked']}, your physio, couldn't be paid and has left.")
         said += [f"😡 {name} wasn't paid and is angry. Pay before your next home match, or the coach may leave." for name in game.get("unpaid", ())]
         said += [f"🚪 {name} wasn't paid again and has left. Your next match will be harder." for name in game.get("left", ())]
     return said
@@ -1429,6 +1576,6 @@ def website(session, tour):
         gone.setdefault(d.tournament_team_id, []).append(dict(id=d.coach_id, name=f"{w.coaches[d.coach_id].name} {stars(w.coaches[d.coach_id].stars)}", kind=KINDS[w.coaches[d.coach_id].kind][0], at=d.at + IST,
                                                             now="free" if now is None else "signed again, and paid for again" if now == d.tournament_team_id else f"now with {w.clubs[now].team.name}", other=now not in (None, d.tournament_team_id)))
     return dict(on=True, gone=[(w.clubs[i].team, rows) for i, rows in gone.items()], table=w.bid and dict(n=w.bid.n, coach=w.coaches[w.bid.c].name, club=w.clubs[w.bid.t].team.name, price=money(w.bid.p), waiting=[w.clubs[i].team.name for i in waiting(w)]), spirit=tournament_dynamics.is_enabled(session, tour.id), draft=w.draft, pick_time=in_units(w.draft.seconds), counter_time=in_units(w.draft.counter_seconds), longest=span(longest(w)), crore=CRORE, lakh=LAKH, start=money(w.draft.season_purse or 0), up=w.clubs[up].team.name if up in w.clubs else None,
-                clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)]) for c in w.clubs.values()],
+                clubs=[dict(team=c.team, purse=money(c.purse), had=c.team.club_purse, owner=bool(_run_by(c.team)), staff=[f"{s.name} {stars(s.stars)}" + (" 😡" if s.owed else "") for s in _sorted(c.staff)] + ([f"{c.physio.name} (physio)"] if c.physio else [])) for c in w.clubs.values()],
                 kinds=KINDS, coaches=[dict(c=c, by=w.clubs[w.hired[c.id]].team.name if c.id in w.hired else None, fixed=c.id in signed) for c in sorted(w.coaches.values(), key=lambda c: (list(KINDS).index(c.kind), -c.stars, c.name))],
                 kept=sum(s.kept for c in w.clubs.values() for s in c.staff), missing=sum(len(KINDS) - len({s.kind for s in c.staff}) for c in w.clubs.values()), ai=bool(w.log and w.log[-1]["w"] == "ai"), picks=sum(len(e.get("k", (0,))) for e in w.log if e["w"] in ("sign", "list", "counter", "ai")))

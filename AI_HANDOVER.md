@@ -1,4 +1,4 @@
-## 29 Dec 2026 (4): results in the channel, a better last review, 40,000 fans, more ways to earn (in progress)
+## 29 Dec 2026 (4): results in the channel, a better last review, 40,000 fans, more ways to earn
 
 The user asked for: match results with the summary in the channel; a "Last review" that is not always
 "death-overs bowling 100/100"; every team starts with 40,000 fans; merchandise, about 20 physios to hire, more
@@ -24,9 +24,21 @@ ways to earn; ideas.
    channel is known by @name and by id (`news_place.use` now keeps the username). Played, warm-up (`_played`), admin-typed
    and simulated results all use it. Notes on the website say so. The ceremony still uses only the old list.
 
-### Pending, in this order
-4. Merchandise, 20 physios (own direct hire, not a draft round), more income.
-5. Pictures, answer to the user with ideas, ask about the pull request.
+4. **More ways to earn, fans that pay, 20 physios** (`services/club_business.py` rules, `services/club_coaches.py` fold and actions).
+   New deal kinds in `TournamentClubDeal`, no new column: `shop` (`note` = item) and `physio` (`note` = name, empty = let go).
+   - Club shop, for one season: flags, caps, shirts, signed bats (after a win only), Club TV (80,000 fans). Stadium, stays for the next
+     seasons and counts in the club's value: food court, tours, VIP boxes, stadium name (free, 60,000 fans).
+     Paid once, earns after every counted match from the fans the club had BEFORE it.
+   - Bonus once a season at 50,000 / 75,000 / 100,000 / 150,000 fans. New targets: five in a row, four away wins.
+   - More fans fill a little more of the ground (`crowd(fans=)`, nothing changes at 40,000).
+   - Fans come from `ClubLedger` (`_fans`), so a result taken back takes them back. With Team Management off: +5,000 a win, -2,000 a defeat.
+   - 20 real physios, one a club, first come first served, 1 to 3 stars: 15% fewer injuries a star, from 2 stars a layoff of two matches or
+     more is a match shorter (`injury_service._care`, `treated`). Fee after a home match; one who can't be paid leaves. Hidden where injuries are off.
+   - All of it opens only when the coach draft is `done`: the season's purse replaces what was there before.
+   - Stats HQ "Club and coaches": buttons Club / Earn more / Physio (`coaches.js`). Lines in the message after a match and in `/coaches`.
+
+### Pending
+Nothing open here. The user is asked about the pull request.
 
 ### Tests (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>`)
 `test_match_review` 12 (new), `test_captain_review` 15, `test_dressing_room` 17, all `test_dynamics_*`,
@@ -36,8 +48,13 @@ ways to earn; ideas.
 `test_tournament_channels` 24, `test_warmups` 30, `test_news_place` 17 pass; `test_match_summary_delivery` 4 and
 `test_super_over_latency` 1 are old failures.
 
+`test_club_shop` 16 (new), `test_club_coaches` 69, `test_club_coaches_hq` 26 (runs `statshub_coaches_ui_test.cjs`), `test_tournament_injury_links` 17 pass.
+41 more related files: only `test_bot_menu_commands` 1 fails (old). `test_concussion_substitute` 2 fail the same way on the commit before
+this one (own worktree), `test_tournament_injuries` 1 is an old failure too. Pages looked at in Chromium at 390 and 340 px.
+
 ### Next step
-`services/club_coaches.py` + `services/club_business.py`: physios and merchandise as new deal kinds in `fold`.
+If the user says yes: pull request from `claude/confident-galileo-cdwhfd` to `main`. Ideas offered, not built: rivalry matches, Team of the Day
+picture, season check page, emergency signing, match time booking.
 
 ## 2026-12-29: Match Ready, a checklist before every match (pull request #728, merged into `main` as `dd3ca0f`)
 

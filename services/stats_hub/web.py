@@ -414,6 +414,12 @@ def create_app(token=None, health=None, bot=None):
                 C.sign_sponsor(tour, team.id, asked.get("sponsor"), by=user, only=user)
             elif what == "seats":
                 C.add_seats(tour, team.id, by=user, only=user, seats=asked.get("seats"))
+            elif what == "buy":
+                C.buy(tour, team.id, asked.get("item"), by=user, only=user)
+            elif what == "physio":
+                C.hire_physio(tour, team.id, asked.get("name"), by=user, only=user)
+            elif what == "nophysio":
+                C.drop_physio(tour, team.id, by=user, only=user)
             elif what == "ticket":
                 C.set_ticket(tour, team.id, asked.get("price"), by=user, only=user)
             else:

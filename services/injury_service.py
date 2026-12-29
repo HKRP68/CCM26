@@ -527,7 +527,7 @@ def _eligible_lines(lines, user_ids, already_out):
 
 
 def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
-                  tournament_match_id=None, rng=None, workload_profiles=None):
+                  tournament_match_id=None, rng=None, workload_profiles=None, care=0):
     """Maybe injure one of this team's players. Caller commits.
 
     Returns the new ``TournamentInjury``, or None when the dice said no, nobody
@@ -545,7 +545,11 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
         eligible = _eligible_lines(lines, {int(user_id)}, injured_roster_ids(session, tour.id, tt.id))
         chance = adjusted_chance(chance, eligible, workload_profiles or {},
                                  GENTLE_SHARE if timed_recovery(tour) else FRESH_SHARE)
-    if rng.randint(1, 100) > chance:
+    if care:        # a physio prevents some of them
+        from services.club_business import FEWER
+        if rng.uniform(0, 100) > chance * (1 - FEWER * care):
+            return None
+    elif rng.randint(1, 100) > chance:
         return None
 
     already_out = injured_roster_ids(session, tour.id, tt.id)
@@ -569,6 +573,7 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     activity = _activity_for(line, rng)
     name, how, worst = rng.choice(INJURIES[activity])
     severity, _label, matches = _pick_severity(worst, cap, rng, workload_mode=timed_recovery(tour))
+    matches = treated(matches, care)
 
     injury = TournamentInjury(
         tournament_id=int(tour.id),
@@ -591,8 +596,25 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     return injury
 
 
+def treated(matches, care):
+    """How long a player is out with a physio of so many stars: a long layoff is a match shorter."""
+    from services.club_business import SHORTER
+    return matches - 1 if care and care >= SHORTER and matches >= 2 else matches
+
+
+def _care(session, tour):
+    """``{team id: stars}`` of the clubs with a physio. Never in the way of a result."""
+    try:
+        from services import club_coaches
+        with session.begin_nested():
+            return club_coaches.care(session, tour.id)
+    except Exception:
+        logger.exception("The physios of tournament %s could not be read", tour.id)
+        return {}
+
+
 def casualty_for_team(session, tour, tt, incident, lines, *, match_id=None,
-                      tournament_match_id=None, rng=None):
+                      tournament_match_id=None, rng=None, care=0):
     """Put a player who left the match hurt on the injury list. Caller commits.
 
     ``incident`` is one record of ``state["concussion_substitutions"]``. Returns
@@ -613,6 +635,7 @@ def casualty_for_team(session, tour, tt, incident, lines, *, match_id=None,
     batting = incident.get("side") == "bat"
     severity, _label, matches = _pick_severity(
         "strain", settings(tour)[2], rng, workload_mode=timed_recovery(tour))
+    matches = treated(matches, care)
     line = next((l for l in lines or [] if str(l.get("roster_id")) == str(rid)), {})
     injury = TournamentInjury(
         tournament_id=int(tour.id), tournament_team_id=int(tt.id), roster_id=rid,
@@ -698,7 +721,7 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None,
     try:
         recovered = serve_match(session, tour.id, team_ids, tour=tour,
                                 fixture_id=tm.id)
-        created = []
+        created, care = [], _care(session, tour)
         for tid in team_ids:
             uid = (user_by_team or {}).get(int(tid))
             if uid is None:
@@ -709,7 +732,7 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None,
             if hurt is not None and tt is not None:
                 injury = casualty_for_team(
                     session, tour, tt, hurt, lines, match_id=getattr(tm, "match_id", None),
-                    tournament_match_id=tm.id, rng=rng)
+                    tournament_match_id=tm.id, rng=rng, care=care.get(int(tid), 0))
                 if injury is not None:
                     created.append(injury)
                 continue
@@ -720,7 +743,7 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None,
             injury = roll_for_team(
                 session, tour, tt, lines, uid,
                 match_id=getattr(tm, "match_id", None),
-                tournament_match_id=tm.id, rng=rng, workload_profiles=profiles)
+                tournament_match_id=tm.id, rng=rng, workload_profiles=profiles, care=care.get(int(tid), 0))
             if injury is not None:
                 created.append(injury)
         # Everyone from these two sides still sitting out after this match, so

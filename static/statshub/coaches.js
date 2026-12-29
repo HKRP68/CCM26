@@ -9,7 +9,7 @@
   const time = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   const buzz = () => { if (HQ.tg && HQ.tg.HapticFeedback) HQ.tg.HapticFeedback.notificationOccurred("success"); };
   const SAID = { counter: "won with a counter", sign: "signed", list: "signed from their list", pass: "passed", time: "ran out of time", skip: "couldn't pick", ai: "finished the draft" };
-  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", fee: "Match fees", season: "Start of the season" };
+  const BOOK = { sign: "Signed", go: "Let go", pay: "Paid what was owed", seats: "New stand", pitch: "New pitch", tickets: "Tickets", tv: "TV money", sponsor: "Shirt sponsor", target: "Target reached", stock: "New to earn with", shop: "Club shop", ground: "Around the stadium", fans: "More fans", physio: "Physio hired", care: "Physio's fee", fee: "Match fees", season: "Start of the season" };
   /* Crore typed by hand, in rupees. NaN when that isn't a price of whole lakhs. */
   const whole = (text) => { const said = String(text).trim().replace(",", "."); return /^\d{1,5}(\.\d{1,2})?$/.test(said) ? Math.round(+said * 100) * LAKH : NaN; };
   const face = (kind) => h("span", { class: "kind-mark", "aria-hidden": "true" }, { head: "HC", bat: "BAT", pace: "PACE", spin: "SPIN", field: "FLD", mental: "MIND" }[kind]);
@@ -20,7 +20,7 @@
   /* The whole page. `board` is replaced whenever the server says something new. */
   function screen(board, team, ov) {
     const box = h("div", { class: "coaches" }), tid = ov.tournament.id, name = (id) => (HQ.teams[id] || {}).name || "A club";
-    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false, browse = false, reads = 0;
+    let busy = false, said = null, armed = null, own = {}, kind = null, until = 0, drawn = "", wants = board.mine ? board.mine.wishes.slice() : null, all = false, browse = false, view = "club", every = false, reads = 0;
     const mine = () => board.mine, sum = () => JSON.stringify({ ...board, left: 0, state: 0 }); // all but the clock
     const take = (fresh) => { board = fresh; until = Date.now() + (board.left || 0) * 1000; if (fresh.mine && !dirty()) { wants = fresh.mine.wishes.slice(); saved = JSON.stringify(wants); } if (fresh.state) { const own = (HQ.mine || []).find((m) => m.id === team.id); if (own) own.coaches = fresh.state; } };
     let saved = JSON.stringify(wants);
@@ -118,6 +118,28 @@
         m.book.length > 0 && section("Money", null, h("div", { class: "list" }, (all ? m.book : m.book.slice(0, 8)).map((b) => h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, BOOK[b.what]), h("small", null, [b.name, b.coaches > 1 ? plural(b.coaches, "coach", "coaches") : b.coach, b.crowd && `${b.crowd.toLocaleString("en")} fans at ${b.ticket}`, HQ.when(b.at)].filter(Boolean).join(" · "))), b.what === "season" ? h("span", { class: "muted" }, "Every club") : h("span", { class: b.amount < 0 ? "down" : "up" }, (b.amount > 0 ? "+" : "") + money(b.amount)), h("small", { class: "muted purse" }, money(b.purse))))),
           !all && m.book.length > 8 && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", onclick: () => { all = true; draw(); } }, `All ${m.book.length}`)))];
     }
+    /* What an owner can add to earn more, and the fans who buy it. */
+    function earn() {
+      const m = mine(), n = (v) => v.toLocaleString("en"), next = m.fans.steps.find((s) => !s.done);
+      const line = (i) => { const far = i.need > m.fans.now, poor = i.price > m.purse, by = i.only_win ? `about ${money(i.high)} after a win` : i.low === i.high ? `${money(i.low)} ${i.home ? "a home match" : "a match"}` : i.home ? `about ${money(i.low)} a home match` : `about ${money(i.low)} a match, ${money(i.high)} after a win`;
+        return h("div", { class: "row coach item" + (i.have ? " have" : "") }, h("span", { class: "who" }, h("b", null, i.title), h("small", null, i.about), h("small", { class: "brings" }, i.have ? `✓ Yours. Earned ${money(i.earned)} so far, now ${by}.` : `Brings ${by}${i.by_fans ? ` with your ${n(m.fans.now)} fans` : ""}.`), !i.have && far && h("small", null, `Opens at ${n(i.need)} fans.`)),
+          !i.have && !m.over && sure("i" + i.key, i.price ? money(i.price) : "Free", i.price ? "Buy: sure?" : "Take it: sure?", () => send({ do: "buy", item: i.key }, `${i.title}: yours`), far || poor ? { disabled: true, title: far ? `You need ${n(i.need)} fans` : "Your purse is too small" } : null)); };
+      const list = (kind) => h("div", { class: "list" }, m.shop.filter((i) => i.kind === kind).map(line)), total = m.shop.reduce((s, i) => s + i.earned, 0);
+      return [section("Fans", null, h("div", { class: "tiles" }, h("div", { class: "tile" }, h("small", null, "Fans"), h("b", null, n(m.fans.now))), h("div", { class: "tile" }, h("small", null, "Purse"), h("b", { class: "word" }, money(m.purse))), h("div", { class: "tile" }, h("small", null, "Shop and stadium"), h("b", { class: "word" }, money(total)))),
+          h("div", { class: "list" }, m.fans.steps.map((s) => h("div", { class: "row" + (s.done ? " reached" : "") }, h("span", { class: "who" }, h("b", null, `${n(s.need)} fans`), h("small", null, s.done ? "Reached" : s === next ? `${n(Math.max(0, s.need - m.fans.now))} to go` : "Later")), h("span", { class: s.done ? "up" : "muted" }, `${s.done ? "✓ " : ""}+${money(s.bonus)}`)))),
+          note("Every team starts the season with 40,000 fans. Wins, winning runs and the playoffs bring more. Defeats cost some.")),
+        section("Club shop", null, list("shop"), note("Pay once, earn after every match until the season ends. Fans buy half as much again after a win, and in the playoffs.")),
+        section("Around the stadium", null, list("ground"), note("These stay with your club for the next season."))];
+    }
+    function physio() {
+      const p = mine().physio, m = mine(), own = p.mine, words = (x) => `${x.fewer}% fewer injuries${x.shorter ? ", long ones a match shorter" : ""}`;
+      const row = (x) => h("div", { class: "row coach" + (x.team && x.team !== m.team ? " gone" : "") }, h("span", { class: "who" }, h("b", null, x.name, " ", stars(x.stars)), h("small", null, x.team ? name(x.team) : `${money(x.price)} · ${money(x.fee)} a home match`), h("small", null, words(x))),
+        !x.team && !m.over && sure("h" + x.name, "Hire", `${money(x.price)}: sure?`, () => send({ do: "physio", name: x.name }, `${x.name} is your physio`), x.price > m.purse ? { disabled: true, title: "Your purse is too small" } : null));
+      const others = p.all.filter((x) => !own || x.name !== own.name), free = others.filter((x) => !x.team), gone = others.filter((x) => x.team);
+      return [section("Your physio", null, own ? [h("div", { class: "list" }, h("div", { class: "row coach" }, h("span", { class: "kind-mark", "aria-hidden": "true" }, "FIT"), h("span", { class: "who" }, h("b", null, own.name, " ", stars(own.stars)), h("small", null, `${money(own.fee)} a home match`), h("small", null, words(own))), !m.over && sure("nophysio", "Let go", "Let go: sure?", () => send({ do: "nophysio" }, `${own.name} has left`)))), note("A physio you can't pay after a home match leaves at once.")]
+          : h("div", { class: "panel" }, p.walked ? h("p", null, h("b", null, `${p.walked} has left. `), "The fee after your last home match couldn't be paid.") : h("p", null, h("b", null, "You have no physio. "), "Your players get hurt more often than they need to."))),
+        section(own ? "Change your physio" : "Hire a physio", null, h("div", { class: "list" }, free.concat(every ? gone : []).map(row)), gone.length > 0 && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", "data-at": "every", onclick: () => { every = !every; draw(); } }, every ? "Only who is free" : `Show ${gone.length} with other clubs`)), note("One physio for each club, first come, first served."))];
+    }
     const clubs = () => section("Every club", null, grid([["Club", (r) => link(T("team/" + r.team), { class: "cell" }, crest(HQ.teams[r.team], "s"), h("span", null, h("span", { class: "name" }, name(r.team)), h("abbr", { class: "abbr", title: name(r.team), style: { "text-decoration": "none" } }, (HQ.teams[r.team] || {}).short || name(r.team))))],
       ["Purse", (r) => h("b", null, money(r.purse))], ["Head Coach", (r) => { const c = r.staff.find((s) => s.kind === "head"); return c ? `${c.name}${c.unhappy ? " 😡" : ""}` : DASH; }, "l"], ["Coaches", (r) => r.staff.length], ["Stars", (r) => r.staff.reduce((n, s) => n + s.stars, 0)], ["Value", (r) => h("b", null, money(r.value)), null, "Purse, coaches, fans, wins and a title"]],
       board.clubs.slice().sort((a, b) => b.value - a.value).map((r) => Object.assign({ $: mine() && r.team === mine().team ? "mine" : null }, r)), { class: "grid standings" }),
@@ -126,10 +148,11 @@
       if (e.what === "ai") return h("div", { class: "row" }, h("span", { class: "who" }, h("b", null, "🤖 The AI finished the draft"), h("small", null, `${plural(e.count, "coach", "coaches")} signed, by need and purse`)));
       return h("div", { class: "row" }, crest(HQ.teams[e.team], "s"), h("span", { class: "who" }, h("b", null, c ? c.name : name(e.team)), h("small", null, c ? `${name(e.team)} ${SAID[e.what]} · ${money(e.price)}` : SAID[e.what])), c && stars(c.stars)); }))); };
 
+    const tabs = () => mine() && mine().shop && choice([["club", "Club"], ["earn", "Earn more"], mine().physio && ["physio", "Physio"]].filter(Boolean), view, (v) => { view = v; armed = null; draw(); }, "What to see");
     function draw() {
       const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.at : null, live = board.status === "live" || board.status === "paused";
       drawn = sum();
-      box.replaceChildren(...[said && h("p", { class: "ribbon bad", role: "alert" }, said), stage(), live || board.status === "setup" ? [market(), club(), story(), clubs()] : board.status === "done" ? [club(), clubs()] : [club(), market(), clubs(), story()], saver()].flat(3).filter(Boolean));
+      box.replaceChildren(...[said && h("p", { class: "ribbon bad", role: "alert" }, said), stage(), live || board.status === "setup" ? [market(), club(), story(), clubs()] : board.status === "done" ? [tabs(), view === "earn" && mine() && mine().shop ? earn() : view === "physio" && mine() && mine().physio ? physio() : [club(), clubs()]] : [club(), market(), clubs(), story()], saver()].flat(3).filter(Boolean));
       if (at) { const again = box.querySelector(`[data-at="${at}"]`); if (again) again.focus({ preventScroll: true }); }
     }
     take(board); draw();
