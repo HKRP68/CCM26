@@ -18,9 +18,9 @@ highest partnership and other missing records in tournaments and seasons.
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_stats_feats` 8; every `test_stats_*`, `test_cricket_portal_*`, `test_league_records`, `test_rivals`, `test_s7_graphics` and the files that run the other `statshub_*_ui_test.cjs` pass, but for the old one above. Pages looked at in Chromium at 340 and 390 px, no script errors, nothing wider than the screen.
 
-**Pending**: these changes are on the development branch only; the owner has not yet been asked to approve a pull request for them.
+**Pending**: pull request #730 is merged into `main`; the deploy (main bot and Stats HQ) is the owner's.
 
-**Next step**: open a pull request to `main` once the owner says so.
+**Next step**: nothing is open. If wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
 
 ## 29 Dec 2026 (5): rivalry matches, players to watch, Team of the Day
 
