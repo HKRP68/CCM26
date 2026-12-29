@@ -1,4 +1,4 @@
-## 2026-12-29: home and away take turns (not merged yet)
+## 2026-12-29: home and away take turns (pull request #727, merged into `main` as `2eef3ce`)
 
 **The user asked**: home and away matches are scattered, a team plays its first home match after seven away matches; fix it and make something better.
 
@@ -17,7 +17,7 @@
 
 **Tests** (`python -m pytest --asyncio-mode=auto -q <file>`, each file alone, 53 files that touch schedules, baseline from a worktree of `c893835`): only the same 6 failures as the baseline (test_admin_fixture_delete_and_reset 1, test_event_studio 1, test_tournament_injuries 1, test_webapp_tournament 1, test_tournament_studio 2). New: `tests/test_home_order.py` 11 passed; `tests/test_match_days_website.py` 11 passed.
 
-**Next step**: open the pull request when the user says so, then merge on their word.
+**Next step**: nothing open here. Ask whether the button was pressed on the live tournament before Day 1.
 
 ## 2026-12-28: Bat First XI and Bowl First XI in the Stats HQ Mini App (pull request #726, merged into `main` as `95c31ed`)
 
