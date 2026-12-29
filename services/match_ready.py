@@ -11,7 +11,11 @@ done yet is an advantage for the opponent.
 """
 from datetime import datetime, timedelta
 
+import logging
+
 from utils.tournament_time import IST_OFFSET
+
+logger = logging.getLogger(__name__)
 
 QUIET_UNTIL, QUIET_FROM = 8, 23     # hours in India: no message before, or from then on
 LAST_CALL = timedelta(hours=6)      # before the day closes
@@ -147,8 +151,9 @@ def board(session, tour, team, now=None, *, scout=False):
     done = sum(i["ok"] for i in asked)
     shown = [_game(session, tour, team, f) for f in games]
     if scout:
+        past = _past(session, tour)
         for game, fixture in zip(shown, games):
-            game["scout"] = scouting(session, tour, fixture, game["vs_id"])
+            game["scout"] = scouting(session, tour, fixture, game["vs_id"], past)
     return dict(team=team.id, day=day.day_no if day else None, opens=day.opens_at if day else None, open=day is None or day.opens_at <= now, games=shown, items=items,
                 done=done, of=len(asked), ready=done == len(asked))
 
@@ -164,8 +169,21 @@ def _figures(row):
     return " and ".join([many(row["r"], "run", "runs")] * bool(row["r"]) + [many(row["w"], "wicket", "wickets")] * bool(row["w"]))
 
 
-def scouting(session, tour, fixture, team_id):
-    """``{form, man, pitches}``. Only public figures: never what the opponent has saved."""
+def _past(session, tour):
+    """Earlier seasons (``services.rivals``). They are only extra words: never in the way of the checklist."""
+    try:
+        from services import rivals
+        return rivals.Past(session, tour)
+    except Exception:
+        logger.exception("The earlier matches of tournament %s could not be read", tour.id)
+        return None
+
+
+def scouting(session, tour, fixture, team_id, past=None):
+    """``{form, man, pitches, against, rival}``. Only public figures: never what the opponent has saved.
+
+    ``against``: who did well against this very owner before; it says more than ``man``, the best player so far.
+    ``rival``: how two rivals stand."""
     from models import TournamentTeam
     from services import home_ground, injury_service
     from services.cl_tournament_view import team_forms
@@ -189,7 +207,13 @@ def scouting(session, tour, fixture, team_id):
     pitches = []
     if fixture.home_team_id == foe.id and not fixture.pitch_type and home_ground.hosted(tour, fixture):
         pitches = list(dict.fromkeys(p.type for p in home_ground.pitches(session, tour, foe) if not p.shut))
-    return dict(form=team_forms(session, tour.id).get(foe.id, []), man=man, pitches=pitches)
+    own, met, rival = session.get(TournamentTeam, fixture.team1_id if fixture.team2_id == foe.id else fixture.team2_id), [], None
+    if past is not None and own is not None:
+        from services import rivals
+        met = rivals.warnings(session, tour, past, own, foe)
+        if fixture.rivalry:
+            rival = rivals.lead(rivals.record(past, own, foe), own, foe)
+    return dict(form=team_forms(session, tour.id).get(foe.id, []), man=man, pitches=pitches, against=met, rival=rival)
 
 
 # ── When to write ────────────────────────────────────────────────────

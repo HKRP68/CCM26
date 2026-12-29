@@ -12,8 +12,10 @@ Two halves:
   actually tapped (the handover controller when control was handed over).
 
 * ``persist_reviews(session, state, tm)`` is called once from the post-match hook
-  to score each side's manager from the captured log and write one
-  :class:`models.CaptainDecisionReview` row per side. The score and prose are a
+  to score each side's manager and write one
+  :class:`models.CaptainDecisionReview` row per side. With ball-by-ball figures the
+  review tells what happened (``services.match_review``); without them it judges the
+  captured log alone (``build_review``). The score and prose are a
   fixed function of the recorded evidence — NO LLM — so a seeded replay reproduces
   them byte-for-byte, and the review never reads or changes the match result
   beyond quoting it. ``persist_reviews_unavailable`` records the "no evidence"
@@ -158,7 +160,7 @@ def persist_reviews(session, state, tm):
                 try:
                     with session.begin_nested():
                         if decisions:
-                            review = build_review(decisions, tm, cfg)
+                            review = _from_the_match(session, tm, tt, decisions, cfg) or build_review(decisions, tm, cfg)
                             review["manager_user_id"], review["manager_name"] = \
                                 _resolve_manager(session, state, decisions)
                         else:
@@ -170,6 +172,49 @@ def persist_reviews(session, state, tm):
     except Exception:
         logger.exception("persist_reviews failed for fixture %s",
                          getattr(tm, "id", None))
+
+
+def _from_the_match(session, tm, tt, decisions, cfg):
+    """The review told from what happened, ball by ball (``services.match_review``).
+    None when the match has no such figures: then only the calls are judged."""
+    from services import match_review
+    from services.stats_hub.book import _match
+    from models import CaptainDecisionReview as Review, TournamentTeam
+    if tm.winner_team_id is None and tm.status != "completed":
+        return None
+    teams = {t.id: {"id": t.id, "name": t.name} for t in
+             session.query(TournamentTeam).filter(TournamentTeam.id.in_((tm.team1_id, tm.team2_id)))}
+    try:
+        match = _match(tm, teams)
+        last = (session.query(Review).filter(Review.tournament_team_id == tt.id, Review.source_match_id != _source_key(tm),
+                                             Review.evidence_available.is_(True)).order_by(Review.id.desc()).first())
+        told = lambda raw: tuple(r.get("key") for r in json.loads(raw or "[]")[:1])
+        won = None if tm.winner_team_id is None else tm.winner_team_id == tt.id
+        made = match_review.review(match, tt.name, won, _call_points(decisions, cfg),
+                                   told(last.best_json) if last else (), told(last.improve_json) if last else ())
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, ZeroDivisionError):
+        logger.warning("The match behind review of fixture %s could not be read", tm.id, exc_info=True)
+        return None
+    if made is None:
+        return None
+    return {**made, "context": _context(decisions, tm), "evidence_available": True, "unavailable_reason": None,
+            "manager_user_id": None, "manager_name": None}
+
+
+def _call_points(decisions, cfg):
+    """The two things only the calls themselves show, worth a few runs each."""
+    from services.match_review import Point
+    out = []
+    chase = _chase_intent_score(decisions, cfg)
+    if chase is not None and sum(1 for d in decisions if d.get("innings") == 2 and d.get("kind") == _K_BAT_APPROACH) >= 3:
+        if chase >= 75:
+            out.append(Point("intent", "Chase intent", 6, "the batting plan followed the required rate all through the chase"))
+        elif chase <= 35:
+            out.append(Point("intent", "Chase intent", -8, "the batting plan did not follow the required rate", "Attack when the rate goes above nine, settle when it is below"))
+    safe = _wicket_preservation_score(decisions, cfg)
+    if safe is not None and safe <= 35:
+        out.append(Point("reckless", "Attacking with few wickets", -7, "the batters kept attacking after six wickets were down", "Play for the full overs once six are out"))
+    return out
 
 
 def persist_reviews_unavailable(session, tm, reason):

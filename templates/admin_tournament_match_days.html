@@ -78,6 +78,31 @@
   </section>
   {% endif %}
   {% endset %}
+  {% set rivalry %}
+  {% if teams|length > 1 and has_fixtures %}
+  <section class="section-card" id="rivalries">
+    <h2 class="section-title">🔥 Rivalry matches</h2>
+    <p>The home team gets a bigger crowd, and the winner gets extra fans. {% if on and t.match_day_cards and t.news_chat %}A picture with the players to watch goes to {{ news }} when the day opens. {% endif %}{% if rivalries.pairs is none %}<strong>The bot finds the rivals from all seasons of the league before the first match.</strong> You can also find them now and change them.{% endif %}</p>
+    {% if rivalries.pairs %}
+    <ul class="md-list">
+      {% for p in rivalries.pairs %}
+      <li><span class="md-no">{{ loop.index }}</span>
+        <span class="md-match"><strong>{{ name(p.a, '') }} vs {{ name(p.b, '') }}</strong>
+          <small>{{ p.why }}{% for f in p.games %} · M{{ f.match_no }}{% if f.match_day %} (Day {{ f.match_day }}){% endif %}{% if f.status == 'completed' %} ✓{% endif %}{% endfor %}</small></span>
+        {{ start_form('rivals_drop', 'Take this rivalry away? Played matches keep what they had.') }}<input type="hidden" name="a" value="{{ p.a }}"><input type="hidden" name="b" value="{{ p.b }}"><button class="action-btn" type="submit">Remove</button></form></li>
+      {% endfor %}
+    </ul>
+    {% elif rivalries.pairs is not none %}<p>There are none now.</p>{% endif %}
+    <div class="md-tools">
+      {{ start_form('rivals_add') }}<label for="md-rival-a">Add a rivalry (at most {{ rivalries.most }} for a team)</label><div class="md-pair">
+        {% for slot in ('a', 'b') %}<select name="{{ slot }}" {% if slot == 'a' %}id="md-rival-a"{% else %}aria-label="The other team"{% endif %} required style="flex:1 1 8rem;min-width:0"><option value="">Team</option>{% for team in teams.values()|sort(attribute='name') %}<option value="{{ team.id }}">{{ team.name }}</option>{% endfor %}</select>{% endfor %}
+        <button class="action-btn" type="submit">Add</button></div></form>
+      {{ start_form('rivals_find', 'Find the rivals again and replace this list?' if rivalries.pairs else '') }}<span class="md-label">From all seasons</span><button class="action-btn{{ ' accent-btn' if not rivalries.pairs }}" type="submit">{{ 'Find them again' if rivalries.pairs else 'Find the rivals' }}</button></form>
+      {% if rivalries.pairs or rivalries.pairs is none %}{{ start_form('rivals_off', 'Play this tournament without rivalry matches?') }}<span class="md-label">No rivalries</span><button class="action-btn danger-btn" type="submit">Turn off</button></form>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+  {% endset %}
   {{ home_away if homes and homes.turn and homes.longest > 2 }}
   {{ warmups if warm and not warm.begun }}
 
@@ -103,7 +128,7 @@
   {% endif %}
   <section class="section-card{{ ' md-note' if not news }}" id="news-place">
     <h2 class="section-title">Where pictures and news go</h2>
-    {% if news %}<p>They go to <strong>{{ news }}</strong>{{ ', the group of the tournament' if not t.news_chat_id }}.</p>
+    {% if news %}<p>They go to <strong>{{ news }}</strong>{{ ', the group of the tournament' if not t.news_chat_id }}.{% if t.news_chat_id %} The result of every match goes there too, with its summary card.{% endif %}</p>
     {% else %}<p><strong>Nothing is set.</strong> The daily pictures have nowhere to go. Matches still open on time.</p>{% endif %}
     {{ start_form('news_place') }}
       <label for="md-news">{{ 'Another channel' if t.news_chat_id else 'Your channel' }}</label>
@@ -167,10 +192,10 @@
       {% if c.matches %}
       <div class="md-cards-row">
         <a class="action-btn" href="{{ url_for('admin_tournament_match_day_card', tournament_id=t.id, day_no=c.day.day_no, kind='open') }}" target="_blank">See morning picture</a>
-        {% if c.state != 'coming' %}<a class="action-btn" href="{{ url_for('admin_tournament_match_day_card', tournament_id=t.id, day_no=c.day.day_no, kind='close') }}" target="_blank">See results picture</a>{% endif %}
+        {% if c.state != 'coming' %}<a class="action-btn" href="{{ url_for('admin_tournament_match_day_card', tournament_id=t.id, day_no=c.day.day_no, kind='close') }}" target="_blank">See results picture</a>{% if c.played %}<a class="action-btn" href="{{ url_for('admin_tournament_match_day_card', tournament_id=t.id, day_no=c.day.day_no, kind='best') }}" target="_blank">See Team of the Day</a>{% endif %}{% endif %}
         {% if t.news_chat %}
         {{ start_form('post', 'Send this to ' ~ news ~ ' now?') }}<input type="hidden" name="day_no" value="{{ c.day.day_no }}">
-          <select name="kind" aria-label="Picture to send"><option value="open">Morning</option>{% if c.state != 'coming' %}<option value="close">Results</option>{% endif %}</select>
+          <select name="kind" aria-label="Picture to send"><option value="open">Morning</option>{% if c.state != 'coming' %}<option value="close">Results</option>{% if c.played %}<option value="best">Team of the Day</option>{% endif %}{% endif %}</select>
           <button class="action-btn" type="submit">Send now</button></form>
         {% endif %}
       </div>
@@ -192,6 +217,8 @@
     <p class="md-small">To enter or simulate a result, use <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Fixtures &amp; schedule</a>.</p>
   </section>
   {% endif %}
+
+  {{ rivalry }}
 
   {{ warmups if warm and warm.begun }}
 

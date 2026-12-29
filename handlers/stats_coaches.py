@@ -85,6 +85,11 @@ def coaches_card(session, tour, team=None):
         return card, _to_the_draft(w)
     club = w.clubs[team.id]
     money = [["Purse", C.money(club.purse)], ["Coaches cost a home match", C.money(sum(s.fee for s in club.staff))], ["Ticket", str(club.ticket)], ["Shirt sponsor", club.sponsor["name"] if club.sponsor else "none yet"]]
+    if d.status == "done":
+        money.insert(1, ["Fans", f"{club.fans:,}"])
+        money.append(["Shop and stadium", f"+{C.money(sum(i.earned for i in club.shop.values()))} so far" if club.shop else "nothing yet"])
+        if tour.injuries_enabled:
+            money.append(["Physio", f"{club.physio.name} {C.stars(club.physio.stars)}" if club.physio else "none yet"])
     if club.gate:
         money.append(["Last home crowd", f"{club.gate['crowd']:,} fans, +{C.money(club.gate['income'])}"])
     card.table(None, money)
@@ -99,7 +104,7 @@ def coaches_card(session, tour, team=None):
         rows = pay_rows(w, team.id)
     else:
         rows = _to_the_draft(w)
-    card.note = "In Stats HQ you make your list of coaches for the draft, set the ticket price and see every rupee."
+    card.note = "In Stats HQ you make your list of coaches for the draft, set the ticket price, open your club shop, hire a physio and see every rupee."
     return card, rows
 
 

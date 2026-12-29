@@ -269,7 +269,7 @@
     const side = (t, label) => t && t.id ? t : { id: null, name: label || (t && t.name) || "To be decided", short: "TBD" };
     return { id: f.id, match_id: f.match_id, no: f.match_no, round: f.round_no, stage: f.stage, stage_label: f.stage_label, status: f.status, date: f.completed_at,
       t1: side(f.t1 || f.team1, f.slot1_label), t2: side(f.t2 || f.team2, f.slot2_label), s1: parse(f.score1), s2: parse(f.score2), winner: f.winner_team_id,
-      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id, simulated: f.simulated, locked: f.locked, opens: f.opens_at };
+      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id, simulated: f.simulated, locked: f.locked, opens: f.opens_at, hot: f.rivalry };
   }
   /* What is still to play: matches that can be played now, then those that open later. */
   const toPlay = (list, id) => { const left = list.map(fixture).filter((f) => f.status !== "completed" && (!id || f.t1.id === id || f.t2.id === id)); return [...left.filter((f) => !f.locked), ...left.filter((f) => f.locked)]; };
@@ -281,7 +281,7 @@
       h("small", null, running ? (running.batting_team === t.name ? overs(running.balls, running.balls_per_over) : "") : score && score.o ? score.o : ""));
     const warm = f.stage === "warmup", box = warm ? (...kids) => h("div", { class: "match" }, ...kids) : (...kids) => link(T("m/" + f.id), { class: "match" }, ...kids);
     return box(
-      h("span", { class: "m-meta" }, h("span", null, f.stage === "league" ? `Match ${f.no}` : f.stage_label), running || f.status === "live" ? h("em", { class: "live" }, "Live") : null,
+      h("span", { class: "m-meta" }, h("span", null, f.stage === "league" ? `Match ${f.no}` : f.stage_label), f.hot && h("em", { class: "hot" }, "🔥 Rivalry"), running || f.status === "live" ? h("em", { class: "live" }, "Live") : null,
         h("span", { class: "m-where" }, f.venue)),
       line(f.t1, f.s1), line(f.t2, f.s2),
       h("span", { class: "m-result" }, (running && running.id || f.match_id) ? h("span", { class: "fixture-game-id" }, `Game #${running && running.id || f.match_id} · `) : null,

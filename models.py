@@ -3171,6 +3171,8 @@ class Tournament(Base):
     match_carry_days = Column(Integer, default=1, server_default="1", nullable=False)
     match_playoffs_per_day = Column(Integer, default=1, server_default="1", nullable=False)
     match_day_cards = Column(Boolean, default=True, server_default=text("true"), nullable=False)
+    # Pairs of rival teams, [{"a", "b", "why"}]; NULL until they are found (services.rivals).
+    rivals_json = Column(Text, nullable=True)
 
     # How the surface for a tournament match is decided:
     #   "host"    – the host picks it during setup (the original behaviour)
@@ -3515,8 +3517,8 @@ class ClubProfile(Base):
     display_name = Column(String(120), nullable=True)
     reputation = Column(Integer, default=50, server_default="50", nullable=False)
     reputation_tier = Column(String(20), nullable=True)
-    fans = Column(BigInteger, default=1000, server_default="1000", nullable=False)
-    fans_peak = Column(BigInteger, default=1000, server_default="1000", nullable=False)
+    fans = Column(BigInteger, default=40000, server_default="40000", nullable=False)
+    fans_peak = Column(BigInteger, default=40000, server_default="40000", nullable=False)
     # Rolling history for trend display: list of {match_id, rep, fans, ts}.
     history_json = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -3850,6 +3852,8 @@ class TournamentMatch(Base):
     ground_slot = Column(Integer, nullable=True)
     ground_wear = Column(Integer, nullable=True)
     ground_damp = Column(Boolean, nullable=True)
+    # A match of two rivals: a bigger crowd, and more fans for the winner.
+    rivalry = Column(Boolean, nullable=True)
     pitch_shown_at = Column(DateTime, nullable=True)
     planned_super_overs = Column(Integer, default=0, server_default="0", nullable=False)
     planned_winner_team_id = Column(
@@ -4142,17 +4146,18 @@ class TournamentClubDeal(Base):
     """What a club did with its money: signed a coach, let one go, paid what it owed, set its
     ticket price or took a shirt sponsor (``price``: which of the three offers). ``keep`` and ``owe`` are
     coaches who stayed from last season and what they are still owed; so is a sponsor with a ``fee``, the number of its name.
-    ``seats``: more of them (``fee``), ``pitch``: a new one (``note``: pitch and type). Purse, unpaid fees and who has left are worked out from these and the matches."""
+    ``seats``: more of them (``fee``), ``pitch``: a new one (``note``: pitch and type). ``shop``: something new to earn with (``note``: which),
+    ``physio``: a new one (``note``: the name, empty when the club lets its physio go). Purse, unpaid fees and who has left are worked out from these and the matches."""
     __tablename__ = "tournament_club_deals"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
     tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), nullable=False, index=True)
-    what = Column(String(8), nullable=False)            # sign | go | pay | ticket | sponsor | keep | owe | seats | pitch
+    what = Column(String(8), nullable=False)            # sign | go | pay | ticket | sponsor | keep | owe | seats | pitch | shop | physio
     coach_id = Column(Integer, ForeignKey("tournament_coaches.id", ondelete="CASCADE"), nullable=True)
     price = Column(BigInteger, nullable=True)           # of the signing, or of a ticket
     fee = Column(BigInteger, nullable=True)
-    note = Column(String(40), nullable=True)            # "2:Green"
+    note = Column(String(40), nullable=True)            # "2:Green", "shirts", "John Gloster"
     turn = Column(Integer, nullable=True)               # of the draft, when it was signed there; below zero: before the draft, or won with a counter in it
     done_by = Column(BigInteger, nullable=True)
     at = Column(DateTime, nullable=False, default=datetime.utcnow)

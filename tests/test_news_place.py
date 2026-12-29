@@ -44,7 +44,7 @@ def telegram(kind="channel", may=True):
 
 def test_only_a_place_where_the_bot_has_posted():
     call = telegram()
-    assert P.found(call, "@cmunews", "Cup <7>") == dict(id=HERE, title="CMU News", type="channel")
+    assert P.found(call, "@cmunews", "Cup <7>") == dict(id=HERE, title="CMU News", type="channel", username=None)
     assert call.asked[1][1]["chat_id"] == HERE and "Cup &lt;7&gt;" in call.asked[1][1]["text"]
     with pytest.raises(ValueError, match="administrator rights.*as an admin"):
         P.found(telegram(may=False), "@cmunews", "Cup")

@@ -24,9 +24,24 @@ def channels(tour):
         return []
 
 
+def result_channels(tour, *, played_in=None):
+    """Where a match result with its summary goes: the channels of the list, and the
+    channel an admin chose for the news (``services.news_place``). Never the chat
+    the match was played in, which has it already, and no channel twice."""
+    from sqlalchemy.orm import object_session
+    result, news = channels(tour), getattr(tour, 'news_chat_id', None)
+    if news:
+        from models import BotChat
+        session = object_session(tour)
+        known = session.query(BotChat.username).filter_by(chat_id=news).scalar() if session is not None else None
+        if str(news) not in result and '@' + str(known or '').lstrip('@').lower() not in result:
+            result.append(str(news))
+    return [place for place in result if str(place) != str(played_in)]
+
+
 def simulation_destinations(tour, fixture):
     """Full simulations have no live chat; deliver to the tournament group too."""
-    result = list(channels(tour))
+    result = result_channels(tour)
     group = getattr(tour, 'news_chat', None)
     if fixture.scorecard_json and group and str(group) not in result:
         result.append(str(group))
@@ -71,7 +86,10 @@ def match_caption(tour, fixture, state, result, *, super_over=None):
     potm = state['simulated_potm'] if 'simulated_potm' in state else _cipl_potm_select(state, winner)
     match_id = state.get('match_id') or fixture.match_id
     match_link = play_match_url(match_id, state.get('chat_id')) if match_id else None
-    stage = 'FINAL MATCH 🏆' if fixture.stage == 'final' else f'MATCH {fixture.match_no or fixture.id}'
+    from services.warmups import label
+    stage = 'FINAL MATCH 🏆' if fixture.stage == 'final' else (label(state) or f'MATCH {fixture.match_no or fixture.id}').upper()
+    if getattr(fixture, 'rivalry', False):
+        stage += ' · 🔥 RIVALRY'
     def build(limit=70, detail=True):
         name = lambda value: _short(value, limit)
         lines = [f'🏏 {name(tour.name)} — {stage}', f'{name(a)} vs {name(b)}', '']
@@ -221,18 +239,34 @@ def super_over_image(so):
     return out.getvalue()
 
 
+def _played(session, tour, state):
+    """What was recorded of this match: a fixture, or a warm-up match."""
+    from models import TournamentMatch, TournamentWarmup
+    if state.get('tournament_id'):
+        return session.query(TournamentMatch).filter_by(tournament_id=tour.id, match_id=state.get('match_id'), status='completed').first()
+    row = session.query(TournamentWarmup).filter_by(tournament_id=tour.id, match_id=state.get('match_id'), status='completed').first()
+    if row is None:
+        return None
+    from types import SimpleNamespace
+    figures = ('inn1_runs', 'inn1_wickets', 'inn1_balls', 'inn2_runs', 'inn2_wickets', 'inn2_balls')
+    return SimpleNamespace(id=row.id, match_id=row.match_id, match_no=row.no, stage='warmup', season_number=None, is_simulated=False,
+                           **{name: getattr(row, name) for name in figures})
+
+
 async def publish_match(context, state, result, *, photo=None, super_over=None):
-    if not state.get('tournament_id'):
+    from services.warmups import look
+    if not look(state):
         return
     def prepare():
         from database import get_session
-        from models import Tournament, TournamentMatch
+        from models import Tournament
         session = get_session()
         try:
-            tour = session.get(Tournament, state['tournament_id'])
-            if tour is None or not channels(tour):
+            tour = session.get(Tournament, look(state))
+            places = result_channels(tour, played_in=state.get('chat_id')) if tour is not None else []
+            if not places:
                 return []
-            fixture = session.query(TournamentMatch).filter_by(tournament_id=tour.id, match_id=state.get('match_id'), status='completed').first()
+            fixture = _played(session, tour, state)
             if fixture is None:
                 return []
             caption = match_caption(tour, fixture, state, result, super_over=super_over)
@@ -247,7 +281,7 @@ async def publish_match(context, state, result, *, photo=None, super_over=None):
                 except Exception:
                     logger.exception('Channel summary render failed for match %s', state.get('match_id'))
             extra = super_over_image(super_over) if super_over else None
-            rows = queue(session, tour, f"match:{state['match_id']}", 'match', caption, image, extra_photo=extra)
+            rows = queue(session, tour, f"match:{state['match_id']}", 'match', caption, image, extra_photo=extra, destinations=places)
             ids = [r.id for r in rows]; session.commit(); return ids
         except Exception:
             session.rollback(); raise
@@ -309,7 +343,7 @@ async def dispatch(context, *, ids=None):
                 summary_payload = None
                 full_package = None
                 requires_package = False
-                allowed = channels(tour) if tour else []
+                allowed = result_channels(tour) if tour else []
                 if row.kind in ('match', 'sim_report') and row.event_key.startswith('fixture:') and ':sim:' in row.event_key:
                     # Snapshot the committed fixture before releasing the claim
                     # transaction. A removed/replayed result must not publish.
@@ -512,7 +546,7 @@ def queue_fixture_result(session, fixture):
     tour = session.get(Tournament, fixture.tournament_id)
     if not tour:
         return []
-    destinations = simulation_destinations(tour, fixture) if fixture.is_simulated else channels(tour)
+    destinations = simulation_destinations(tour, fixture) if fixture.is_simulated else result_channels(tour)
     if not destinations:
         return []
     state, result, payload = _fixture_result_payload(session, tour, fixture)
@@ -538,4 +572,4 @@ def queue_fixture_result(session, fixture):
         photo = render_card(CARD_SUMMARY, payload)
     except Exception:
         logger.exception('Manual match summary render failed for fixture %s', fixture.id)
-    return queue(session, tour, f'fixture:{fixture.id}', 'match', caption, photo)
+    return queue(session, tour, f'fixture:{fixture.id}', 'match', caption, photo, destinations=destinations)

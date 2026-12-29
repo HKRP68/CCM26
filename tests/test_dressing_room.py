@@ -67,7 +67,7 @@ class DressingRoomTests(_DynCase):
     def test_the_crowd_helps_only_the_home_team_and_has_a_limit(self):
         points = lambda **more: self.snapshot("normal", **more)["rating_deltas"][101]["bat"]
         self.assertEqual((points(fans=40000), points(home=True, fans=None)), (0, 0))
-        self.assertTrue(0 < points(home=True, fans=10000) < points(home=True, fans=40000) == points(home=True, fans=10**7) == .6)
+        self.assertTrue(0 < points(home=True, fans=40000) < points(home=True, fans=120000) == points(home=True, fans=10**7) == .6)
 
     def test_a_talk_is_a_trade_never_a_gift(self):
         points = lambda talk: self.snapshot("normal", talk=talk)["rating_deltas"][101]
@@ -88,18 +88,16 @@ class DressingRoomTests(_DynCase):
         self.assertEqual([self.td._run(self.session, self.a, n) for n in (1, 2, 3)], [1, 2, -1])
 
     def test_the_match_reads_the_tournament_and_the_home_team(self):
-        from models import ClubProfile
         self.tour.dynamics_strength = "normal"
         self.fx.home_team_id = self.a.id
         self.a.morale = 90
-        self.session.add(ClubProfile(club_key=self.td.club_key_for_tteam(self.a), kind="challenge", fans=40000))
         self.session.commit()
         snap = self.td.prepare_match_snapshot(self.tour.id, [
             {"challenge_team_id": self.b.challenge_team_id, "xi": _xi(200), "talk": "calm"},
             {"challenge_team_id": self.a.challenge_team_id, "xi": _xi(100)}], reserved_fixture_id=self.fx.id)
         away, home = snap["sides"]
         self.assertEqual((away["talk"], away["rating_deltas"][201]), ("calm", {"bat": -1, "bowl": .7}))
-        self.assertAlmostEqual(home["rating_deltas"][101]["bat"], 2 * .6 * .8 + .6, places=3)
+        self.assertAlmostEqual(home["rating_deltas"][101]["bat"], 2 * .6 * .8 + .6 * 40000 / 120000, places=3)
 
     def test_a_talk_changes_what_the_result_does(self):
         moved = {}

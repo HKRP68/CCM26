@@ -488,7 +488,7 @@ def _names(session, tour):
 def _versus(fx, teams):
     where = lambda tid: "" if not fx.home_team_id or tid not in teams else " 🏠" if tid == fx.home_team_id else " ✈️"
     side = lambda tid, text: escape((teams[tid].name if tid in teams else text) or "TBD") + where(tid)
-    return f"{side(fx.team1_id, fx.slot1_label)} vs {side(fx.team2_id, fx.slot2_label)}"
+    return f"{'🔥 ' if fx.rivalry else ''}{side(fx.team1_id, fx.slot1_label)} vs {side(fx.team2_id, fx.slot2_label)}"
 
 
 def _picture(session, tour, day, kind):
@@ -585,12 +585,24 @@ def _overdue(session, tour, rows, now):
     return posts
 
 
+def _extra(session, tour, what, make):
+    """What a day can do without: it fails alone."""
+    try:
+        with session.begin_nested():
+            return make() or []
+    except Exception:
+        logger.exception("%s failed for tournament %s", what, tour.id)
+        return []
+
+
 def tick(session, tour, now):
     """Everything the calendar has due. The caller commits before sending."""
     if not enabled(tour):
         return []
+    from services import rivals, team_of_day
     sync(session, tour, now)
     rows = days(session, tour)
+    _extra(session, tour, "rivalries", lambda: rivals.tend(session, tour) and None)       # before Day 1 opens, so its pictures know
     _clock(session, tour, now)
     day = current(rows, now)
     if day is None:
@@ -609,11 +621,13 @@ def tick(session, tour, now):
             row.closed_posted_at = now
             if cards and now - row.closes_at < STALE:
                 posts.append(closing_post(session, tour, row, now))
+                posts += _extra(session, tour, "Team of the Day", lambda: team_of_day.posts(session, tour, row))
     posts += _overdue(session, tour, rows, now)
     if day.opened_posted_at is None:
         day.opened_posted_at = now
         if cards and day.closes_at > now:
             posts.append(opening_post(session, tour, day, now))
+            posts += _extra(session, tour, "rivalry posts", lambda: rivals.posts(session, tour, day))
     if day.reminded_at is None and timedelta(0) < day.closes_at - now <= REMIND_BEFORE:
         day.reminded_at = now
         posts += _reminder(session, tour, day, now)

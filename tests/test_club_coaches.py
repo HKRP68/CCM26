@@ -74,7 +74,7 @@ def signing(c):
 
 
 def game(i, home=True, res=1, playoff=False, counts=True, final=False):
-    return (i, "match", N(id=i, home=home, res=res, playoff=playoff, final=final, counts=counts))
+    return (i, "match", N(id=i, home=home, res=res, playoff=playoff, final=final, counts=counts, fans=40_000, after=40_000))
 
 
 def test_the_figures_the_league_was_promised():
@@ -218,7 +218,7 @@ def test_each_target_pays_once():
     club = C.fold(0, [game(n) for n in range(1, 9)])
     paid = [(b["name"], b["match"]) for b in club.book if b["what"] == "target"]
     assert paid[:2] == [("Win three in a row", 3), ("Win four home matches", 4)] and len(paid) == len(set(n for n, _ in paid))
-    broken = C.fold(0, [game(1, home=False), game(2, home=False), game(3, home=False, res=-1), game(4, home=False), game(5, home=False, res=0), game(6, home=False)])
+    broken = C.fold(0, [game(1, home=False), game(2, home=False), game(3, home=False, res=-1), game(4, home=False), game(5, home=False, res=0), game(6, home=False, res=0)])
     assert broken.done == {} and broken.marks["run"] == 2
     lost = C.fold(0, [game(1, home=False, res=-1, playoff=True, final=True)])
     champions = C.fold(0, [game(1, home=False, playoff=True, final=True)])
@@ -372,7 +372,7 @@ def test_a_home_match_pays_the_coaches_and_taking_it_back_pays_them_back(clubs):
     after = clubs.club()
     assert after.purse == before + 25 * LAKH + C.TV - 21 * LAKH and after.gate["match"] == game.id
     clubs.play(home=False)
-    assert clubs.club().purse == after.purse + C.TV
+    assert clubs.club().purse == after.purse + C.TV + Biz.CROWDS[0][1]       # two wins, and more than 50,000 fans
     TS.delete_tournament_match(clubs.db, game.id)
     clubs.db.commit()
     assert clubs.club().purse == before + C.TV

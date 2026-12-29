@@ -273,12 +273,25 @@ def crowd_bonus(fans, mp):
     return mp["crowd_max"] * share
 
 
-def club_fans(session, tt):
-    """A team's fans, or None before its first counted match."""
-    from models import ClubProfile
+def club_fans(session, tt, cfg=None):
+    """A team's fans now, or None where fans aren't counted. A league team begins
+    every season with the same number; what its matches of this season did comes on top."""
+    from sqlalchemy import func
+    from models import ClubLedger, ClubProfile
+    cfg = cfg or get_config(session)
     key = club_key_for_tteam(tt) if tt is not None else None
-    row = session.query(ClubProfile).filter_by(club_key=key).first() if key else None
-    return row.fans if row is not None else None
+    if not key or not cfg.get("fans_enabled", True):
+        return None
+    if _seasonal(key):
+        moved = (session.query(func.sum(ClubLedger.fan_delta)).filter_by(club_key=key, tournament_id=tt.tournament_id).scalar())
+        return max(int(cfg["fans"]["min"]), int(cfg["fans"]["base"]) + int(moved or 0))
+    row = session.query(ClubProfile).filter_by(club_key=key).first()
+    return row.fans if row is not None else int(cfg["fans"]["base"])
+
+
+def _seasonal(club_key):
+    """A league team's fans start again every season; a Lets Play club keeps its own."""
+    return club_key.startswith("challenge:")
 
 
 def build_match_snapshot(session, *, tournament_id, ball_format, sides,
@@ -703,9 +716,6 @@ def record_match_dynamics(session, state, tm, *, simulated=False):
         return
     facts = _state_side_facts(session, state, tm, t1, t2)
     before = [_standing(session, side["tt"]) for side in facts]
-    for row in before:
-        if row["fans"] is None:     # a club begins with these
-            row["fans"] = get_config(session)["fans"]["base"]
     if _apply_match(session, tm, facts, simulated=simulated):
         # Rides back on the row, like the injury report, for the chat card.
         tm._spirit_report = [
@@ -857,6 +867,7 @@ def _apply_match(session, tm, sides, *, simulated):
                 "opp_strength": side["opp_strength"],
                 "own_strength": side["own_strength"],
                 "stage": tm.stage,
+                "rivalry": bool(tm.rivalry),
                 "simulated": bool(simulated),
                 "fan_eligible": (not simulated) and rt not in ("no_result",),
             }
@@ -1355,11 +1366,9 @@ def recompute_club(session, club_key):
             .order_by(ClubLedger.created_at, ClubLedger.id).all())
 
     rep = float(rcfg["default"])
-    fan_points = 0.0
-    loss_run = 0
-    win_run = 0
-    fans_prev = _fans_from_points(0.0, fcfg)
+    fans_prev = int(round(_fans_from_points(0.0, fcfg)))
     peak = fans_prev
+    seasons = {}        # tournament -> [fan points, wins in a row, losses in a row, fans]
     history = []
     for r in rows:
         f = _loads(r.facts_json)
@@ -1370,6 +1379,9 @@ def recompute_club(session, club_key):
         rep_before = rep
         rep = _clamp(rep + rd, rcfg["min"], rcfg["max"])
         r.rep_delta = round(rep - rep_before, 4)
+        season = seasons.setdefault(r.tournament_id if _seasonal(club_key) else None,
+                                    [0.0, 0, 0, int(round(_fans_from_points(0.0, fcfg)))])
+        fan_points, win_run, loss_run, fans_prev = season
         # Fans: additive points with streak/decay computed in-fold (so a reversal
         # re-derives them) → fans via a diminishing transform of cumulative points.
         if rt in ("loss", "forfeit_loss"):
@@ -1385,19 +1397,21 @@ def recompute_club(session, club_key):
             # A respected club wins people over faster: 0.75 to 1.25 times.
             pts *= 0.75 + 0.5 * rep_before / 100.0
         fan_points += pts
-        fans_now = _fans_from_points(fan_points, fcfg)
-        r.fan_delta = int(round(fans_now - fans_prev))
+        fans_now = int(round(_fans_from_points(fan_points, fcfg)))
+        r.fan_delta = fans_now - fans_prev      # they add up to the season's total
         fans_prev = fans_now
+        season[:] = fan_points, win_run, loss_run, fans_now
         peak = max(peak, fans_now)
         history.append({"match_id": r.source_match_id, "rep": round(rep, 1),
-                        "fans": int(round(fans_now))})
+                        "fans": fans_now})
 
     cp.reputation = int(round(rep))
     cp.reputation_tier = _tier_for(rep, cfg)
-    cp.fans = int(round(fans_prev))
-    cp.fans_peak = int(round(peak))
+    cp.fans = fans_prev
+    cp.fans_peak = peak
     cp.history_json = json.dumps(history[-40:])
     cp.updated_at = datetime.utcnow()
+    session.flush()         # ``club_fans`` adds the rows up in the database
 
 
 _PLAYOFFS = {"qualifier1", "qualifier2", "eliminator", "semifinal", "quarterfinal", *double_chance.HOME_STAGES}
@@ -1441,6 +1455,8 @@ def _fan_points(rt, f, win_run, loss_run, fc):
     gap = f.get("opp_strength", 0.5) - f.get("own_strength", 0.5)
     if rt in ("win", "forfeit_win") and gap > 0.08:
         pts += fc["upset_pts"] * min(1.0, gap * 2.0)
+    if rt == "win" and f.get("rivalry"):
+        pts += fc["rivalry_pts"]
     if f.get("title"):
         pts += fc["title_pts"]
     elif f.get("runner_up") or f.get("stage") == "final":
@@ -1454,8 +1470,8 @@ def _fan_points(rt, f, win_run, loss_run, fc):
 
 def _fans_from_points(points, fc):
     """Diminishing transform of cumulative fan points → a fan total. Growth rate
-    tapers as it approaches ``base + taper_ref``; negative points shrink the base
-    (down to ``min``)."""
+    tapers as it approaches ``base + taper_ref``; negative points shrink the base,
+    each one a little less than the last, and never under ``min``."""
     scale = fc["points_scale"]
     if not (isinstance(scale, (int, float)) and not isinstance(scale, bool)) or scale <= 0:
         # Defensive: a non-positive (or non-numeric) points_scale (bad config)
@@ -1471,12 +1487,11 @@ def _fans_from_points(points, fc):
         # never evaluate the exponential — doing so avoids both a meaningless
         # computation and the math.exp overflow that would otherwise crash here.
         return max(fc["min"], fc["base"])
-    if exponent >= 709.0:
-        # math.exp would overflow (≈ 30 ordinary losses at points_scale=1); for a
-        # positive taper the span tends to -inf, so the curve is already at or
-        # below the floor. Return it directly. Leaving cumulative points intact
-        # means later wins still recover the club.
-        return fc["min"]
+    room = fc["base"] - fc["min"]
+    if points < 0:
+        # Starts as steep as the way up. Cumulative points stay as they are, so
+        # later wins still bring people back. The exponent is negative: no overflow.
+        return fc["min"] + room * math.exp(points * taper / scale / room) if room > 0 else fc["min"]
     span = taper * (1.0 - math.exp(exponent))
     return max(fc["min"], fc["base"] + span)
 

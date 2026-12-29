@@ -44,7 +44,7 @@ def standing(session, tour, team, *, home=False, cfg=None):
     captain = designated_captain(session, session.get(ChallengeTeam, team.challenge_team_id)) if team.challenge_team_id else None
     hurt = captain is not None and captain.id in injury_service.unavailable_for_team(session, tour, team.challenge_team_id)[0]
     role = TD.normalize_role(challenge_player_category(captain)) if captain else None
-    fans = TD.club_fans(session, team)
+    fans = TD.club_fans(session, team, cfg)
     spirit = TD._small_team_nudge(team.morale, team.unity, mp)
     crowd = TD.crowd_bonus(fans, mp) if home else 0.0
     on = bool(cfg["match_power_enabled"])

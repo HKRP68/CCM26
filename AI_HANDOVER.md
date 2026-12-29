@@ -1,4 +1,84 @@
-## 2026-12-29: Match Ready, a checklist before every match (not merged yet)
+## 29 Dec 2026 (5): rivalry matches, players to watch, Team of the Day
+
+**Completed**
+- **Rivalry matches.** `services/rivals.py` finds the pairs from every season of the league (how often they met, how even, close finishes, playoffs), at least one rival for each team, at most two. It does it by itself once, on the clock, before the first result (`tend`); the admin can find them again, add, remove or switch off on the website's Match days page. `Tournament.rivals_json` holds the pairs (NULL = not looked yet, `[]` = none), `TournamentMatch.rivalry` marks their fixtures (playoffs too). Played matches keep their mark.
+- **What they do.** Home crowd +12 % of the seats (`club_coaches.crowd`), winner +25 fan points, about 4,400 fans at the start and 3,400 later in the season (`rivalry_pts` in `tournament_dynamics_config`); 3,000 more where dynamics is off (`club_business.guess`). The loser loses no more than usual.
+- **Players to watch, batter v user.** `rivals.watch`: first what a player did against the *person* who runs the other team, in any season and for any team; then against that team; then in all matches. Injured players and simulated results are left out. Also batter v bowler from ball-by-ball duels (`battles`). Shown on the rivalry card, every unplayed match page and in Match Ready ("Watch out for ... against you").
+- **Where to see it.** A post with an S7 card in the channel when the day opens (`services/s7/rivalry.py`), a fire mark in the morning post, day card, match card, result caption and match lists, and Stats HQ > Matches > Rivals (`static/statshub/rivals.js`, `/api/t/<tid>/rivals[/a/b]`).
+- **Team of the Day.** `services/team_of_day.py` picks 1 keeper, 4 batters, 2 all-rounders, 4 bowlers from the day's matches by impact points; the captain is the Player of the Day of the results card. Posted right after the results picture (`match_days.tick`), drawn by `services/s7/eleven.py`, or by the plain eleven card without the S7 look. The website can show it and send it now.
+
+**Modified files**
+- `models.py`, `database.py`: the two columns and their migration. `services/league_season_service.py`: `rivals_json` is run state, a new season looks again.
+- `services/match_days.py`: `_extra` (a failing extra never holds the results back), the posts, the fire mark. `services/tournament_recap.py`: `impact` split from `best_player`. `services/team_of_tournament.py`: `choose` split from `pick_xi`, a title for the picture.
+- `services/match_ready.py`, `services/stats_hub/ready_news.py`, `static/statshub/{club,core,detail,pages,app}.js`, `style.css`, `services/stats_hub/web.py`, `services/tournament_webapp.py`, `services/tournament_channels.py`, `services/s7/{day,matchday,preview}.py`, `admin.py`, `templates/admin_tournament_match_days.html`.
+
+**Known bugs**: none new. Old failures as listed below; in this run `test_bot_menu_commands` 1, `test_stats_fairness` 1, `test_admin_fixture_delete_and_reset` 1, `test_league_seasons_command` 4, `test_webapp_tournament` 1, `test_tournament_studio` 2: the same files and counts as recorded before this work.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `tests/test_rivals.py` 16, `test_match_days_website.py` 13, `test_s7_graphics.py` 62, `test_league_seasons.py` 31, and the 120 or so files that use fixtures, recaps or Stats HQ: all pass but those above. The migration was run on a copy of an older database. Pages looked at in Chromium at 340 and 390 px: no errors, nothing too wide.
+
+**Pending**: the owner of the bot has not said yet whether to open the pull request and merge. After deploying: the bot finds the rivals within two minutes, if no match has been played.
+
+**Next step**: ask for the pull request (everything since #728). Then, if wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
+
+## 29 Dec 2026 (4): results in the channel, a better last review, 40,000 fans, more ways to earn
+
+The user asked for: match results with the summary in the channel; a "Last review" that is not always
+"death-overs bowling 100/100"; every team starts with 40,000 fans; merchandise, about 20 physios to hire, more
+ways to earn; ideas.
+
+### Done
+1. **Last review from the real match** (`services/match_review.py`, new). The old score was only the share of
+   overs by "frontline" bowlers, so nearly always 100 and always the same line. Now about 15 kinds of findings
+   (each part of the innings with bat and ball, key spell, use of bowlers, bowling changes, one bad over, pace against
+   spin, stands, collapse, dot balls, sixes, dropped catches, run-outs, wides, chase, defended total, Impact Player,
+   the calls themselves), each worth runs against normal. Names and figures, a tip for each weak point, "again" when it
+   happens twice, another best line when two are close. `captain_review._from_the_match` uses it; without ball-by-ball figures
+   the old rules still judge the calls. Only sides where a person made calls get one, as before. Old saved
+   reviews keep their old words; the next match writes a new one.
+   Shown in Stats HQ (`club._review`, `club.js`: What worked / Work on) and one line on the result card.
+2. **40,000 fans at the start of every season** (`tournament_dynamics_config` fans base 40,000, floor 20,000).
+   `club_fans(session, team)` = 40,000 + what this season's `ClubLedger` rows moved, so older seasons don't count and
+   no stored row has to be changed. `recompute_club` folds each tournament by itself (Lets Play clubs keep
+   one total); losing costs less each time. A full home crowd (rating bonus) now needs 120,000 fans, not 40,000.
+
+3. **Results with the summary card in the channel** (`services/tournament_channels.py`). `result_channels(tour, played_in)`
+   = the old channel list plus the news channel (`news_chat_id`), never the chat the match was played in, and not twice when a
+   channel is known by @name and by id (`news_place.use` now keeps the username). Played, warm-up (`_played`), admin-typed
+   and simulated results all use it. Notes on the website say so. The ceremony still uses only the old list.
+
+4. **More ways to earn, fans that pay, 20 physios** (`services/club_business.py` rules, `services/club_coaches.py` fold and actions).
+   New deal kinds in `TournamentClubDeal`, no new column: `shop` (`note` = item) and `physio` (`note` = name, empty = let go).
+   - Club shop, for one season: flags, caps, shirts, signed bats (after a win only), Club TV (80,000 fans). Stadium, stays for the next
+     seasons and counts in the club's value: food court, tours, VIP boxes, stadium name (free, 60,000 fans).
+     Paid once, earns after every counted match from the fans the club had BEFORE it.
+   - Bonus once a season at 50,000 / 75,000 / 100,000 / 150,000 fans. New targets: five in a row, four away wins.
+   - More fans fill a little more of the ground (`crowd(fans=)`, nothing changes at 40,000).
+   - Fans come from `ClubLedger` (`_fans`), so a result taken back takes them back. With Team Management off: +5,000 a win, -2,000 a defeat.
+   - 20 real physios, one a club, first come first served, 1 to 3 stars: 15% fewer injuries a star, from 2 stars a layoff of two matches or
+     more is a match shorter (`injury_service._care`, `treated`). Fee after a home match; one who can't be paid leaves. Hidden where injuries are off.
+   - All of it opens only when the coach draft is `done`: the season's purse replaces what was there before.
+   - Stats HQ "Club and coaches": buttons Club / Earn more / Physio (`coaches.js`). Lines in the message after a match and in `/coaches`.
+
+### Pending
+Nothing open here. The user is asked about the pull request.
+
+### Tests (each file alone, `python -m pytest -q --asyncio-mode=auto tests/<file>`)
+`test_match_review` 12 (new), `test_captain_review` 15, `test_dressing_room` 17, all `test_dynamics_*`,
+`test_tournament_dynamics_core` 43, `test_stats_club`, `test_stats_after_match`, `test_club_coaches*`, `test_match_ready`,
+`test_pitch_draft` pass. Old failures: `test_match_dynamics` 2 (same with `git stash`), `test_webapp_tournament` 1.
+
+`test_tournament_channels` 24, `test_warmups` 30, `test_news_place` 17 pass; `test_match_summary_delivery` 4 and
+`test_super_over_latency` 1 are old failures.
+
+`test_club_shop` 16 (new), `test_club_coaches` 69, `test_club_coaches_hq` 26 (runs `statshub_coaches_ui_test.cjs`), `test_tournament_injury_links` 17 pass.
+41 more related files: only `test_bot_menu_commands` 1 fails (old). `test_concussion_substitute` 2 fail the same way on the commit before
+this one (own worktree), `test_tournament_injuries` 1 is an old failure too. Pages looked at in Chromium at 390 and 340 px.
+
+### Next step
+If the user says yes: pull request from `claude/confident-galileo-cdwhfd` to `main`. Ideas offered, not built: rivalry matches, Team of the Day
+picture, season check page, emergency signing, match time booking.
+
+## 2026-12-29: Match Ready, a checklist before every match (pull request #728, merged into `main` as `dd3ca0f`)
 
 **The user asked**: a match-day or match checklist for each team, by text and in the Mini App, or something better. They approved this plan: the bot ticks the list itself, a card in My club, a morning message and a later one only where something is missing, `/ready`, two lines about the opponent, and a list for the admin. No penalty, no names in public.
 
@@ -15,7 +95,7 @@
 
 **Offered, not built**: a button on the website that reminds the teams that aren't ready right now.
 
-**Next step**: open the pull request when the user says so, then merge on their word. Stats HQ and the website must both be deployed.
+**Next step**: nothing open here. The user deploys the main bot with the website, then Stats HQ, before Day 1 opens (01 Jan 2027 00:00 IST).
 
 ## 2026-12-29: home and away take turns (pull request #727, merged into `main` as `2eef3ce`)
 

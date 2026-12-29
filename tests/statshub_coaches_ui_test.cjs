@@ -1,9 +1,9 @@
 /* A club's coaches as everyone sees them, the reminder on My club, and how money is written. */
 const assert = require("node:assert/strict");
 const text = (x) => x == null || x === false ? "" : Array.isArray(x) ? x.map(text).join("") : typeof x === "object" ? text(x.kids) : String(x);
-let hook = () => null;
+let hook = () => null, choose = () => "";
 const h = (tag, attrs, ...kids) => hook(tag, attrs) || ({ tag, attrs: attrs || {}, kids });
-global.HQ = { pages: {}, h, icon: () => "", more: () => "", DASH: "–", crest: () => "", choice: () => "", grid: (...kids) => kids, link: (to, attrs, ...kids) => h("a", { ...attrs, to }, ...kids), T: (x) => "/t/1/" + x, section: (title, _more, ...kids) => h("section", null, title, ...kids), empty: h, note: (x) => x, plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}` };
+global.HQ = { pages: {}, h, icon: () => "", more: () => "", DASH: "–", crest: () => "", choice: (...given) => choose(...given), grid: (...kids) => kids, link: (to, attrs, ...kids) => h("a", { ...attrs, to }, ...kids), T: (x) => "/t/1/" + x, section: (title, _more, ...kids) => h("section", null, title, ...kids), empty: h, note: (x) => x, plural: (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}` };
 require("../static/statshub/coaches.js");
 const { mine, staff } = JSON.parse(require("fs").readFileSync(0, "utf8"));
 assert.deepEqual([4e7, 246e4, 1.05e7, -21e5, 0].map(HQ.coaches.money), ["4 Cr", "24.6 lakh", "1.05 Cr", "−21 lakh", "0 lakh"]);
@@ -64,5 +64,27 @@ assert.ok(text(line).includes(mine.state.words) && JSON.stringify(line).includes
   hook = () => null;
   const played = drawn({ ...own, offers: [] });
   assert.ok(played.includes("Toss Up Games") && !played.includes("Take this offer") && !played.includes("still change"));
+
+  /* After the draft: the club shop, the stadium and the physio, each behind its own button. */
+  const item = (more) => ({ key: "x", kind: "shop", title: "Caps", about: "", price: 2e6, need: 0, home: false, only_win: false, low: 1e5, high: 15e4, have: false, earned: 0, ...more });
+  const doc = (more) => ({ name: "John Gloster", stars: 3, price: 7e6, fee: 6e5, fewer: 45, shorter: true, team: null, ...more });
+  let show; choose = (items, now, pick) => { if (items.some((i) => i && i[0] === "earn")) show = pick; return items.map((i) => i[1]); };
+  sent.length = 0;
+  const rich = { ...own, offers: [], fans: { now: 52000, steps: [{ need: 50000, bonus: 1e6, done: true }, { need: 75000, bonus: 2e6, done: false }] },
+    shop: [item({ key: "caps" }), item({ key: "shirts", title: "Team shirts", have: true, earned: 125e4 }), item({ key: "bats", title: "Signed bats", only_win: true, high: 32e4 }), item({ key: "club", title: "Club TV", need: 80000 }), item({ key: "food", kind: "ground", title: "Food court", home: true, price: 2e8 })],
+    physio: { mine: null, walked: "Ben Langley", all: [doc(), doc({ name: "Andrew Leipus", team: 2 })] } };
+  now = { ...board, mine: rich };
+  hook = (tag, attrs) => attrs && attrs.class === "coaches" ? (page = { isConnected: true, querySelector: () => null, replaceChildren(...kids) { this.kids = kids; } }) : null;
+  HQ.coaches.screen(now, { id: 1 }, { tournament: { id: 1 } });
+  assert.ok(text(page).includes("Earn more") && text(page).includes("Physio") && !text(page).includes("Club shop"));
+  show("earn");
+  for (const words of ["23,000 to go", "Earned 12.5 lakh so far", "about 3.2 lakh after a win", "Opens at 80,000 fans", "Food court"]) assert.ok(text(page).includes(words), words + ": " + text(page));
+  assert.ok(at().iclub.disabled && at().ifood.disabled && !at().icaps.disabled && !at().ishirts);
+  at().icaps.onclick(); assert.equal(sent.length, 0); await at().icaps.onclick(); assert.deepEqual(sent[0], { do: "buy", item: "caps" });
+  show("physio");
+  assert.ok(text(page).includes("Ben Langley has left") && text(page).includes("45% fewer injuries, long ones a match shorter") && !text(page).includes("Andrew Leipus"));
+  at().every.onclick(); assert.ok(text(page).includes("Andrew Leipus") && !at()["hAndrew Leipus"]);
+  at()["hJohn Gloster"].onclick(); await at()["hJohn Gloster"].onclick(); assert.deepEqual(sent[1], { do: "physio", name: "John Gloster" });
+  assert.ok(!/undefined|NaN/.test(text(page)), text(page));
   console.log("coaches: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

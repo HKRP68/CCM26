@@ -17,12 +17,12 @@ from services import cipl_match as cm, club_coaches, tournament_dynamics as TD
 from services.tournament_dynamics_config import DEFAULTS, match_power
 from tools import cipl_card_samples as played
 
-HAPPY = dict(morale=75, unity=68, cpi=65, fans=20000)
-SAD = dict(morale=35, unity=45, cpi=40, fans=0)
-LEVEL = dict(morale=50, unity=50, cpi=50, fans=0)
+HAPPY = dict(morale=75, unity=68, cpi=65, fans=90000)
+SAD = dict(morale=35, unity=45, cpi=40, fans=28000)
+LEVEL = dict(morale=50, unity=50, cpi=50, fans=40000)
 CASES = {
     "light": ("light", HAPPY, SAD), "normal": ("normal", HAPPY, SAD), "strong": ("strong", HAPPY, SAD),
-    "extreme": ("strong", dict(morale=95, unity=95, cpi=90, fans=40000), dict(morale=8, unity=15, cpi=15, fans=0)),
+    "extreme": ("strong", dict(morale=95, unity=95, cpi=90, fans=120000), dict(morale=8, unity=15, cpi=15, fans=20000)),
     # The talks should be a real choice: neither may simply be better.
     # A three-star coach of each kind, all six, and a club in trouble, against a club without any.
     **{kind: ("normal", dict(LEVEL, coaches={kind: 3 * worth}), LEVEL) for kind, worth in club_coaches.POWER.items()},

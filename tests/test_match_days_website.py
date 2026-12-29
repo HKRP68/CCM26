@@ -65,6 +65,26 @@ class PageTests(F.FourTeamCase):
         self.assertEqual(r.get_json()["tournament"]["teams_in_playoffs"], 8)
         self.assertEqual(self.admin.app.test_client().get(page + "/info.json").status_code, 302)      # only for admins
 
+    def test_rivalry_matches_and_the_team_of_the_day(self):
+        from services import rivals
+        self.turn_on()
+        page = self.client.get(self.url).get_data(as_text=True)
+        self.assertIn("before the first match", page)
+        self.assertIn("No two teams of this tournament have met", self.post("rivals_find"))
+        a, b, c, d = (t if isinstance(t, int) else t.id for t in list(self.teams.values())[:4])
+        self.assertIn("1 rivalry, 1 unplayed matches", self.post("rivals_add", a=a, b=b))
+        self.assertIn("rivals already", self.post("rivals_add", a=b, b=a))
+        self.assertIn("two different", self.post("rivals_add", a=a, b=""))
+        self.assertIn("They have never met", self.post("rivals_add", a=c, b=d))
+        hot = [f for f in self.md.fixtures(self.session, self.tour) if f.rivalry]
+        self.assertEqual({frozenset((f.team1_id, f.team2_id)) for f in hot}, {frozenset((a, b)), frozenset((c, d))})
+        self.post("rivals_drop", a=b, b=a)
+        self.assertEqual([(p["a"], p["b"]) for p in rivals.saved(self.tour)], [(c, d)])
+        self.assertIn("No rivalry matches now", self.post("rivals_off"))
+        self.assertFalse([f for f in self.md.fixtures(self.session, self.tour) if f.rivalry])
+        self.assertEqual(self.client.get(f"{self.url}/1/best.png").status_code, 404)
+        self.assertIn("Too few players", self.post("post", day_no=1, kind="best"))
+
     def test_the_channel_for_the_pictures(self):
         self.tour.announce_chat_id = None
         self.session.commit()

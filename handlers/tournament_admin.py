@@ -1303,7 +1303,7 @@ async def _news_channel(update, context, place, args):
             await context.bot.send_message(chat.id, news_place.hello(tour.name), parse_mode="HTML")
         except TelegramError as exc:
             raise news_place.refused(to, exc.message) from exc
-        news_place.use(session, tour, dict(id=chat.id, title=chat.title or str(to), type=chat.type))
+        news_place.use(session, tour, dict(id=chat.id, title=chat.title or str(to), type=chat.type, username=getattr(chat, "username", None)))
         session.commit()
         await _reply(update, f"📣 The pictures and news of <b>{html.escape(tour.name)}</b> go to <b>{html.escape(chat.title or str(to))}</b> now.")
     except ValueError as exc:

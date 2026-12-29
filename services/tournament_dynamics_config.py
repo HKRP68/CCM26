@@ -73,7 +73,7 @@ DEFAULTS = {
         # Rating points a full home crowd is worth to the home team, and what a
         # team talk moves between batting and bowling. Nothing on "light".
         "crowd_max": 0.0,
-        "crowd_full_at": 40000,
+        "crowd_full_at": 120000,
         "talk": 0.0,
         # How much of ``services.club_coaches.POWER`` a club's coaches are worth.
         "coaches": 0.5,
@@ -215,14 +215,17 @@ DEFAULTS = {
     # ── Fans (Section 10) ────────────────────────────────────────────────────
     # Model: each eligible fixture contributes signed "fan points"; the fan TOTAL
     # is a diminishing transform of the cumulative points
-    # (fans = base + taper_ref * (1 − e^(−cum/points_scale))). This keeps growth
+    # (fans = base + taper_ref * (1 − e^(−cum/points_scale)), counted from the
+    # start of each season). This keeps growth
     # realistic with built-in diminishing returns, allows decline after a poor
     # run, prevents runaway totals, and — crucially — stays a PURE FOLD so a
     # replay/correction re-derives everything (streak & decay are computed in the
     # fold, never farmed by duplicate processing).
     "fans": {
-        "base": 1000,
-        "min": 50,
+        # Every team begins every season with ``base`` fans. A losing run costs
+        # some of them, each loss a little less, and never leaves under ``min``.
+        "base": 40000,
+        "min": 20000,
         # Saturation target and how fast the curve approaches it (in points).
         "taper_ref": 150000.0,
         "points_scale": 800.0,
@@ -232,6 +235,8 @@ DEFAULTS = {
         # Winning-run reinforcement (per extra match), capped.
         "streak_bonus_pts": 6.0, "streak_cap": 24.0,
         "upset_pts": 15.0,
+        # Beating a rival (services.rivals): on top of ``win``.
+        "rivalry_pts": 25.0,
         # Tournament-stage bonuses.
         "playoff_pts": 30.0, "final_pts": 60.0, "title_pts": 150.0,
         # Extra decline only once a poor run reaches this many losses.

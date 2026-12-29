@@ -7,6 +7,7 @@ private messages in ``owner_news``. No Telegram ids leave this module except
 through ``people``, which is for sending only.
 """
 from html import escape
+import json
 
 from services.stats_hub import book as B
 
@@ -79,8 +80,20 @@ def room(session, tour, team, cfg=None, *, full=True):
         return out
     review = session.query(Review).filter_by(tournament_team_id=team.id).order_by(Review.id.desc()).first()
     out["path"] = path(session, team, cfg)[-LAST:]
-    out["review"] = dict(score=review.score, text=review.summary_text) if review is not None and review.evidence_available and review.score is not None else None
+    out["review"] = _review(review) if review is not None and review.evidence_available and review.score is not None else None
     return out
+
+
+def _review(row):
+    """The last review for the screen: what it says, then up to three lines of each kind."""
+    def lines(raw):
+        try:
+            return [dict(title=str(r.get("title") or ""), detail=str(r.get("detail") or "")) for r in json.loads(raw or "[]") if r.get("key")]
+        except (TypeError, ValueError, AttributeError):
+            return []
+    best, improve = lines(row.best_json), lines(row.improve_json)
+    text = row.summary_text or ""       # with the lines under it, only its first words are needed
+    return dict(score=row.score, text=text.split(":")[0] + "." if best or improve else text, best=best, improve=improve)
 
 
 def rooms(session, tour, teams):

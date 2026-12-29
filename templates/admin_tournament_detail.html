@@ -1242,7 +1242,7 @@
 <section class="studio-panel" data-studio-panel id="broadcast">
 <section class="section-card">
   <h2>📣 Match results and ceremony channels</h2>
-  <p>Each result is a scorecard photo with its text as the caption. Super Over scorecards are included in the same media group. Ceremony awards are shared here too.</p>
+  <p>Each result is a scorecard photo with its text as the caption. Super Over scorecards are included in the same media group. Ceremony awards are shared here too.{% if t.news_chat_id %} The news channel ({{ t.news_chat_id }}) gets every result already, so it need not be in this list.{% endif %}</p>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save_tournament_channels">
     <label>Channel usernames or IDs (one per line)</label>
     <textarea name="channels" rows="4" placeholder="@mychannel&#10;-1001234567890">{{ tour_channels|join('
