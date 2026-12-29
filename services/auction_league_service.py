@@ -2030,17 +2030,14 @@ def build_league_fixtures(state):
 
     Every fixture is played at the hosts' ground on a pitch drawn at random.
     """
+    from services import home_order
     from services.league_schedule_service import round_robin_rounds
     rng = rng_for(state, "fixtures")
     rounds = round_robin_rounds(list(state["team_order"]))
     rng.shuffle(rounds)
     fixtures = []
-    home_count = {n: 0 for n in state["team_order"]}
-    for rnd in rounds:
+    for rnd in home_order.spread(rounds):
         for a, b in rnd:
-            if home_count[a] > home_count[b]:
-                a, b = b, a
-            home_count[a] += 1
             venue, pitch = _fixture_conditions(state, rng, a)
             fixtures.append({"no": len(fixtures) + 1, "stage": STAGE_LEAGUE,
                              "home": a, "away": b, "status": "pending",

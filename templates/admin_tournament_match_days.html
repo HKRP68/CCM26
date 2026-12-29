@@ -57,6 +57,28 @@
   </section>
   {% endif %}
   {% endset %}
+  {# First on the page while something is wrong with it. #}
+  {% set home_away %}
+  {% if homes %}
+  <section class="section-card" id="home-away">
+    <h2 class="section-title">Home and away</h2>
+    {% if homes.turn and homes.longest > homes.after %}<p>{{ name(homes.worst, '') }} play {{ homes.longest }} {{ 'home' if homes.worst_home else 'away' }} matches in a row. The button makes every team take turns, never more than {{ homes.after }} in a row. The matches and their days stay the same.</p>
+    {% elif homes.turn %}<p>The button makes the turns between home and away more regular. The matches and their days stay the same.</p>
+    {% else %}<p>Every team takes turns between home and away, as far as the matches allow. Most in a row: {{ homes.longest }}.</p>{% endif %}
+    {% if homes.turn %}
+    {{ start_form('balance_homes', 'Change the home side of ' ~ homes.turn ~ ' unplayed matches?' ~ (' ' ~ homes.chosen ~ ' of them have a pitch their owner picked. That choice is cleared.' if homes.chosen else ' Played matches stay.')) }}<button class="action-btn accent-btn" type="submit">Take turns: change {{ homes.turn }} matches</button></form>
+    {% endif %}
+    <p class="md-small">🏠 home, ✈️ away. {{ 'One box is one day.' if homes.by_day else 'In playing order.' }}</p>
+    <ul class="ha-list">
+      {% for team in teams.values()|sort(attribute='name') if team.id in homes.teams %}{% set games = homes.teams[team.id] %}
+      <li><strong>{{ team.name }}</strong> <small>{{ games|map(attribute=1)|select|list|length }} home, {{ games|map(attribute=1)|reject|list|length }} away</small>
+        <div class="ha-row">{% for when, group in games|groupby(0) %}<span title="{{ 'Day' if homes.by_day else 'Round' }} {{ when }}">{% for _, at in group %}<i class="{{ 'ha-home' if at else 'ha-away' }}">{{ '🏠' if at else '✈️' }}</i>{% endfor %}</span>{% endfor %}</div></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% endset %}
+  {{ home_away if homes and homes.turn and homes.longest > 2 }}
   {{ warmups if warm and not warm.begun }}
 
   {% if on and t.status != 'active' %}
@@ -156,13 +178,7 @@
 
   {{ warmups if warm and warm.begun }}
 
-  {% if can_balance and homes and has_fixtures %}
-  <section class="section-card">
-    <h2 class="section-title">Home matches</h2>
-    <p class="md-homes">{% for tid, count in homes.items() %}<span>{{ teams[tid].name }} <strong>{{ count }}</strong></span>{% endfor %}</p>
-    {{ start_form('balance_homes', 'Share the home side of every unplayed league match evenly? Pitches that belong to the home team change with it.') }}<button class="action-btn" type="submit">Balance home matches</button></form>
-  </section>
-  {% endif %}
+  {{ home_away if not (homes and homes.turn and homes.longest > 2) }}
 </div>
 </div></div>
 {% endblock %}

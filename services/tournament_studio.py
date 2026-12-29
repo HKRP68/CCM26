@@ -293,6 +293,9 @@ def fixture_plan(config, ids):
         else:
             directions = _balanced_orientation(ids, [pair for pairs in rounds for pair in pairs])
             rounds = [[directions[frozenset(pair)] for pair in pairs] for pairs in rounds]
+    if fmt != "manual":
+        from services import home_order
+        rounds = home_order.spread(rounds)
     if not rounds or any(not pairs for pairs in rounds):
         raise ValueError("The stage must contain fixtures in every scheduled round.")
     for rno, pairs in enumerate(rounds, 1):

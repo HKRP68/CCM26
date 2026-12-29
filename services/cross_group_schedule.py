@@ -25,54 +25,6 @@ def seeded_groups(team_ids):
     return groups
 
 
-def _streaks(values):
-    runs = []
-    previous = None
-    for value in values:
-        if value == previous:
-            runs[-1] += 1
-        else:
-            runs.append(1)
-            previous = value
-    return runs
-
-
-def _improve_home_runs(rounds, ids):
-    """Deterministic local improvements; flip both legs to preserve home totals."""
-    homes = {t: [] for t in ids}
-    meetings = {}
-    for rno, pairs in enumerate(rounds):
-        for pno, (a, b) in enumerate(pairs):
-            homes[a].append(1)
-            homes[b].append(0)
-            meetings.setdefault(frozenset((a, b)), []).append((rno, pno))
-
-    def cost(team):
-        return sum(length ** 3 for length in _streaks(homes[team]))
-
-    def flip(locations):
-        for rno, pno in locations:
-            a, b = rounds[rno][pno]
-            rounds[rno][pno] = b, a
-            homes[a][rno] = 1 - homes[a][rno]
-            homes[b][rno] = 1 - homes[b][rno]
-
-    for _ in range(4):  # bounded optimisation; the valid construction needs no search
-        changed = False
-        for pair, locations in meetings.items():
-            if len(locations) != 2:
-                continue
-            before = sum(cost(t) for t in pair)
-            flip(locations)
-            if sum(cost(t) for t in pair) < before:
-                changed = True
-            else:
-                flip(locations)
-        if not changed:
-            break
-    return homes
-
-
 def validate_group_schedule(group_a, group_b, rounds):
     """Validate the full schedule and the group-specific fairness guarantees."""
     a, b = list(group_a), list(group_b)
@@ -102,6 +54,7 @@ def validate_group_schedule(group_a, group_b, rounds):
 
 def build_schedule(group_a, group_b):
     """Build an optimal-round, balanced-home schedule from two saved groups."""
+    from services import home_order
     from services.league_schedule_service import round_robin_rounds
 
     a, b = list(group_a), list(group_b)
@@ -140,14 +93,15 @@ def build_schedule(group_a, group_b):
     cross.sort(key=lambda pairs: max(original[frozenset(pair)][0] for pair in pairs))
     second = [[tuple(reversed(original[frozenset(pair)][1:])) for pair in pairs] for pairs in cross]
     all_rounds = first + second
-    homes = _improve_home_runs(all_rounds, ids)
+    all_rounds = home_order.spread(all_rounds)
+    homes = {t: [side == t for pairs in all_rounds for side, other in pairs if t in (side, other)] for t in ids}
     rounds = [{"round_no": i + 1, "phase": 1 if i < len(first) else 2,
                "pairs": pairs, "byes": []} for i, pairs in enumerate(all_rounds)]
     validate_group_schedule(a, b, rounds)
     games = 3 * m - 1
     team_rows = [{"team_id": t, "matches": games, "repeats": m, "byes": 0,
                   "home": sum(homes[t]), "away": games - sum(homes[t]),
-                  "longest_streak": max(_streaks(homes[t]))} for t in ids]
+                  "longest_streak": home_order.longest(homes[t])} for t in ids]
     gaps = {}
     for rnd in rounds:
         for pair in rnd["pairs"]:

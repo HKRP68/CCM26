@@ -20284,7 +20284,7 @@ def _match_day_action(db, t, action):
         return "Match days saved." if was else "Match days are on. The calendar is ready."
     if action == "balance_homes":
         changed = league_schedule_service.balance_homes(db, t.id)
-        return f"Home sides changed in {changed} matches." if changed else "Home matches are already as even as the unplayed matches allow."
+        return f"Every team takes turns between home and away now. {changed} matches changed sides." if changed else "Home and away are already shared as evenly as the unplayed matches allow."
     if not match_days.enabled(t):
         raise ValueError("Match days are off.")
     if action == "off":
@@ -20340,7 +20340,7 @@ def admin_tournament_info(tournament_id):
 @login_required
 def admin_tournament_match_days(tournament_id):
     """The tournament's calendar: which rounds are played on which day."""
-    from services import match_days
+    from services import league_schedule_service, match_days
     db = get_session()
     try:
         t = _get_tournament_or_404(db, tournament_id)
@@ -20370,11 +20370,9 @@ def admin_tournament_match_days(tournament_id):
         today = match_days.current(rows, now)
         fixtures = match_days.fixtures(db, t)
         teams = {tt.id: tt for tt in db.query(TournamentTeam).filter_by(tournament_id=t.id)}
-        by_day, homes = {}, {tid: 0 for tid in teams}
+        by_day = {}
         for fx in fixtures:
             by_day.setdefault(fx.match_day, []).append(fx)
-            if fx.home_team_id in homes and not match_days._is_playoff(fx):
-                homes[fx.home_team_id] += 1
         calendar = []
         for d in rows:
             matches = by_day.get(d.day_no, [])
@@ -20392,8 +20390,8 @@ def admin_tournament_match_days(tournament_id):
                 start += match_days.DAY
         return render_template(
             "admin_tournament_match_days.html", t=t, on=on, calendar=calendar, today=today,
-            running=today is not None, start=start, upcoming=upcoming, teams=teams, homes=homes,
-            can_balance=not any(f.tournament_stage_id for f in fixtures),
+            running=today is not None, start=start, upcoming=upcoming, teams=teams,
+            homes=league_schedule_service.home_plan(db, t.id, now),
             has_fixtures=any(f.status == "scheduled" for f in fixtures),
             unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
             open_days=[d for d in rows if d.closes_at > now],
