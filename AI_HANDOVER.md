@@ -18,9 +18,9 @@ The user asked: when Day 1 ends, open Day 2 immediately; the deadlines stay the 
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_match_days` 45 (6 new in `EarlyTests`), `test_match_days_website` 14, `test_match_ready` 23, and every schedule, strict, watch, today, warm-up, rivals, home ground, season and Stats HQ club file pass but for the old ones above. Two older tests that expect waiting now switch the setting off.
 
-**Pending**: on the development branch only. The owner has to approve a pull request.
+**Pending**: pull request #731 is merged into `main`; the deploy (main bot and website) is the owner's, before Day 1 starts (1 Jan 2027, 00:00 IST).
 
-**Next step**: open a pull request to `main` once the owner says so; it should be deployed before Day 1 ends (2 Jan 2027, 00:00 IST).
+**Next step**: nothing is open. If wanted, one of the offered extras: emergency signing, booking a match time, "remind teams that are not ready".
 
 ## 29 Dec 2026 (6): players compared on what they do, and the missing records
 
