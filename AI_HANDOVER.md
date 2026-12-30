@@ -21,7 +21,9 @@ confirmed that CREX's permission covers the bot, website and channel, and adding
 
 **No database change**: numbers are in `challenge_teams.broadcast_branding_json` under `shirts`.
 
-**Known bugs**: none new; the wide test run is under way.
+**Known bugs**: none new. Old failures in this run: `test_card_identity` 1, `test_league_seasons_command` 4, `test_match_summary_delivery` 4, `test_stats_fairness` 1, `test_tournament_injuries` 1, `test_tournament_summary_card` 2, `test_tournament_studio` 2, and `test_player_gender` 2 (checked in a clean copy of `origin/main`: the same two fail there).
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_player_jerseys` 17 (new, runs the number screen in Node too); 184 files in all, only the old failures above. The real ZIP was tried on a local copy of the 15 squads: 299 of 299 saved in a second, every kind of card and page looked at.
 
 **Pending**: a pull request, when the user asks for one; then the owner deploys (main bot and website, then Stats HQ) and uploads the ZIP.
 
