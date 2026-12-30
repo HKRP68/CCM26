@@ -146,11 +146,13 @@ class LockTests(Base):
         self.assertIn("Day 2", self.lss.round_lock_message(
             self.session, self.tour.id, later.team1_id, later.team2_id))
 
-    def test_finishing_a_day_early_does_not_open_the_next(self):
-        self.turn_on()
+    def test_finishing_a_day_early_does_not_open_the_next_when_that_is_off(self):
+        self.turn_on(early=False)
         self.go_to(1)
         self.play(1)
+        self.tick(1)
         self.assertFalse(self.lss.fixture_in_open_round(self.session, self.day(2)[0]))
+        self.assertNotIn("earlier", self.lss.round_lock_message(self.session, self.tour.id, self.day(2)[0].team1_id, self.day(2)[0].team2_id) or "")
         self.md.open_next(self.session, self.tour)
         self.assertTrue(self.lss.fixture_in_open_round(self.session, self.day(2)[0]))
 
@@ -247,7 +249,7 @@ class PlayoffTests(Base):
             self.play(no)
 
     def test_playoffs_get_one_day_each_and_wait_for_it(self):
-        self.finish()
+        self.finish(early=False)
         self.assertTrue(self.tour.knockout_generated)
         self.tick()
         rows = self.md.days(self.session, self.tour)
@@ -332,7 +334,7 @@ class WatchTests(Base):
         self.assertFalse([p for p in self.tick(49) if p.kind == "match_day_overdue"])
 
     def test_the_complete_card_comes_when_the_last_match_ends(self):
-        self.turn_on()
+        self.turn_on(early=False)
         self.go_to(1, hours=0)
         self.tick(1)
         self.play(1)
@@ -396,6 +398,111 @@ class ChangedCalendarTests(Base):
         self.assertEqual((self.lss.release_mode(self.tour), self.md.days(self.session, self.tour)), ("phased", []))
         first = next(f for f in self.md.fixtures(self.session, self.tour) if f.round_no == 1)
         self.assertTrue(self.lss.fixture_in_open_round(self.session, first))
+
+
+class EarlyTests(Base):
+    """The next day opens when everything so far is played, and no deadline moves."""
+
+    def ends(self):
+        return [d.closes_at for d in self.md.days(self.session, self.tour)]
+
+    def opened(self, no, hours=0):
+        return self.md.days(self.session, self.tour)[no - 1].opens_at <= self.now + timedelta(hours=hours)
+
+    def start_day_one(self, **kw):
+        self.turn_on(**kw)
+        self.go_to(1, hours=0)
+        self.tick(.1)
+
+    def test_the_next_day_opens_and_every_deadline_stays(self):
+        self.start_day_one()
+        later = self.day(2)[0]
+        self.assertIn("or earlier if every match before that day is played", self.lss.round_lock_message(self.session, self.tour.id, later.team1_id, later.team2_id))
+        ends = self.ends()
+        for fx in self.day(1)[1:]:
+            self.ts.simulate_fixture(self.session, fx.id, "1")
+        self.assertEqual(self.tick(5), [])
+        self.assertFalse(self.opened(2, 5))       # one match is left
+        self.play(1)
+        posts = self.tick(6)
+        texts = [p.text for p in posts]
+        self.assertIn("Day 1 complete", texts[0])
+        self.assertIn("Day 2 is open", texts[-1])
+        self.assertIn("Its deadline has not changed", texts[-1])
+        self.assertIn(self.md.format_ist(ends[1]), texts[-1])
+        self.assertEqual(ends, self.ends())
+        self.assertEqual({f.opens_at for f in self.day(2)}, {self.now + timedelta(hours=6)})
+        self.assertFalse(self.opened(3, 6))
+        self.assertEqual(self.tour.round_deadline_at, ends[1])
+        self.assertEqual(self.tick(7), [])
+        self.assertEqual(self.tick(24.5), [])     # its planned time passes without a second post
+
+    def test_day_after_day_can_be_ahead(self):
+        self.start_day_one()
+        ends = self.ends()
+        for no in (1, 2, 3):
+            self.play(no)
+            self.tick()
+            self.assertTrue(self.opened(no + 1))
+        self.play(4)
+        posts = self.tick()
+        self.assertIn("Day 4 complete", posts[0].text)
+        self.assertEqual(ends, self.ends()[:4])
+        # The first playoff follows at once too; the next one waits for it.
+        self.assertIn("Day 5 is open", posts[-1].text)
+        self.assertEqual([ends[-1] + timedelta(days=n) for n in (1, 2, 3)], self.ends()[4:])
+        self.assertFalse(self.opened(6))
+        self.play(5)
+        self.tick()
+        self.assertTrue(self.opened(6))
+        self.assertFalse(self.opened(7))
+
+    def test_a_match_left_from_an_earlier_day_holds_the_next_back(self):
+        self.start_day_one()
+        left = self.day(1)[0]
+        for fx in self.day(1)[1:]:
+            self.ts.simulate_fixture(self.session, fx.id, "1")
+        self.go_to(2, hours=0)
+        self.play(2)
+        self.tick(1)
+        self.assertFalse(self.opened(3, 1))
+        self.ts.simulate_fixture(self.session, left.id, "1")
+        self.tick(2)
+        self.assertTrue(self.opened(3, 2))
+
+    def test_a_rest_day_is_kept(self):
+        self.start_day_one(rest_every=1)
+        self.play(1)
+        self.tick(1)
+        self.assertFalse(self.opened(2, 1))
+        self.go_to(2, hours=0)
+        self.tick(1)
+        self.assertFalse(self.opened(3, 1))
+
+    def test_a_running_calendar_can_be_planned_again_after_it(self):
+        self.start_day_one()
+        self.play(1)
+        self.tick(1)
+        now = self.now + timedelta(hours=2)
+        ends = self.ends()
+        self.md.configure(self.session, self.tour, ends[1], rounds_per_day=1, now=now)
+        rows = self.md.days(self.session, self.tour)
+        self.assertEqual((rows[1].closes_at, rows[2].opens_at, len(self.day(2)), len(self.day(3))), (ends[1], ends[1], 8, 4))
+
+    def test_the_early_day_has_its_own_duty_until_its_own_deadline(self):
+        from models import TournamentStrictDay as Duty
+        from services import tournament_strict_days as daily
+        self.tour.strict_daily_enabled = self.tour.is_active = True
+        self.start_day_one(carry_days=0)
+        ends = self.ends()
+        duties = lambda: {r.day_key: r.deadline_at for r in self.session.query(Duty).filter_by(tournament_id=self.tour.id)}
+        self.assertEqual(list(duties().values()), [ends[0]])
+        self.play(1)
+        self.tick()
+        self.assertEqual(sorted(duties().values()), ends[:2])
+        row = self.session.query(Duty).filter_by(tournament_id=self.tour.id, deadline_at=ends[1]).first()
+        self.assertEqual((row.target, row.status), (2, "pending"))
+        self.assertEqual(daily.window_for(self.session, self.tour, self.now + timedelta(hours=30))[0], row.day_key)
 
 
 class StrictTests(Base):

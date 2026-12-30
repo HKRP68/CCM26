@@ -229,6 +229,8 @@ def times(day):
         first = _clock(first).replace(hour=QUIET_UNTIL, minute=0, second=0, microsecond=0) - IST_OFFSET
         if first > day.closes_at - LAST_CALL:
             first = day.opens_at
+    elif _clock(first).hour >= QUIET_FROM:      # a day that opened early, late in the evening
+        first = (_clock(first) + timedelta(days=1)).replace(hour=QUIET_UNTIL, minute=0, second=0, microsecond=0) - IST_OFFSET
     last = _clock(day.closes_at - LAST_CALL)
     if last.hour < QUIET_UNTIL:
         last -= timedelta(days=1)

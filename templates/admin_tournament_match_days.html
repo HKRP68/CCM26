@@ -162,10 +162,12 @@
         {% endif %}
         <div><label for="md-cards">Daily pictures</label>
           <select id="md-cards" name="cards"><option value="on" {{ 'selected' if t.match_day_cards }}>On</option><option value="off" {{ 'selected' if not t.match_day_cards }}>Off</option></select></div>
+        <div><label for="md-early">Open the next day early</label>
+          <select id="md-early" name="early"><option value="on" {{ 'selected' if t.match_day_early }}>Yes, when all matches are played</option><option value="off" {{ 'selected' if not t.match_day_early }}>No, only at its time</option></select></div>
         <button class="action-btn accent-btn" type="submit">{{ 'Save and plan again' if on else 'Turn on match days' }}</button>
       </div>
     </form>
-    <p class="md-small">Each day lasts until the next one opens. A match nobody played can be played for the extra days you allow. After that you decide it: the bot never simulates it by itself.</p>
+    <p class="md-small">When every match so far is played, the next day opens within two minutes. Its deadline stays the same. If a match is still open, the next day opens at its time. Rest days are kept. A match nobody played can be played for the extra days you allow. After that you decide it: the bot never simulates it by itself.</p>
     {% endif %}
   </section>
 
@@ -186,7 +188,7 @@
     <details class="md-day md-{{ c.state }}" {{ 'open' if c.state == 'today' or (not running and loop.first) }}>
       <summary><strong>Day {{ c.day.day_no }}</strong>
         <span>{{ 'Catch-up day' if c.day.kind == 'rest' else c.rounds or 'No matches' }}</span>
-        <span class="md-when">{{ c.day.opens_at|ist_short }} to {{ c.day.closes_at|ist_short }}</span>
+        <span class="md-when">{{ c.day.opens_at|ist_short }} to {{ c.day.closes_at|ist_short }}{{ ', opened early' if c.day.planned_at }}</span>
         {% if c.matches %}<span class="status-badge {{ 'completed' if c.played == c.matches|length else 'live' if c.state == 'today' else 'scheduled' }}">{{ c.played }}/{{ c.matches|length }} played</span>{% endif %}
       </summary>
       {% if c.matches %}

@@ -4,8 +4,9 @@ Rounds stay what they were, the fair order of who meets whom. Days say when
 those rounds are played: with two rounds a day every team has two matches a
 day, against two different opponents.
 
-* A day opens at its time and lasts until the next one opens. Nothing of a
-  later day can be played early; nothing of an earlier day ever locks again.
+* A day opens at its time, or as soon as every match up to the day before is
+  played (``open_early``). Opening early moves no deadline: each day still ends
+  when the calendar says. Nothing of an earlier day ever locks again.
 * A match left unplayed is carried over for ``match_carry_days`` days. After
   that the admins are told. They decide it; nothing is simulated by itself.
 * An optional rest day after every few playing days opens no new matches.
@@ -31,6 +32,7 @@ DAY = timedelta(hours=24)
 REMIND_BEFORE = timedelta(hours=4)
 # A day that ended long ago (the bot was off, or paused) gets no late card.
 STALE = timedelta(hours=12)
+DONE = ("completed", "cancelled")
 LIMITS = {"rounds_per_day": (1, 10), "rest_every": (0, 30), "carry_days": (0, 7), "playoffs_per_day": (1, 8)}
 
 
@@ -127,7 +129,7 @@ def sync(session, tour, now=None, *, start=None):
         start = start or rows[0].opens_at
         used = {no for no, in session.query(TournamentMatch.match_day).filter(
             TournamentMatch.tournament_id == tour.id, TournamentMatch.match_day.isnot(None)).distinct()}
-        while rows and rows[-1].opens_at > now and rows[-1].day_no not in used:
+        while rows and (rows[-1].planned_at or rows[-1].opens_at) > now and rows[-1].day_no not in used:
             session.delete(rows.pop())
         session.flush()
 
@@ -187,7 +189,7 @@ def _number(name, value):
 
 
 def configure(session, tour, start, *, rounds_per_day=2, rest_every=0, carry_days=1,
-              playoffs_per_day=1, cards=True, now=None):
+              playoffs_per_day=1, cards=True, early=True, now=None):
     """Turn match days on, or save new settings. Caller commits.
 
     Before the first day the whole calendar is built from ``start``. Once it is
@@ -199,7 +201,7 @@ def configure(session, tour, start, *, rounds_per_day=2, rest_every=0, carry_day
                   match_rest_every=_number("rest_every", rest_every),
                   match_carry_days=_number("carry_days", carry_days),
                   match_playoffs_per_day=_number("playoffs_per_day", playoffs_per_day),
-                  match_day_cards=bool(cards))
+                  match_day_cards=bool(cards), match_day_early=bool(early))
     session.query(Tournament).filter_by(id=tour.id).with_for_update().one()
     rows = days(session, tour) if enabled(tour) else []
     running = current(rows, now)
@@ -372,6 +374,35 @@ def open_next(session, tour, now=None):
     return row
 
 
+def open_early(session, tour, rows, now):
+    """Open the next day because everything so far is played. True when it did.
+
+    No end moves, also not that of the day just finished. A rest day is never
+    cut short or skipped, a match still open from an earlier day holds the next
+    one back until its time, and a playoff waits until its teams are known.
+    """
+    day = current(rows, now)
+    after = next((d for d in rows if d.opens_at > now), None)
+    if not tour.match_day_early or day is None or after is None or "rest" in (day.kind, after.kind):
+        return False
+    far = fixtures(session, tour, TournamentMatch.match_day <= after.day_no)
+    coming = [f for f in far if f.match_day == after.day_no]
+    if (not any(f.match_day == day.day_no for f in far)
+            or any(f.status not in DONE for f in far if f.match_day <= day.day_no)
+            or not coming or any(f.status == "scheduled" and not (f.team1_id and f.team2_id) for f in coming)):
+        return False
+    after.planned_at, after.opens_at = after.planned_at or after.opens_at, now
+    _restamp(session, tour, rows, now)
+    return True
+
+
+def opens_words(session, tour, fx):
+    """When a locked match can be played."""
+    text = f"It opens {format_ist(fx.opens_at)}"
+    row = session.get(Day, (tour.id, fx.match_day)) if tour.match_day_early and fx.match_day else None
+    return text + (", or earlier if every match before that day is played." if row and row.day_no > 1 and row.kind != "rest" else ".")
+
+
 def move(session, tour, fixture_id, day_no, now=None):
     """Put an unplayed match on another day. Caller commits."""
     now = now or datetime.utcnow()
@@ -440,8 +471,9 @@ def _clock(session, tour, now):
 
 def _window(rows, tour, now):
     """``(key, start, end)`` of the open day. After the last one, the days its
-    matches are carried over for. The key is the IST opening date: a day opened
-    early on another's date adds no second duty."""
+    matches are carried over for. The key is the IST opening date: a day an admin
+    opened early on another's date adds no second duty. One that opened early by
+    itself keeps the date it was planned for, and so its own duty."""
     day = current(rows, now)
     if day is None:
         return None
@@ -451,7 +483,8 @@ def _window(rows, tour, now):
         if extra < int(tour.match_carry_days or 0):
             start = end + extra * DAY
             end = start + DAY
-    return (start + IST_OFFSET).date().isoformat(), start, end
+    named = day.planned_at if day.planned_at and start == day.opens_at else start
+    return (named + IST_OFFSET).date().isoformat(), start, end
 
 
 def strict_window(session, tour, now):
@@ -513,7 +546,9 @@ def opening_post(session, tour, day, now, *, picture=True):
     state = "is open" if day.opens_at <= now else f"opens {format_ist(day.opens_at)}"
     text = (f"📅 <b>Day {day.day_no} {state}</b> · {escape(tour.name)}\n"
             f"{_rounds_text(today)} · {len(today)} match{'es' if len(today) != 1 else ''}\n"
-            f"⏳ Until {format_ist(day.closes_at)}\n{_fixtures_cmd(tour)}")
+            f"⏳ Until {format_ist(day.closes_at)}\n"
+            + (f"⏩ Day {day.day_no - 1} is finished, so this day opened early. Its deadline has not changed.\n" if day.planned_at else "")
+            + _fixtures_cmd(tour))
     png = _picture(session, tour, day, "open") if picture else None
     if png is None:
         teams = _names(session, tour)
@@ -603,6 +638,7 @@ def tick(session, tour, now):
     sync(session, tour, now)
     rows = days(session, tour)
     _extra(session, tour, "rivalries", lambda: rivals.tend(session, tour) and None)       # before Day 1 opens, so its pictures know
+    open_early(session, tour, rows, now)
     _clock(session, tour, now)
     day = current(rows, now)
     if day is None:

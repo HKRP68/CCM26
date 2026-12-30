@@ -1615,7 +1615,7 @@ def round_lock_message(session, tournament_id, team1_id, team2_id):
     mode = release_mode(session.get(Tournament, int(tournament_id)))
     if mode == MATCHDAY and fx.opens_at:
         from services import match_days
-        return f"That match is on {match_days.label(fx)}. It opens {format_ist(fx.opens_at)}."
+        return f"That match is on {match_days.label(fx)}. {match_days.opens_words(session, session.get(Tournament, int(tournament_id)), fx)}"
     action = {"batch": "Finish the whole batch to open the next one.",
               "phased": "Finish the whole batch to open the next one.",
               "manual": "Wait for the admin to open the next batch.",

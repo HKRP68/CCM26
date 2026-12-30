@@ -1,3 +1,27 @@
+## 30 Dec 2026: the next day opens as soon as the day before is finished
+
+The user asked: when Day 1 ends, open Day 2 immediately; the deadlines stay the same.
+
+**Completed**
+- `match_days.open_early`, called by the watch (every two minutes): when every match up to the open day is completed, the next day opens. No `closes_at` moves, also not that of the finished day. Only the new day's `opens_at` changes; its old value is kept in `planned_at`.
+- It waits when: a match of the open day or an earlier one is unplayed or live; the next day (or this one) is a rest day; a playoff of the next day has no known teams yet. Then the day opens at its normal time. The first playoff day follows the last league day by the same rule.
+- Strict mode: the day's duty is named after its planned date (`_window`), so a day that opened early on another's date still has its own duty and its own deadline. The manual *Open Day N now* button is unchanged (no second duty).
+- The channel gets the results card, Team of the Day and then the new day's card with "Day 1 is finished, so this day opened early. Its deadline has not changed." The lock message says "or earlier if every match before that day is played". Match Ready messages of a day that opens after 23:00 IST wait until 08:00.
+- Setting on the website: Match days > "Open the next day early" (on by default, also for a tournament that already has a calendar).
+
+**Modified files**
+- `models.py`, `database.py`: `tournaments.match_day_early` (default true), `tournament_match_days.planned_at`; tried on a copy of an older database. `services/league_season_service.py`: the setting is copied to a new season.
+- `services/match_days.py`; `services/match_ready.py` (`times`); `services/tournament_service.py` and `services/league_schedule_service.py` (lock message); `admin.py`, `templates/admin_tournament_match_days.html`; `docs/match-days.md`.
+- `match_days.sync`: a playoff day that opened early and lost its matches (bracket made again) is used again, so the calendar does not grow.
+
+**Known bugs**: none new. Old failures, recorded in earlier entries: `test_league_seasons_command` 4, `test_tournament_studio` 2, `test_tournament_summary_card` 2, `test_tournament_injuries` 1.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_match_days` 45 (6 new in `EarlyTests`), `test_match_days_website` 14, `test_match_ready` 23, and every schedule, strict, watch, today, warm-up, rivals, home ground, season and Stats HQ club file pass but for the old ones above. Two older tests that expect waiting now switch the setting off.
+
+**Pending**: on the development branch only. The owner has to approve a pull request.
+
+**Next step**: open a pull request to `main` once the owner says so; it should be deployed before Day 1 ends (2 Jan 2027, 00:00 IST).
+
 ## 29 Dec 2026 (6): players compared on what they do, and the missing records
 
 The user asked for: in head to head, two bowlers show bowling figures only, two batters batting only, all-rounders both; and the

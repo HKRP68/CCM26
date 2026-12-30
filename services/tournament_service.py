@@ -1952,8 +1952,8 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
     rnd = league_schedule_service.open_round(session, tm.tournament_id)
     if league_schedule_service.is_round_locked(tm, rnd):
         if tm.opens_at:
-            from utils.tournament_time import format_ist
-            raise ValueError(f"That match is on Day {tm.match_day}. It opens {format_ist(tm.opens_at)}.")
+            from services import match_days
+            raise ValueError(f"That match is on Day {tm.match_day}. {match_days.opens_words(session, session.get(Tournament, tm.tournament_id), tm)}")
         raise ValueError(f"That fixture is in Round {tm.round_no} — Round {rnd} "
                          "has to be finished first.")
     choice = str(outcome or "random").strip().lower()

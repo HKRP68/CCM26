@@ -1005,6 +1005,8 @@ def _migrate_add_columns():
     _try_add("tournaments", "match_carry_days", "INTEGER NOT NULL DEFAULT 1")
     _try_add("tournaments", "match_playoffs_per_day", "INTEGER NOT NULL DEFAULT 1")
     _try_add("tournaments", "match_day_cards", "BOOLEAN NOT NULL DEFAULT TRUE")
+    _try_add("tournaments", "match_day_early", "BOOLEAN NOT NULL DEFAULT TRUE")
+    _try_add("tournament_match_days", "planned_at", "TIMESTAMP")
     _try_add("tournament_matches", "match_day", "INTEGER")
     _try_add("tournament_matches", "opens_at", "TIMESTAMP")
     _try_add("tournament_strict_days", "target", "INTEGER NOT NULL DEFAULT 1")
