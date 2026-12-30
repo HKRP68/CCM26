@@ -235,7 +235,9 @@ def _all_time(session, scope, limit):
             boards.append(dict(key=key, label=label, unit=unit, needs=needs, rows=table))
     from models import Player
     seen = {row["pid"] for board in boards for row in board["rows"] if row["pid"]}
-    faces = {pid for pid, url in session.query(Player.id, Player.image_url).filter(Player.id.in_(seen)) if (url or "").strip()}
+    from services.player_art import with_face
+    faced = with_face(session)
+    faces = {pid for pid, url, name in session.query(Player.id, Player.image_url, Player.name).filter(Player.id.in_(seen)) if faced(pid, name, url)}
     for board in boards:
         for row in board["rows"]:
             row["face"] = row["pid"] in faces

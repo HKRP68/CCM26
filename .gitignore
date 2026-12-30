@@ -32,6 +32,8 @@ data/country_flags/
 data/career_steps/
 data/player_images/
 data/player_portraits/
+# Artists' work: in the database only, never in the repository.
+data/player_art/
 data/event_media/
 # User-uploaded team crests; the bytes live in stored_assets.
 data/team_logos/

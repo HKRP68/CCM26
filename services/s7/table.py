@@ -50,6 +50,11 @@ def _columns(section):
     return edges, heads, size, x
 
 
+def _credit(image, cast):
+    if getattr(cast, "credit", ""):
+        image.info["credit"] = cast.credit
+
+
 def _side(session, cast, team):
     """A team of the tournament as a drawing side."""
     from services.s7 import link
@@ -142,13 +147,14 @@ def _rows(session, image, cast, section, y):
         pair = re.split(r"\s+vs?\s+", row.name) if re.search(r"\S\s+vs?\s", row.name) else None
         sides = [cast.team(part) for part in pair] if pair else [team]
         # Only so many faces: each may have to be fetched.
-        face = graphics._portrait(session, cast.faces.get(norm(row.name))) if len(section.rows) <= 7 else None
+        face = graphics._portrait(session, cast.faces.get(norm(row.name)), team) if len(section.rows) <= 7 else None
         wide = round(high * 1.5)
         if face and team:
             side = _side(session, cast, team)
             B.bar(image, x, top, x + wide, bottom, B.coat(side, wide + 20, high, 77), slip=slip)
             from services.s7 import link
             B.place(image, link.picture(face), (x + 12, top, x + wide, bottom), foot=True, shade=False)
+            _credit(image, cast)
             x += wide
         else:
             for found in filter(None, sides):
@@ -200,9 +206,10 @@ def paint(session, board, cast):
     image = B.night(W, height, 19).copy()
     team = cast.team(board.title, board.subtitle) if len(board.title) < 60 else None
     lead = next((r for s in board.sections[:1] for r in s.rows if s.kind == "rows" and r.rank == "1"), None)
-    face = graphics._portrait(session, cast.faces.get(norm(board.title)) or cast.faces.get(norm(lead.name) if lead else ""))
-    if face and not team:
+    about = cast.faces.get(norm(board.title)) or cast.faces.get(norm(lead.name) if lead else "")
+    if about and not team:
         team = cast.team(lead.sub) if lead else None
+    face = graphics._portrait(session, about, team)
     side = _side(session, cast, team) if team else None
     # The right corner: who the board is about, else plain ice.
     span = 330 if side or face else 250
@@ -211,6 +218,7 @@ def paint(session, board, cast):
     B.bar(image, W - span - 16, 0, W - span - 8, HEAD - 14, B.PINK, slip=56)
     if face:
         B.place(image, link.picture(face), (W - span + 50, 0, W - 10, HEAD - 14), foot=True)
+        _credit(image, cast)
     elif side:
         B.crest(image, side, (W - span + 46, 8, W - 12, HEAD - 20))
     elif board.match:

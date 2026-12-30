@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ t.name }} — Players and jerseys{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>
+<style>
+.pj-tools{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin:.75rem 0}
+.pj-tools form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin:0}
+.pj-tools label{display:grid;gap:.25rem;font-size:.85rem}
+.pj-teams{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:1rem;margin-top:1rem}
+.pj-team{border:1px solid var(--border);border-radius:9px;padding:.8rem;display:grid;gap:.6rem;align-content:start}
+.pj-team h3{margin:0;font-size:1rem}
+.pj-team p{margin:0;font-size:.86rem}
+.pj-team select{max-width:100%}
+.pj-shot summary{cursor:pointer;min-height:32px}
+.pj-shot img{width:100%;height:auto;border-radius:6px;display:block;margin-top:.4rem}
+</style>{% endblock %}
+
+{% block content %}
+{% set page = url_for('admin_tournament_players', tournament_id=t.id) %}
+{% macro start_form(action, ask='', files=False) %}<form method="POST" action="{{ page }}"{% if files %} enctype="multipart/form-data"{% endif %}{% if ask %} data-ask="{{ ask }}" onsubmit="return confirm(this.dataset.ask);"{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="{{ action }}">{% endmacro %}
+{% macro shot(team_id, words) %}<details class="pj-shot" ontoggle="const i=this.querySelector('img');if(this.open&&!i.src)i.src=i.dataset.src"><summary>{{ words }}</summary><img alt="{{ words }}" data-src="{{ url_for('admin_tournament_players_picture', tournament_id=t.id, team_id=team_id) }}?{{ stamp }}"></details>{% endmacro %}
+{% set studio_page = 'players' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
+<div class="tour-page">
+  <div class="breadcrumbs">
+    <a href="{{ url_for('admin_tournaments_list') }}">Tournaments</a><span>›</span>
+    <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}">{{ t.name }}</a><span>›</span><span>Players and jerseys</span>
+  </div>
+  <div class="tournament-hero"><div class="hero-content"><div class="hero-left">
+    <div class="trophy-badge"><i class="fas fa-shirt"></i></div>
+    <div class="hero-text"><h1 class="hero-title" style="font-size:1.4rem;">Players and jerseys</h1>
+      <div class="hero-meta"><span class="meta-detail">{% if art %}{{ art.ids|length }} drawn players are saved{% else %}No artwork yet. The cards show photos and team logos.{% endif %}</span></div></div>
+  </div></div></div>
+
+  {% if not seven %}<section class="section-card"><p><strong>The jerseys belong to the CMU Season 7 graphics.</strong> Turn those on for this tournament, then its cards show the players in their jerseys.</p></section>{% endif %}
+
+  <section class="section-card" id="artwork">
+    <h2 class="section-title">Artwork</h2>
+    <p>Upload a ZIP with one picture for each player: a head with a transparent background, called p and the player's ID, like <code>p1340.webp</code>. For a new player, upload just that one picture. The bot puts the team's jersey under every head.</p>
+    <div class="pj-tools">
+      {{ start_form('upload', files=True) }}<label>ZIP or one picture<input type="file" name="art" accept=".zip,.webp,.png" required></label><button class="action-btn accent-btn" type="submit">Upload</button></form>
+      {{ start_form('credit') }}<label>Line about the artist, under every picture<input type="text" name="credit" maxlength="80" value="{{ art.credit }}" placeholder="No line"></label><button class="action-btn" type="submit">Save</button></form>
+      {% if art %}{{ start_form('remove', 'Remove all drawn players? The cards show photos and team logos again.') }}<button class="action-btn danger-btn" type="submit">Remove all artwork</button></form>{% endif %}
+    </div>
+    <p class="md-small">The pictures are kept in the bot's database only. Use only artwork you have permission for.</p>
+  </section>
+
+  {% if art and seven and teams %}
+  <section class="section-card" id="teams">
+    <h2 class="section-title">Teams</h2>
+    <p>{% if place %}Posts go to {{ place }}.{% else %}No channel is set, so nothing can be posted. <a href="{{ url_for('admin_tournament_match_days', tournament_id=t.id) }}#news-place">Choose the channel</a>.{% endif %} When an owner names a new captain, the card goes to the channel by itself.</p>
+    <div class="pj-tools">{{ start_form('post_captains', 'Post the picture of all captains to the channel?') }}<button class="action-btn accent-btn" type="submit">Post all captains</button></form></div>
+    {{ shot(0, 'See the captains') }}
+    <div class="pj-teams">
+      {% for team in teams %}
+      <article class="pj-team">
+        <h3>{{ team.name }}</h3>
+        <p>{% if team.captain %}Captain: {{ team.captain }}{% else %}No captain yet{% endif %}</p>
+        <p>{% if team.missing %}No artwork, so only a shirt is shown: {{ team.missing|join(', ') }}{% else %}All {{ team.count }} players are drawn{% endif %}</p>
+        {{ shot(team.id, 'See the squad') }}
+        {{ start_form('post_squad', 'Post the squad of ' ~ team.name ~ ' to the channel?') }}<input type="hidden" name="team" value="{{ team.id }}"><button class="action-btn" type="submit">Post squad</button></form>
+        {{ start_form('post_signing', 'Post this player as a new signing of ' ~ team.name ~ '?') }}<input type="hidden" name="team" value="{{ team.id }}">
+          <label>New signing<select name="player" required><option value="">Choose a player</option>{% for number, pid, name in team.players %}<option value="{{ pid }}">{{ number }}. {{ name }}</option>{% endfor %}</select></label>
+          <button class="action-btn" type="submit">Post signing</button></form>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div></div></div>
+{% endblock %}

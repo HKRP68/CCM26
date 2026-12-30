@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "captain", "ground", "pitches", "coaches", "coachstats", "rivals", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "evidence", "platform", "archive", "league", "club", "sheet", "captain", "shirts", "ground", "pitches", "coaches", "coachstats", "rivals", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -279,6 +279,7 @@ def create_app(token=None, health=None, bot=None):
             teams = views.my_teams(session, user)
             for row in teams:
                 row["sheet"], row["ground"] = club.sheet(session, row["t"], row["id"]), club.ground(session, row["t"], row["id"])
+                row["shirts"] = club.shirts(session, row["t"], row["id"])
                 row["coaches"], row["captain"] = club.coaches(session, row["t"], row["id"]), club.captain(session, row["t"], row["id"])
             try:
                 return dict(teams=teams, news=owner_news.wants(user) if teams else None)
@@ -364,6 +365,12 @@ def create_app(token=None, health=None, bot=None):
             board = team_captain.board(session, tour, team)
             return board and dict(board, state=club.captain(session, tour.id, team.id))
         return owned(tid, team_id, lambda session, tour, team, asked, user: team_captain.choose(session, tour, team, asked.get("captain"), only=user), show)
+
+    @app.route("/api/me/shirts/<int:tid>/<int:team_id>", methods=["GET", "POST"])
+    def my_shirts(tid, team_id):
+        """The shirt numbers of a team the viewer runs."""
+        from services import shirts
+        return owned(tid, team_id, lambda session, tour, team, asked, user: shirts.choose(session, tour, team, asked.get("player"), asked.get("number"), only=user), shirts.board)
 
     @app.route("/api/me/ground/<int:tid>/<int:team_id>", methods=["GET", "POST"])
     def my_ground(tid, team_id):
@@ -642,7 +649,7 @@ def create_app(token=None, health=None, bot=None):
 
     @app.get("/media/face/<int:player_id>")
     def face(player_id):
-        return picture(lambda s: media.face(s, player_id))
+        return picture(lambda s: media.face(s, player_id, request.args.get("t", type=int)))
 
     @app.get("/media/card/<int:player_id>")
     def card(player_id):

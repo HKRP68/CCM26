@@ -328,10 +328,12 @@ def _identities(session, rows):
     ids = {r.player_id for r in rows if r.player_id} | {v for v in linked.values() if v}
     found = {}
     if ids:
+        from services.player_art import with_face
+        faced = with_face(session)
         for p in session.query(Player).filter(Player.id.in_(ids)):
             found[p.id] = dict(pid=p.id, role=p.category, country=p.country, version=p.version,
                                ovr=p.rating, bat=p.bat_rating, bowl=p.bowl_rating,
-                               hand=p.bat_hand, style=p.bowl_style, face=bool((p.image_url or "").strip()))
+                               hand=p.bat_hand, style=p.bowl_style, face=faced(p.id, p.name, p.image_url))
     return linked, found
 
 

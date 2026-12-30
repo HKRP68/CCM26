@@ -88,8 +88,32 @@ def side(session, name, *, code=None, colour=None, logo=None, **event):
     return brand.side(name, code=code, colour=colour, logo=picture(logo))
 
 
-def portrait(session, *, name=None, player_id=None):
+def packed(art):
+    """A portrait as PNG bytes that ``picture`` opens again, with the artist's name still in it."""
+    from PIL.PngImagePlugin import PngInfo
+    said, out = PngInfo(), io.BytesIO()
+    if art.info.get("credit"):
+        said.add_itxt("credit", art.info["credit"])
+    art.save(out, "PNG", pnginfo=said)
+    return out.getvalue()
+
+
+def _trimmed(art):
+    credit = art.info.get("credit")
+    art = art.convert("RGBA")
+    art = art.crop(art.getchannel("A").getbbox() or (0, 0, *art.size))
+    art.thumbnail((900, 900), Image.Resampling.LANCZOS)
+    if credit:
+        art.info["credit"] = credit
+    return art
+
+
+def portrait(session, *, name=None, player_id=None, who=None, tournament_id=None, close=False):
     """A player's cut-out portrait, or None when they have none of their own.
+
+    ``who``: the side they play for. When players' artwork was uploaded, one of
+    the season's franchises shows its players in its jersey (``services.s7.kit``).
+    ``close``: only head and collar of a drawn player, for small places.
 
     Several players can share a name, so without an id a photo is only used
     when just one of them has one.
@@ -100,6 +124,11 @@ def portrait(session, *, name=None, player_id=None):
         from sqlalchemy import func
         from models import Player
         from services.player_portrait_service import get_player_portrait, has_player_portrait
+        from services.s7 import kit
+        worn = dict(name=name, player_id=player_id, who=who, tournament_id=tournament_id)
+        art = kit.picture(session, **worn)
+        if art is not None:
+            return _trimmed(kit.closer(art) if close else art)
         player = session.get(Player, player_id) if player_id else None
         if player is None and name:
             found = [p for p in session.query(Player).filter(func.lower(func.trim(Player.name)) == str(name).strip().lower()) if has_player_portrait(p)]
@@ -107,11 +136,8 @@ def portrait(session, *, name=None, player_id=None):
         # The stand-in portrait is left out: the team's logo says more.
         art = get_player_portrait(player, include_global=False) if player is not None else None
         if art is None:
-            return None
-        art = art.convert("RGBA")
-        art = art.crop(art.getchannel("A").getbbox() or (0, 0, *art.size))
-        art.thumbnail((900, 900), Image.Resampling.LANCZOS)
-        return art
+            art = kit.back(session, **worn)
+        return None if art is None else _trimmed(art)
     except Exception:
         logger.warning("no S7 portrait for %s", name or player_id, exc_info=True)
         return None

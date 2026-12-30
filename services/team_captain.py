@@ -6,8 +6,12 @@ captain gives is worked out as a match starts: a match being played keeps the
 one it started with.
 """
 import json
+import logging
+import threading
 
 from services.team_sheet import MAIN, Refused, _still_theirs
+
+logger = logging.getLogger(__name__)
 
 
 def _squad(session, tour, team):
@@ -64,11 +68,22 @@ def words(board):
     return None
 
 
+def _announce(session, tour, team, player_id):
+    """The new captain's card for the channel, drawn beside this so that the owner doesn't wait."""
+    try:
+        from services import player_art
+        from services.s7 import link, players
+        if tour.status in ("active", "paused") and link.enabled(tour) and player_art.index(session):
+            threading.Thread(target=players.new_captain, args=(tour.id, team.id, player_id), daemon=True).start()
+    except Exception:
+        logger.exception("the captain could not be announced")
+
+
 def choose(session, tour, team, player_id, *, only=None):
     """Make a player of the squad the captain. ``only``: the Telegram id that must still run the team as it is written."""
     import database
     from models import ChallengePlayer, ChallengeTeam
-    from services.captain_broadcast_branding import player_revision, read_branding
+    from services.captain_broadcast_branding import designated_captain, player_revision, read_branding
     side, squad = _squad(session, tour, team)
     if not squad or tour.status == "completed":
         raise Refused("A captain can't be named in this tournament.")
@@ -76,6 +91,7 @@ def choose(session, tour, team, player_id, *, only=None):
         player_id = int(player_id)
     except (TypeError, ValueError):
         raise Refused("That could not be read. Open the page again.") from None
+    now = designated_captain(session, side)
     teams, players = ChallengeTeam.__table__, ChallengePlayer.__table__
     with database.engine.begin() as db:
         _still_theirs(db, team.id, only)
@@ -87,6 +103,8 @@ def choose(session, tour, team, player_id, *, only=None):
         data = read_branding(row)
         data["captain_id"], data["captain_revision"] = man.id, player_revision(man)
         db.execute(teams.update().where(teams.c.id == side.id).values(broadcast_branding_json=json.dumps(data, separators=(",", ":"), sort_keys=True)))
+    if now is None or now.id != man.id:
+        _announce(session, tour, team, man.id)
     return man.name
 
 

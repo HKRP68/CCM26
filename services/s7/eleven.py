@@ -83,7 +83,7 @@ def view_of(session, tour, day, xi):
             sides[name] = link.side(session, name, tournament_id=tour.id) if name else B.side("Team")
         return sides[name]
     men = [dict(name=B.latin(c.row.name, "Player").upper(), who=side(c.row.team_name), role=c.role, points=str(round(c.row.points)), line=list(c.row.bits), captain=c.captain,
-                face=link.portrait(session, player_id=c.player.id if c.player is not None else None, name=c.row.name)) for c in xi]
+                face=link.portrait(session, player_id=c.player.id if c.player is not None else None, name=c.row.name, who=side(c.row.team_name), tournament_id=tour.id, close=not c.captain)) for c in xi]
     return dict(day=f"DAY {day.day_no}", said=B.latin(tour.name, "CMU Season 7").upper(), captain=next(p for p in men if p["captain"]), men=[p for p in men if not p["captain"]])
 
 

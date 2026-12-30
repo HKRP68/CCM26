@@ -107,11 +107,12 @@ def view_of(session, tour, fixture, a, b, found):
     from services import rivals as R
     up = lambda text: B.latin(text).upper()
     side = lambda t: link.side(session, t.name, tournament_team_id=t.id, tournament_id=tour.id)
-    man = lambda r, foe: dict(name=B.latin(r["name"], "Player").upper(), kind=r["kind"], line=up(r["line"]), more=up(", ".join(r["more"])), against=up(R.against(r, foe)),
-                              face=link.portrait(session, player_id=r["pid"], name=r["name"]))
-    return dict(a=side(a), b=side(b), match="PLAYOFFS" if R.PLAYOFF(fixture.stage) else f"MATCH {fixture.match_no}", met=f"{R.many(found['met'], 'MATCH', 'MATCHES')} BEFORE" if found["met"] else "FIRST MEETING",
+    man = lambda r, own, foe: dict(name=B.latin(r["name"], "Player").upper(), kind=r["kind"], line=up(r["line"]), more=up(", ".join(r["more"])), against=up(R.against(r, foe)),
+                              face=link.portrait(session, player_id=r["pid"], name=r["name"], who=own, tournament_id=tour.id, close=True))
+    one, two = side(a), side(b)
+    return dict(a=one, b=two, match="PLAYOFFS" if R.PLAYOFF(fixture.stage) else f"MATCH {fixture.match_no}", met=f"{R.many(found['met'], 'MATCH', 'MATCHES')} BEFORE" if found["met"] else "FIRST MEETING",
                 lead=up(found["lead"]), won=(found["won"][a.id], found["won"][b.id]), form=[None if i is None else (a.id, b.id).index(i) for i in found["form"]][::-1],
-                watch=([man(r, b) for r in found["watch"][a.id]], [man(r, a) for r in found["watch"][b.id]]),
+                watch=([man(r, one, b) for r in found["watch"][a.id]], [man(r, two, a) for r in found["watch"][b.id]]),
                 battles=[dict(side=(a.id, b.id).index(d["team"]), bat=up(d["bat"]), bowl=up(d["bowl"]), line=up(d["line"])) for d in found["battles"]],
                 foot="  ·  ".join(filter(None, (B.latin(tour.name), B.latin(fixture.venue or ""), "Bigger crowd, extra fans for the winner"))))
 

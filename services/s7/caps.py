@@ -155,6 +155,6 @@ def view_of(session, tour, cap, rows, *, when=""):
     side = lru_cache(maxsize=None)(lambda name: link.side(session, name, tournament_id=tour.id) if name else B.side("Team"))
     best = rows[0]
     return dict(title=title, what=what, colour=colour, heads=heads, unit=unit if getattr(best, figure) != 1 else unit[:-1], value=lambda p: p["figure"],
-                face=link.portrait(session, player_id=best.player_id, name=best.name),
+                face=link.portrait(session, player_id=best.player_id, name=best.name, who=side(best.team_name), tournament_id=tour.id),
                 where="  ·  ".join(filter(None, (B.latin(tour.name, "CMU Season 7"), when))).upper(),
                 rows=[dict(name=B.latin(r.name, "Player"), who=side(r.team_name), figure=getattr(r, figure), cells=others(r)) for r in rows])

@@ -181,7 +181,9 @@ def people(session, scope):
             total = {k: v for k, v in records._total([r for _s, r in entries]).items() if k in keep}
             pid = next((r.player_id for _s, r in reversed(entries) if r.player_id), None)
             out.append(dict(total, id=f"{kind}{value}", pid=pid, name=entries[-1][1].name, team=entries[-1][1].team_name, seasons=lines))
-        faces = {i for i, url in session.query(Player.id, Player.image_url).filter(Player.id.in_({p["pid"] for p in out if p["pid"]})) if (url or "").strip()}
+        from services.player_art import with_face
+        faced = with_face(session)
+        faces = {i for i, url, name in session.query(Player.id, Player.image_url, Player.name).filter(Player.id.in_({p["pid"] for p in out if p["pid"]})) if faced(i, name, url)}
         for person in out:
             person["face"] = person["pid"] in faces
         out.sort(key=lambda p: (-num(p["r"]), -num(p["w"]), p["name"] or ""))

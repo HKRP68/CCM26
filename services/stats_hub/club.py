@@ -204,6 +204,15 @@ def sheet(session, tour_id, team_id):
     return dict(state=found[0], words=found[1]) if found else None
 
 
+def shirts(session, tour_id, team_id):
+    """Whether this team's players wear numbered jerseys."""
+    from models import Tournament, TournamentTeam
+    from services import shirts as numbers
+    from services.s7 import brand
+    tour, team = session.get(Tournament, tour_id), session.get(TournamentTeam, team_id)
+    return bool(tour and team and tour.status != "completed" and brand.franchise(team.name) and numbers.on(session, tour))
+
+
 def captain(session, tour_id, team_id):
     """``{name, words}`` of a team's captain, or None where there is no captain to name. ``words``: what is wrong with it."""
     from models import Tournament, TournamentTeam
