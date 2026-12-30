@@ -3171,6 +3171,8 @@ class Tournament(Base):
     match_carry_days = Column(Integer, default=1, server_default="1", nullable=False)
     match_playoffs_per_day = Column(Integer, default=1, server_default="1", nullable=False)
     match_day_cards = Column(Boolean, default=True, server_default=text("true"), nullable=False)
+    # The next day opens as soon as every match so far is played; deadlines stay.
+    match_day_early = Column(Boolean, default=True, server_default=text("true"), nullable=False)
     # Pairs of rival teams, [{"a", "b", "why"}]; NULL until they are found (services.rivals).
     rivals_json = Column(Text, nullable=True)
 
@@ -4048,6 +4050,8 @@ class TournamentMatchDay(Base):
     reminded_at = Column(DateTime, nullable=True)
     closed_posted_at = Column(DateTime, nullable=True)
     overdue_posted_at = Column(DateTime, nullable=True)
+    # The opening time it had, when it opened early because the day before was finished.
+    planned_at = Column(DateTime, nullable=True)
 
 
 class TournamentTeamSheet(Base):

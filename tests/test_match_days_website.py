@@ -147,6 +147,22 @@ class PageTests(F.FourTeamCase):
         self.assertEqual((self.tour.fixture_release_mode, self.tour.injury_max_matches), ("matchday", 4))
         self.assertEqual(len(self.day(1)), 8)
 
+    def test_the_next_day_opens_early_and_the_page_says_so(self):
+        page = self.turn_on()
+        self.assertTrue(self.tour.match_day_early)
+        self.assertIn("Its deadline stays the same", page)
+        self.post("open_next")
+        for fx in self.day(1):
+            self.ts.simulate_fixture(self.session, fx.id, "1")
+        self.session.commit()
+        self.md.tick(self.session, self.tour, datetime.utcnow())
+        self.session.commit()
+        page = self.client.get(self.url).get_data(as_text=True)
+        self.assertIn(", opened early", page)
+        self.assertEqual((page.count("md-day md-over"), page.count("md-day md-today")), (1, 1))
+        self.turn_on(early="off")
+        self.assertFalse(self.tour.match_day_early)
+
     def test_a_bad_date_changes_nothing(self):
         self.assertIn("still to come", self.turn_on(hours=-90))
         self.assertIn("valid date", self.turn_on(start="soon"))

@@ -20299,7 +20299,8 @@ def _match_day_action(db, t, action):
         match_days.configure(
             db, t, start, rounds_per_day=request.form.get("rounds_per_day"),
             rest_every=request.form.get("rest_every"), carry_days=request.form.get("carry_days"),
-            playoffs_per_day=request.form.get("playoffs_per_day"), cards=_checked("cards"))
+            playoffs_per_day=request.form.get("playoffs_per_day"), cards=_checked("cards"),
+            early=request.form.get("early", "on") == "on")
         if "injury_max_matches" in request.form:
             t.injury_max_matches = max(1, min(5, _int_form("injury_max_matches", 4)))
         return "Match days saved." if was else "Match days are on. The calendar is ready."
@@ -20406,7 +20407,7 @@ def admin_tournament_match_days(tournament_id):
             calendar.append(dict(day=d, matches=matches, rounds=match_days._rounds_text(matches),
                                  played=sum(f.status == "completed" for f in matches),
                                  state="today" if d is today and d.closes_at > now else
-                                 "over" if d.closes_at <= now else "coming"))
+                                 "over" if d.closes_at <= now or today and d.day_no < today.day_no else "coming"))
         # While it runs the form asks for the next day's opening; before that, for the first.
         upcoming = next((d for d in rows if d.opens_at > now), None)
         if upcoming is not None:
@@ -20421,7 +20422,7 @@ def admin_tournament_match_days(tournament_id):
             homes=league_schedule_service.home_plan(db, t.id, now),
             has_fixtures=any(f.status == "scheduled" for f in fixtures),
             unplaced=[f for f in by_day.get(None, []) if f.status == "scheduled"] if on else [],
-            open_days=[d for d in rows if d.closes_at > now],
+            open_days=[d for d in rows if d.closes_at > now and (today is None or d.day_no >= today.day_no)],
             rivalries=_rivalries(db, t, fixtures), banner=match_days.banner(db, t, now) if on else "", readiness=_match_ready(db, t, now), warm=_warmups.website(db, t), news=_news_place.name(db, t))
     finally:
         db.close()

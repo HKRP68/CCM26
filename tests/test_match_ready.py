@@ -155,6 +155,7 @@ def test_the_opponent_from_public_figures_only(camp):
     (ist(12), ist(12, day=2), ist(12), ist(22)),
     (ist(18), ist(23), ist(18), None),                          # too short for a second one
     (ist(1), ist(9), ist(1), None),
+    (ist(23), ist(0, day=3), ist(8, day=2), ist(18, day=2)),    # it opened early, late in the evening
 ])
 def test_no_message_at_night(opens, closes, first, last):
     day = SimpleNamespace(opens_at=opens, closes_at=closes)

@@ -1258,7 +1258,7 @@ TOURNAMENT_RULE_FIELDS = (
     "workload_injuries_enabled", "injury_gentle", "strict_daily_enabled", "mid_match_injury_chance",
     "dynamics_enabled", "dynamics_strength", "team_sheets_enabled", "special_graphics_enabled", "special_graphics_type",
     "match_rounds_per_day", "match_rest_every", "match_carry_days",
-    "match_playoffs_per_day", "match_day_cards",
+    "match_playoffs_per_day", "match_day_cards", "match_day_early",
 )
 TOURNAMENT_RUN_STATE = (
     "id", "league_id", "league_name", "command_snapshot", "name", "kind",

@@ -10,11 +10,21 @@ Website: open a tournament, then **Match days**. Everything below is done there.
 | Rest day after how many days | A catch-up day without new matches | 0 (none) |
 | Playoff matches a day | Playoffs get their own days once the bracket exists | 1 |
 | Longest injury (matches) | A serious injury lasts 4 matches when this is 4 | 4 |
+| Open the next day early | As soon as all matches so far are played, or only at its time | yes |
 | Daily pictures | Morning card, results card | on |
 
 Rounds keep their order and still decide the table. Eight teams in a single
 round-robin need 4 days, ten teams need 5. With an odd number of teams one team
 rests in each round.
+
+**The next day opens early** when every match up to the open day is played: within
+two minutes the results card is posted and the next day opens. No deadline moves.
+Example: Day 1 ends on 2 Jan at 00:00 and Day 2 on 3 Jan at 00:00. All of Day 1 is
+played by 1 Jan, 20:00, so Day 2 can be played from then until 3 Jan, 00:00. One
+unplayed match, a carried-over one too, holds the next day back until its normal
+time. A rest day is kept, and a playoff waits until both teams are known. In strict
+mode the day that opened early has its own duty, with its own unchanged deadline.
+Switch it off with *Open the next day early: No*.
 
 **Buttons:** move all days, open the next day now, move one match to another
 day, see or send a picture, balance home matches, turn match days off.
