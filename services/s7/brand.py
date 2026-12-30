@@ -350,6 +350,8 @@ def named(image, who, x, y, width, ink, *, size=60, anchor="l"):
 def place(image, art, box, *, shade=True, foot=False):
     """Put ``art`` inside ``box``, on its own soft shadow."""
     x0, y0, x1, y1 = map(int, box)
+    if art.info.get("credit"):
+        image.info["credit"] = art.info["credit"]
     art = ImageOps.contain(art, (x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
     x, y = x0 + (x1 - x0 - art.width) // 2, y1 - art.height if foot else y0 + (y1 - y0 - art.height) // 2
     if shade:
@@ -412,13 +414,25 @@ def media_foot(image, y, tall):
     lean(image, wide - 34, y + tall * .67, "OFFICIAL MEDIA PARTNER", "name", round(tall * .48), (66, 92, 138), anchor="r")
 
 
+def credited(image):
+    """The artist's name on a thin line below the picture, when it shows their work."""
+    words = image.info.get("credit")
+    if not words:
+        return image
+    tall = max(26, image.width // 44)
+    out = Image.new("RGB", (image.width, image.height + tall), NAVY)
+    out.paste(image, (0, 0))
+    write(out, image.width - 24, image.height + tall * .74, latin(words), "text", tall * .72, SOFT, anchor="rs")
+    return out
+
+
 def png(image):
-    out = io.BytesIO()
+    image, out = credited(image), io.BytesIO()
     image.save(out, "PNG")
     return out.getvalue()
 
 
 def jpeg(image, quality=88):
-    out = io.BytesIO()
+    image, out = credited(image), io.BytesIO()
     image.save(out, "JPEG", quality=quality, subsampling=0)
     return out.getvalue()

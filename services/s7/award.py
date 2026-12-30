@@ -87,7 +87,7 @@ def view_of(session, state, result, best):
     said = "MATCH TIED" if result.get("tie") else f"{B.latin(result.get('winner'))} {margin}"
     tour = B.latin(best.get("tournament")) or "CMU Season 7"
     winner = None if result.get("tie") else who if B._plain(result.get("winner")) == B._plain(team) else link.side(session, result.get("winner"), tournament_id=board.look(state))
-    return {"who": who, "won": winner, "name": B.latin(best.get("name"), "Player"), "face": link.portrait(session, player_id=best.get("player_id"), name=best.get("name")),
+    return {"who": who, "won": winner, "name": B.latin(best.get("name"), "Player"), "face": link.portrait(session, player_id=best.get("player_id"), name=best.get("name"), who=who, tournament_id=board.look(state)),
             "bat": bat, "bowl": bowl, "lead": lead, "for": f"FOR {who.code}" + (f" V {B.side(other).code}" if other else ""), "result": said.upper(),
             "where": "  ·  ".join(filter(None, (tour, B.latin(state.get("stadium")), label(state) or (f"Match {state['match_id']}" if state.get("match_id") else ""))))}
 

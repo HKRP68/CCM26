@@ -21,6 +21,7 @@
   <h2>Competition</h2>
   {{ nav('Fixtures & schedule','calendar-week','schedule','',schedule_url) }}
   {{ nav('Match days','calendar-day','matchdays','',url_for('admin_tournament_match_days', tournament_id=t.id)) }}
+  {% if not lp and t.league_id %}{{ nav('Players and jerseys','shirt','players','',url_for('admin_tournament_players', tournament_id=t.id)) }}{% endif %}
   {% if not lp and t.league_id %}{{ nav('Warm-up matches','fire','matchdays','warmups',url_for('admin_tournament_match_days', tournament_id=t.id)) }}{% endif %}
   {{ nav('Stages & playoffs','sitemap','settings','stages',manage_url) }}
   {{ nav('Standings','ranking-star','overview','standings',dash_url) }}

@@ -20364,6 +20364,109 @@ def admin_tournament_info(tournament_id):
         db.close()
 
 
+def _player_art_action(db, t, action):
+    """One button of the Players and jerseys page. Returns what to say; the caller commits."""
+    from services import player_art
+    from services.s7 import link, players as cards
+    if action == "upload":
+        file = request.files.get("art")
+        if not file or not file.filename:
+            raise ValueError("Choose the ZIP with the pictures first.")
+        done = player_art.save(db, file.filename, file.stream, by=session.get("admin_user") or "admin")
+        if not (done["saved"] or done["same"]):
+            raise ValueError("Nothing was saved. " + "; ".join(done["refused"][:5]))
+        said = f"{done['saved']} pictures saved." + (f" {done['same']} were here already." if done["same"] else "")
+        if done["refused"]:
+            said += f" {len(done['refused'])} were left out: " + "; ".join(done["refused"][:8]) + ("; and more." if len(done["refused"]) > 8 else ".")
+        return said
+    if action == "credit":
+        text = player_art.set_credit(db, request.form.get("credit"))
+        return f"The line under the pictures is now: {text}" if text else "The pictures have no line about the artist now."
+    if action == "remove":
+        return f"{player_art.remove(db)} pictures removed. The cards show photos and team logos again."
+    # What is left goes to the channel.
+    if not link.enabled(t):
+        raise ValueError("Choose the CMU Season 7 graphics for this tournament first.")
+    stamp = int(datetime.utcnow().timestamp())
+    if action == "post_captains":
+        key, made = f"captains:{stamp}", cards.captains(db, t)
+        if made is None:
+            raise ValueError("No team has a captain yet.")
+    elif action in ("post_squad", "post_signing"):
+        team = db.get(TournamentTeam, request.form.get("team", type=int) or 0)
+        if team is None or team.tournament_id != t.id:
+            raise ValueError("Choose a team of this tournament.")
+        if action == "post_squad":
+            key, made = f"squad:{team.id}:{stamp}", cards.squad(db, t, team.id)
+        else:
+            man = db.get(ChallengePlayer, request.form.get("player", type=int) or 0)
+            if man is None or man.team_id != team.challenge_team_id:
+                raise ValueError("Choose a player of that team.")
+            key, made = f"signing:{team.id}:{man.id}:{stamp}", cards.card(db, t, team, man, "signing")
+        if made is None:
+            raise ValueError("There is no jersey for this team.")
+    else:
+        raise ValueError("That button is not known.")
+    if not cards.post(db, t, key, made):
+        raise ValueError("No channel is set. Choose it on Match days, under Where the news goes.")
+    return "The picture goes to the channel within a minute."
+
+
+@app.route("/tournaments/<int:tournament_id>/players", methods=["GET", "POST"])
+@login_required
+def admin_tournament_players(tournament_id):
+    """The players' artwork, the jerseys and the posts about players."""
+    from services import player_art, shirts
+    from services.s7 import link, players as cards
+    db = get_session()
+    try:
+        t = _get_tournament_or_404(db, tournament_id)
+        if not t:
+            return redirect(url_for("admin_tournaments_list"))
+        if request.method == "POST":
+            action = request.form.get("action") or ""
+            try:
+                told = _player_art_action(db, t, action)
+                log_admin(db, f"player_art_{action}"[:50], "tournament", t.id, t.name, told)
+                db.commit()
+                player_art.forget()
+                flash(told, "success")
+            except ValueError as exc:
+                db.rollback()
+                flash(str(exc), "error")
+            except Exception:
+                db.rollback()
+                logger.exception("player artwork action failed")
+                flash("That did not work, and nothing was changed.", "error")
+            return redirect(url_for("admin_tournament_players", tournament_id=tournament_id))
+        art, teams = player_art.index(db), []
+        for team, side, _who, squad, captain in cards._teams(db, t):
+            given = shirts.numbers(side, squad)
+            teams.append(dict(id=team.id, name=team.name, captain=captain.name if captain else None, count=len(squad),
+                              players=sorted(((given.get(p.id), p.id, p.name) for p in squad), key=lambda p: p[0] or 0),
+                              missing=[p.name for p in squad if art.find(p.source_player_id, p.name) is None]))
+        return render_template("admin_tournament_players.html", t=t, art=art, teams=teams, seven=link.enabled(t),
+                               place=t.news_chat_id or None, stamp=int(datetime.utcnow().timestamp()))
+    finally:
+        db.close()
+
+
+@app.route("/tournaments/<int:tournament_id>/players/<int:team_id>.jpg")
+@login_required
+def admin_tournament_players_picture(tournament_id, team_id):
+    """A squad in its jerseys; team 0 is the captains."""
+    from services.s7 import players as cards
+    db = get_session()
+    try:
+        t = db.get(Tournament, tournament_id)
+        made = t and (cards.squad(db, t, team_id) if team_id else cards.captains(db, t))
+        if not made:
+            abort(404)
+        return Response(made[0], mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    finally:
+        db.close()
+
+
 @app.route("/tournaments/<int:tournament_id>/match-days", methods=["GET", "POST"])
 @login_required
 def admin_tournament_match_days(tournament_id):

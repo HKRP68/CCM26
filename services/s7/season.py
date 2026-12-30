@@ -124,7 +124,7 @@ def _whole(session, tour, done, fixture, held, added, before):
 def picture(session, tour, item):
     """One milestone's card as JPEG bytes."""
     who = link.side(session, item.team, tournament_id=tour.id) if item.team else None
-    face = link.portrait(session, player_id=item.player_id, name=item.name) if who else None
+    face = link.portrait(session, player_id=item.player_id, name=item.name, who=who, tournament_id=tour.id) if who else None
     parts = [brand.latin(tour.name), item.note]
     return brand.jpeg(milestone.draw_season(dict(
         who=who, face=face, number=f"{item.number:,}", unit=item.unit, name=item.name.upper(), tag=item.tag, tiles=item.tiles,

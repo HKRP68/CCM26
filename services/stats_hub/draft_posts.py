@@ -251,7 +251,7 @@ def _trade(book, trade):
     from services.s7 import draft as cards, link
     a, b, out, incoming = book.by_id[trade["a"]], book.by_id[trade["b"]], book.lots[trade["out"]], book.lots[trade["incoming"]]
     view = dict(seven=book.seven, sides=[dict(who=book.side(team), name=_named(lot), rating=lot.rating, role=lot.category,
-                                              face=link.portrait(book.session, player_id=lot.player_id, name=lot.name)) for team, lot in ((a, incoming), (b, out))])
+                                              face=link.portrait(book.session, player_id=lot.player_id, name=lot.name, who=book.side(team))) for team, lot in ((a, incoming), (b, out))])
     words = [f"🔄 <b>Trade</b>", escape(book.season.name), "", f"{escape(a.name)} get <b>{escape(incoming.name)}</b> ({incoming.rating})",
              f"{escape(b.name)} get <b>{escape(out.name)}</b> ({out.rating})"]
     return _jpeg(cards.trade_card(view)), "\n".join(words)

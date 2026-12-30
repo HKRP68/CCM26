@@ -361,6 +361,7 @@ dl.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;
 .man>.who:first-child{padding-left:14px}.man .who{flex:1;min-width:0}.man .who b{display:block;font:italic 700 21px/1.1 var(--big);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.man .who small{color:var(--ink-2)}
 .man strong{font:italic 800 24px/1 var(--big)}.men.pink .man{box-shadow:inset 5px 0 var(--pink)}
 .man.hurt .who small,.man.gap .who b{color:var(--bad)}.man.on{background:var(--strip);color:var(--navy)}.man.on .who small,.man.on .who b{color:var(--navy)}.man.on .no{background:var(--navy)}
+.shirt-no{display:grid;gap:4px;flex:1 1 170px}.field.shirt-no input{font:italic 800 24px/1 var(--big)}.man .avatar{flex:none}
 .save{position:sticky;bottom:calc(57px + env(safe-area-inset-bottom));z-index:5;display:flex;flex-wrap:wrap;gap:8px;margin:22px calc(var(--pad)*-1) 0;padding:10px var(--pad);background:var(--bg);border-top:1px solid var(--line)}
 .holding{flex:1 1 100%;font-size:14px;color:var(--ink-2)}.holding b{color:var(--ink)}.holding .more{margin-left:10px}
 @media(hover:hover){.man:not(.on):hover{background:var(--panel-2)}}

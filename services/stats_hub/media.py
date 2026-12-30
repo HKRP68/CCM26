@@ -83,7 +83,7 @@ def warm():
     from services import asset_store
     from services.tg_storage_service import local_assets_only
     with local_assets_only():
-        keys = [key for key in asset_store.list_keys() if not key.startswith("data/news")]
+        keys = [key for key in asset_store.list_keys() if not key.startswith(("data/news", "data/player_art/"))]
         return sum(not Path(asset_store.absolute_path(key)).is_file() and asset_store.ensure(asset_store.absolute_path(key)) for key in keys)
 
 
@@ -128,12 +128,33 @@ def team_logo(session, team_id):
     return _cached(("team", team.id, team.logo_url), build)
 
 
-def face(session, player_id):
-    """A square-ish portrait, or ``None`` when the player has no photo."""
-    from models import Player
+def face(session, player_id, team_id=None):
+    """A square-ish portrait, or ``None`` when the player has no photo.
+
+    A drawn head (``services.player_art``) comes first, in the jersey of the
+    tournament team ``team_id`` when that is one of the season's franchises.
+    """
+    from models import Player, TournamentTeam
+    from services import player_art, shirts
+    from services.s7 import brand, kit, link
     player = session.get(Player, player_id)
     if player is None:
         return None
+    art = player_art.index(session)
+    drawn = art.find(player.id, player.name)
+    if drawn:
+        team = session.get(TournamentTeam, team_id) if team_id else None
+        tour = B.visible(session, team.tournament_id) if team is not None else None
+        who = brand.franchise(team.name) if tour is not None and link.enabled(tour) else None
+        number = shirts.number(session, tour.id, team.name, player.id, player.name) if who else None
+
+        def dressed():
+            head = player_art.head(session, drawn)
+            if head is None:
+                return None
+            made = kit.wear(who, head, number) if who else kit.head_only(head)
+            return _webp(made.crop(kit.CLOSE), (240, 240))
+        return _cached(("drawn", drawn, art.ids[drawn], who.key if who else None, number), dressed)
 
     def build():
         from services.player_portrait_service import get_player_portrait
@@ -285,13 +306,14 @@ def gallery(session, tour):
         seen.add(row.event_key)
         posts.append(dict(id=row.id, url=f"/media/post/{row.id}", kind=row.kind, caption=plain(row.caption),
                           date=row.sent_at.isoformat() if row.sent_at else None))
-    xi = []
+    from services.player_art import with_face
+    xi, faced = [], with_face(session)
     for pick in TT.pick_xi(session, tour.id):
         key = B.player_key(vars(pick.row))
         known = book.players.get(key, {})
         xi.append(dict(key=key, name=pick.row.name, team=pick.row.team_name, tid=known.get("tid"), role=pick.role,
                        captain=pick.captain, pts=pick.row.points, r=pick.row.bat_runs, w=pick.row.bowl_wickets,
-                       pid=getattr(pick.player, "id", None), face=bool(getattr(pick.player, "image_url", None))))
+                       pid=getattr(pick.player, "id", None), face=pick.player is not None and faced(pick.player.id, pick.player.name, pick.player.image_url)))
     stars = sorted((p for p in book.players.values() if p.get("pid")), key=lambda p: -p["mvp"])[:12]
     ready = [k for k in BOARDS if (k != "fixtures" or tour.status != "completed") and (k != "phases" or any(m.balls for m in book.matches))]
     return dict(

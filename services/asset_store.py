@@ -430,7 +430,8 @@ def restore_missing():
     session = _session()
     restored = 0
     try:
-        rows = session.query(StoredAsset).all()
+        # Drawn heads are read from the database only (services/player_art.py).
+        rows = session.query(StoredAsset).filter(~StoredAsset.key.like("data/player_art/%")).all()
         for row in rows:
             path = absolute_path(row.key)
             if os.path.isfile(path):

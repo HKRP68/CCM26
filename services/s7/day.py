@@ -250,7 +250,7 @@ def view_of(session, tour, facts):
     if facts["star"]:
         name, team, points, line = facts["star"]
         tid = next((t.id for t in teams.values() if t.name == team), None)
-        star = dict(name=_upper(name, "PLAYER"), who=side(tid), points=str(points), line=B.latin(line), face=link.portrait(session, name=name))
+        star = dict(name=_upper(name, "PLAYER"), who=side(tid), points=str(points), line=B.latin(line), face=link.portrait(session, name=name, who=side(tid), tournament_id=tour.id))
     notes = []
     if facts["late"]:
         notes.append(("STILL TO PLAY FROM EARLIER DAYS", [

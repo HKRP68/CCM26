@@ -196,7 +196,7 @@
     style: { "--c": (team && team.colour) || "#0f2a6b", "--ink": inkOn(team && team.colour) } },
     h("b", null, team && team.id ? (team.short || initials(team.name)).slice(0, 3) : "?")), team && team.logo);
   const avatar = (p, size) => cover(h("span", { class: "avatar " + (size || ""), "aria-hidden": "true", style: { "--c": (HQ.teams[p.tid] || {}).colour || "transparent" } },
-    h("b", null, initials(p.name))), p.face && p.pid ? `/media/face/${p.pid}` : null);
+    h("b", null, initials(p.name))), p.face && p.pid ? `/media/face/${p.pid}${p.tid ? `?t=${p.tid}` : ""}` : null);
   /* Big pictures are drawn on demand; a busy server is asked again. */
   function picture(url, alt, given) {
     const box = h("span", Object.assign({ class: "pic wait" }, given)), img = h("img", { src: url, alt, loading: "lazy", decoding: "async" });

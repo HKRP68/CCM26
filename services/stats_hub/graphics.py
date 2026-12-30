@@ -265,6 +265,9 @@ class Cast:
         self.key, self.theme = _look_for(session, tours[0] if tournament_id and tours else None)
         self.tour = tours[0].name if tournament_id and tours else ""
         self.teams, self.logos, self.faces = {}, {}, {}
+        from services import player_art
+        drawn = player_art.index(session)
+        self.credit = drawn.credit if drawn else ""
         every = session.query(TournamentTeam).filter(TournamentTeam.tournament_id.in_([t.id for t in tours])).order_by(TournamentTeam.id).all() if tours else []
         linked = [t.challenge_team_id for t in every if t.challenge_team_id]
         dbcache.keep(session, *tours, *every, *(session.query(ChallengeTeam).filter(ChallengeTeam.id.in_(linked)) if linked else ()))
@@ -355,10 +358,10 @@ def _logo(image, session, cast, team, box):
     _write(ImageDraw.Draw(image), x + size / 2, y + size / 2, team[2][:4], round(size * .4), _on(colour), face="head", anchor="mm", width=size - 8)
 
 
-def _portrait(session, player_id):
+def _portrait(session, player_id, team=None):
     from services.stats_hub import media
     try:
-        found = media.face(session, player_id) if player_id else None
+        found = media.face(session, player_id, team[0] if team else None) if player_id else None
     except media.Busy:
         found = None
     return found[0] if isinstance(found, tuple) else found
@@ -484,7 +487,7 @@ def _paint_section(image, session, cast, look, section, y):
             x0 += 74
         sides = [cast.team(part) for part in re.split(r"\s+vs?\s+", row.name)] if re.search(r"\S\s+vs?\s", row.name) else [team]
         person = cast.faces.get(norm(row.name)) if few else None
-        portrait = _portrait(session, person)
+        portrait = _portrait(session, person, team)
         if portrait:
             _panel(image, (x0, middle - 32, x0 + 64, middle + 32), _mix(_rgb(team[3]), (10, 16, 30), .3) if team else (30, 44, 68), radius=32)
             image.alpha_composite(_round_art(portrait, 64), (x0, middle - 32))
@@ -529,10 +532,10 @@ def paint(session, board, cast):
     team = cast.team(board.title, board.subtitle) if len(board.title) < 60 else None
     lead = next((r.name for s in board.sections[:1] for r in s.rows if s.kind == "rows" and r.rank == "1"), "")
     face = cast.faces.get(norm(board.title)) or cast.faces.get(norm(lead))
-    portrait = _portrait(session, face)
+    ring = team or cast.team(*(r.sub for s in board.sections[:1] if s.kind == "rows" for r in s.rows[:1]))
+    portrait = _portrait(session, face, ring)
     if portrait:
         art = _round_art(portrait, 176)
-        ring = team or cast.team(*(r.sub for s in board.sections[:1] if s.kind == "rows" for r in s.rows[:1]))
         _panel(image, (right - 190, 10, right, 200), look.edge, radius=95)
         _panel(image, (right - 185, 15, right - 5, 195), _mix(_rgb(ring[3]), (10, 16, 30), .35) if ring else (24, 36, 58), radius=90)
         image.alpha_composite(art, (right - 183, 17))
