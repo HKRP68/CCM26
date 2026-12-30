@@ -25,9 +25,9 @@ confirmed that CREX's permission covers the bot, website and channel, and adding
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_player_jerseys` 17 (new, runs the number screen in Node too); 184 files in all, only the old failures above. The real ZIP was tried on a local copy of the 15 squads: 299 of 299 saved in a second, every kind of card and page looked at.
 
-**Pending**: a pull request, when the user asks for one; then the owner deploys (main bot and website, then Stats HQ) and uploads the ZIP.
+**Pending**: pull request #732 is merged into `main`; the owner deploys (main bot and website, then Stats HQ) and uploads the ZIP.
 
-**Next step**: ask the user whether to open and merge the pull request.
+**Next step**: nothing is open. After the deploy the owner uploads the ZIP on Players and jerseys.
 
 ## 30 Dec 2026: the next day opens as soon as the day before is finished
 
