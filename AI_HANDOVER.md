@@ -1,3 +1,32 @@
+## 30 Dec 2026 (2): players in their team's jersey
+
+The user asked for jerseys on the players, then sent a ZIP with 299 drawn heads by CREX (transparent background, all 15 squads) and
+confirmed that CREX's permission covers the bot, website and channel, and adding jerseys. Guide: `docs/player-jerseys.md`.
+
+**Decisions to keep**
+- This repository is **public**, so the CREX pictures are never committed. The admin uploads the ZIP on the website; they live in `stored_assets` only (`data/player_art/...`, also in `.gitignore`). Our own jerseys are in the repository.
+- No jersey is ever put on a real photo. Uploaded photos are shown as they are.
+- "Artwork by CREX" is under every picture with a drawn head (`brand.credited`), and on Stats HQ pages with faces.
+
+**Completed**
+- 15 jerseys (front, collar, back) in `assets/cmu_s7/kits`; head and jersey are put together when a card is drawn, so a player who moves changes jersey by himself.
+- On all Season 7 cards with players, the Playing XI (now a face for everybody), Stats HQ tables and Stats HQ faces. A player without artwork: photo, else the back of the shirt with name and number.
+- Shirt numbers: filled in, owners change them in Stats HQ (My club > Shirt numbers).
+- Website: tournament > Players and jerseys (upload, artist line, squads, post captains / squad / signing). A new captain named by an owner is posted by itself, once for each captain.
+
+**Modified files**
+- New: `services/player_art.py`, `services/shirts.py`, `services/s7/kit.py`, `services/s7/players.py`, `static/statshub/shirts.js`, `templates/admin_tournament_players.html`, `tools/build_s7_kits.cjs`, both tests, the guide.
+- `services/s7/link.py` (`portrait` takes `who`, `tournament_id`, `close`; `packed`), `brand.py` (credit line), and the callers `award, caps, day, eleven, lineups, moments, rivalry, season, table`, `card_identity.py`, `stats_hub/draft_posts.py`.
+- `stats_hub/media.py` (`face` takes the team), `book.py`, `records.py`, `seasons.py`, `views.py`, `graphics.py`, `club.py`, `web.py`; `team_captain.py` (announces); `asset_store.py` (heads are not written to disk); `admin.py`; Stats HQ `app.js, club.js, core.js, style.css`.
+
+**No database change**: numbers are in `challenge_teams.broadcast_branding_json` under `shirts`.
+
+**Known bugs**: none new; the wide test run is under way.
+
+**Pending**: a pull request, when the user asks for one; then the owner deploys (main bot and website, then Stats HQ) and uploads the ZIP.
+
+**Next step**: ask the user whether to open and merge the pull request.
+
 ## 30 Dec 2026: the next day opens as soon as the day before is finished
 
 The user asked: when Day 1 ends, open Day 2 immediately; the deadlines stay the same.

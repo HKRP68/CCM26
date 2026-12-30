@@ -43,6 +43,7 @@ class Index:
         for pid, digest, name in rows:
             self.ids[pid] = digest
             names[plain(name)].add(pid)
+        self.mark = hash(frozenset(self.ids.items()))
         # Two people of one name: nobody can say whose picture it is.
         self.names = {name: next(iter(pids)) for name, pids in names.items() if name and len(pids) == 1}
 

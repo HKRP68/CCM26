@@ -79,6 +79,7 @@
       if (mark !== turn) return;
       if (quiet === "soft" && touched) return schedule();
       const page = h("div", { class: "page" }, body), keep = scrollY;
+      if (home.art_credit && page.querySelector(".avatar img")) page.append(h("p", { class: "note" }, home.art_credit));
       main.replaceChildren(page);
       const title = main.querySelector("h1");
       document.title = [title && title.textContent, ov && ov.tournament.name, "Stats HQ"].filter(Boolean).join(" · ");

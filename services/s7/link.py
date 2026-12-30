@@ -150,8 +150,9 @@ def stars_without_photo(session, tour, each=12):
     try:
         import os
         from models import Player, TournamentPlayerStats as P
+        from services import player_art
         from services.player_portrait_service import has_player_portrait
-        found = {}
+        drawn, found = player_art.index(session), {}
         for figure, unit in ((P.bat_runs, "runs"), (P.bowl_wickets, "wickets")):
             rows = (session.query(P, Player).join(Player, Player.id == P.player_id)
                     .filter(P.tournament_id == tour.id, figure > 0).order_by(figure.desc(), P.name).limit(each))
@@ -163,7 +164,7 @@ def stars_without_photo(session, tour, each=12):
             player = star.pop("player")
             path = (player.image_url or "").strip()
             # A file on disk settles it; only a missing one is looked up properly.
-            if path and (os.path.isfile(path) or has_player_portrait(player)):
+            if drawn.find(player.id, player.name) or path and (os.path.isfile(path) or has_player_portrait(player)):
                 continue
             out.append({**star, "why": ", ".join(star["why"])})
         return out

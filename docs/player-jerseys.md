@@ -1,0 +1,39 @@
+# Players in their team's jersey
+
+With the CMU Season 7 graphics, the cards show every player as a drawn head in the team's own jersey.
+
+## Turn it on
+
+1. Website → the tournament → **Players and jerseys**.
+2. Upload the ZIP with the artwork. Each picture is a head with a transparent background, called `p` and the player's ID: `p1340.webp` or `p1340_Virat_Kohli.png`, in any folder. A `players.json` in the ZIP is used to check that every picture goes to the right player; one whose name doesn't match is left out and named in the message.
+3. Look at **See the squad** for each team.
+
+One new player later: upload only that picture. **Remove all artwork** brings back photos and team logos.
+
+The artwork belongs to whoever drew it. It is kept in the bot's database (`stored_assets`, keys `data/player_art/…`) and is never written to disk or to this repository, which is public. The line about the artist ("Artwork by CREX") is under every picture that shows it, and at the foot of the Stats HQ pages with faces; it can be changed on the same page.
+
+## Where the jerseys show
+
+- Playing XI, Player of the Match, match summary, milestones, Orange and Purple Cap, player of the day, Team of the Day, rivalry matches, trades, and the tables Stats HQ sends.
+- Faces in Stats HQ. In a tournament with the Season 7 graphics they wear the jersey; elsewhere only the head is shown.
+
+What a card shows for a player, in this order: the drawn head in the jersey, the player's uploaded photo, the back of the jersey with name and number. Teams that are not one of the 15 franchises keep photos and logos.
+
+## Shirt numbers
+
+Everybody has a number from 1 to 99 that no team-mate has. Owners change them in Stats HQ → My club → **Shirt numbers**. A number an owner chose is kept until the player leaves; one the bot gave can move when an owner wants it for someone else.
+
+## Posts in the channel
+
+- An owner names a new captain: the captain's card is posted by itself, once for each captain of a team.
+- On Players and jerseys: **Post all captains**, **Post squad**, **Post signing**.
+
+They go to the tournament's channels and to the news channel chosen on Match days. The main bot sends them.
+
+## For developers
+
+- `services/player_art.py`: upload, index (remembered for a minute), credit line.
+- `services/shirts.py`: numbers; chosen ones are in the franchise's `broadcast_branding_json` under `shirts`, so no new column is needed.
+- `services/s7/kit.py`: head and jersey put together. `services/s7/players.py`: captain, signing, squad and captains cards, and the channel queue.
+- `tools/build_s7_kits.cjs` draws the 45 files in `assets/cmu_s7/kits`. Run it after changing a design.
+- Tests: `tests/test_player_jerseys.py`, `tests/statshub_shirts_ui_test.cjs`.

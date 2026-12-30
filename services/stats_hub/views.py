@@ -762,7 +762,8 @@ def guide(session, tour):
 
 def home(session):
     """The opening screen: what is on, what just happened, and the news."""
+    from services import player_art
     from services.stats_hub import seasons
-    tours = tournaments(session)
-    return dict(tournaments=tours, leagues=seasons.leagues(session, tours), live=dict(matches=live(session, [t["id"] for t in tours if t["status"] != "completed"])["matches"]),
+    tours, art = tournaments(session), player_art.index(session)
+    return dict(tournaments=tours, art_credit=art.credit if art else "", leagues=seasons.leagues(session, tours), live=dict(matches=live(session, [t["id"] for t in tours if t["status"] != "completed"])["matches"]),
                 news=news(session, 6), now=int(time.time()))

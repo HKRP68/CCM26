@@ -551,7 +551,8 @@ def read(session, tour):
             held = _BOOKS.get(scope)
         if held and time.monotonic() - held[1] < SIGNATURE_TTL:
             return held[0]
-        mark = signature(session, tour)
+        from services import player_art
+        mark = signature(session, tour), player_art.index(session).mark      # new artwork: other faces
         if held and held[2] == mark:
             book = held[0]
         else:

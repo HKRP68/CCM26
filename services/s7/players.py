@@ -47,8 +47,8 @@ def many(view):
     if who:
         B.crest(image, who, (28, 10, 188, HEAD - 24))
         x = 216
-    B.lean(image, x + 8, 104, view["title"], "figure", 92, ink, width=1000 - x, floor=.45)
-    B.lean(image, x - 4, 154, view["under"], "name", 42, ink, width=1000 - x)
+    B.lean(image, x + 8, 104, view["title"], "figure", 92, ink, width=900 - x, floor=.45)
+    B.lean(image, x - 4, 154, view["under"], "name", 42, ink, width=900 - x)
     B.mark(image, W - 40, 22, 128, anchor="r")
     wide = (W - 2 * 28 - (across - 1) * GAP) / across
     for n, p in enumerate(men):
