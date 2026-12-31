@@ -1,0 +1,88 @@
+"""How hard is each stop of the World Tour?
+
+    python -m tools.calibrate_world_tour                      # every stage, coach v them
+    python -m tools.calibrate_world_tour --fmt odi --own 85 --n 60
+    python -m tools.calibrate_world_tour --daily --n 200
+
+Plays whole matches through ``services.world_tour.game``, the code the buttons
+use, with the coach making every decision for an XI rated ``--own``. Prints how
+often that XI wins, the average scores and how often each star is earned.
+"""
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import json
+import random
+
+from services.world_tour import daily, game as G, teams as T
+
+
+def own_xi(rating):
+    """A plain club XI: no traits, six who bat and five who bowl."""
+    side = T.Stage("own", "t20", "Club XI", "CLB", rating, "Even", "", "tactician", "normal", "",
+                   (), T._side("""
+                   Opener A; b; 80; 30; M;
+                   Opener B*; b; 80; 30; O;
+                   Number Three; b; 82; 30; M;
+                   Number Four; b; 80; 30; O;
+                   The Keeper; w; 78; 20; M;
+                   All-rounder A; a; 78; 78; F;
+                   All-rounder B*; a; 74; 76; -S;
+                   Quick A; l; 48; 82; F;
+                   Quick B; l; 45; 80; -F;
+                   Spinner A; l; 45; 80; L;
+                   Quick C; l; 40; 80; M;"""))
+    return T.build_xi(side, base_id=1)
+
+
+def play(job):
+    kind, key, level, own, seed = job
+    rng = random.Random(seed)
+    random.seed(seed)
+    if kind == "daily":
+        g = G.new_chase(daily.CHASES[key], f"cal-{seed}")
+    else:
+        g = G.new_match(T.BY_ID[key], level, "Club XI", own_xi(own), rng)
+    size = 0
+    while G.turn(g) != "done":
+        asked = G.turn(g)
+        G.play(g, {"toss": "toss.heads", "choose": "elect.bat",
+                   "follow_on": "follow.yes"}.get(asked, "coach"), rng)
+        text = json.dumps(g)            # what the database does between two taps
+        size, g = max(size, len(text)), json.loads(text)
+    return key, g["result"]["outcome"], G.facts(g), G.stars(g), size
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--fmt")
+    ap.add_argument("--stage")
+    ap.add_argument("--own", type=int, help="default: the level of each side")
+    ap.add_argument("--level", type=int, default=0)
+    ap.add_argument("--n", type=int, default=60)
+    ap.add_argument("--daily", action="store_true")
+    ap.add_argument("--jobs", type=int, default=4)
+    a = ap.parse_args()
+    if a.daily:
+        jobs = [("daily", i, 0, 0, s) for i in range(len(daily.CHASES)) for s in range(a.n)]
+    else:
+        stages = [s for s in T.STAGES if (not a.fmt or s.fmt == a.fmt)
+                  and (not a.stage or s.id == a.stage)]
+        jobs = [("tour", s.id, a.level, a.own or T.strength(s, a.level), seed)
+                for s in stages for seed in range(a.n)]
+    with ProcessPoolExecutor(a.jobs) as pool:
+        done = list(pool.map(play, jobs, chunksize=5))
+    for key in dict.fromkeys(row[0] for row in done):
+        rows = [r for r in done if r[0] == key]
+        won = [r for r in rows if r[1] == "won"]
+        share = lambda n, of: f"{100 * n / max(1, of):3.0f}%"
+        mean = lambda k: sum(r[2][k] for r in rows) / len(rows)
+        print(f"{key!s:11} won {share(len(won), len(rows))} "
+              f"drawn {share(sum(r[1] == 'drawn' for r in rows), len(rows))}  "
+              f"{mean('mine'):4.0f} v {mean('theirs'):4.0f}  "
+              f"star2 {share(sum(r[3][1] for r in won), len(won))} "
+              f"star3 {share(sum(r[3][2] for r in won), len(won))} of wins  "
+              f"saved {max(r[4] for r in rows) // 1024} KB")
+
+
+if __name__ == "__main__":
+    main()

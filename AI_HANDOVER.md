@@ -1,3 +1,19 @@
+## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
+
+The user likes `/clubtour` of another bot (iccprime/prime-pitch) and wants something better here. That repository has **no licence**, so only the idea is used: every side, text, number and line of code here is our own.
+
+**Completed**
+- The match itself, with no Telegram and no database: `services/world_tour/teams.py` (25 historic sides in three ladders, star goals), `game.py` (toss, one tap for one over / five / until a wicket, bowler choice, coach, Super Over; Tests by the spell or to stumps, declaration, follow-on, draw), `daily.py` (one five-over chase a day, the same for everybody).
+- `tools/calibrate_world_tour.py`: plays the ladders by the coach and prints win rates. At equal strength a stage is won about 40 to 60%.
+- `models_world_tour.py` (three new tables), registered in `database.init_db`.
+
+**Decisions to keep**
+- A match uses the engines of `/letsplay`, `/odi` and `/test`; nothing about the cricket is decided in `services/world_tour`.
+- `game._one_over` empties `record_deliveries` and `highlight_log` of the saved state. Checked: the same seed gives the same scorecard with and without this.
+- Test levels are the only place to change the difficulty: `Stage.level`.
+
+**Pending / next step**: `services/world_tour/rewards.py` and `store.py` (progress, coins, saved matches), then `views.py`, `handlers/world_tour.py`, registration, tests, `docs/world-tour.md`.
+
 ## 30 Dec 2026 (2): players in their team's jersey
 
 The user asked for jerseys on the players, then sent a ZIP with 299 drawn heads by CREX (transparent background, all 15 squads) and
