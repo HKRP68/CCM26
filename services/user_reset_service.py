@@ -13,8 +13,8 @@ flagged with ``needs_debut``:
   debut coins/gems, onboarding journey) and clears the flag.
 
 What is wiped is the player's *progress*: squad, career card, traits, packs,
-quests, achievements, stats, balances, market slots, open trades, ranked rating
-and activity log. What is kept is identity and anything paid for or shared:
+quests, achievements, stats, balances, market slots, open trades, ranked rating,
+the World Tour and activity log. What is kept is identity and anything paid for or shared:
 Telegram id and names, team name/logo/colour, membership, ban state, referral
 code, club, and match history other players also appear in.
 """
@@ -58,6 +58,7 @@ def reset_user(session, user):
     Returns ``{"before": {...}, "deleted": {table: rows}}`` for the audit log.
     """
     from sqlalchemy import or_
+    from models_world_tour import WorldTourCaptain, WorldTourGame, WorldTourResult
     from models import (
         ActivityLog, PendingUndo, Player, PlayerFormHistory, PlayerMarket,
         PlayerTrait, RankedRating, RosterOverflowClaim, Trade, TraitDaily,
@@ -104,7 +105,8 @@ def reset_user(session, user):
     for model in (TraitInventory, TraitMarket, TraitDaily, PlayerMarket,
                   UnopenedPack, PendingUndo, RosterOverflowClaim,
                   UserQuestProgress, UserAchievement, PlayerFormHistory,
-                  RankedRating, ActivityLog, UserStats, UserRoster):
+                  RankedRating, ActivityLog, UserStats, UserRoster,
+                  WorldTourGame, WorldTourResult, WorldTourCaptain):
         deleted[model.__tablename__] = _delete(session, model, model.user_id == uid)
 
     for field in _ZERO_FIELDS:

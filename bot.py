@@ -645,6 +645,7 @@ BOT_MENU_COMMANDS = (
     ("cmtours", "Create a tournament"),
     ("mytours", "View your tournaments"),
     ("rcpl", "Auction League: bid for a squad, then play the season"),
+    ("worldtour", "World Tour: beat 25 great sides with your own XI"),
     ("rewind", "CMU Rewind 2026: ten matches, 22-31 December"),
     ("hitfest", "HitFest: live batting battle"),
     ("hitsix", "HitSix: your daily batting career"),
@@ -2967,6 +2968,8 @@ def main():
 
         from handlers.rewind import register as register_rewind
         register_rewind(app)
+        from handlers.world_tour import register as register_world_tour
+        register_world_tour(app)
         from handlers.hitfest import register as register_hitfest
         register_hitfest(app)
         from handlers.hitsix import register as register_hitsix

@@ -68,6 +68,7 @@ def setUpModule():
 
     from database import Base, engine
     import models  # noqa: F401  (registers the tables on Base)
+    import models_world_tour  # noqa: F401  (reset_user empties these too)
 
     _ENGINE = engine
     Base.metadata.create_all(bind=engine)

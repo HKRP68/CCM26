@@ -2,17 +2,33 @@
 
 The user likes `/clubtour` of another bot (iccprime/prime-pitch) and wants something better here. That repository has **no licence**, so only the idea is used: every side, text, number and line of code here is our own.
 
-**Completed**
-- The match itself, with no Telegram and no database: `services/world_tour/teams.py` (25 historic sides in three ladders, star goals), `game.py` (toss, one tap for one over / five / until a wicket, bowler choice, coach, Super Over; Tests by the spell or to stumps, declaration, follow-on, draw), `daily.py` (one five-over chase a day, the same for everybody).
-- `tools/calibrate_world_tour.py`: plays the ladders by the coach and prints win rates. At equal strength a stage is won about 40 to 60%.
-- `models_world_tour.py` (three new tables), registered in `database.init_db`.
+**Completed** (guide: `docs/world-tour.md`)
+- `/worldtour` (also `/wtour`, `/clubtour`): 25 historic sides on a T20, an ODI and a Test ladder, three stars each, cups, five title defences, Triple Crown, one saved match in each format, a daily chase with a board, world table, records, own stats, match history, a drawn scorecard at the end.
+- Tables `world_tour_captains`, `world_tour_games`, `world_tour_results` (new only; `init_db` makes them). An admin reset empties them.
+- In the slash menu and `/commands`; a tournament-only account can look but not play.
 
 **Decisions to keep**
-- A match uses the engines of `/letsplay`, `/odi` and `/test`; nothing about the cricket is decided in `services/world_tour`.
+- A match uses the engines of `/letsplay`, `/odi` and `/test`; nothing about the cricket is decided in `services/world_tour`. World Tour never writes a `Match`.
+- `store.act` reads, plays with no database open, then saves only if the revision is the same. The coins are paid in that last transaction, after the user row is locked.
+- `new_chase` sets `innings_variance` to 1 and removes weather changes: the engine's hidden luck roll would make the daily board unfair. The luck of the balls stays a captain's own, so taps can not be copied.
+- The daily attempt is a row written before the first ball, so leaving can not buy a second one.
 - `game._one_over` empties `record_deliveries` and `highlight_log` of the saved state. Checked: the same seed gives the same scorecard with and without this.
-- Test levels are the only place to change the difficulty: `Stage.level`.
+- Difficulty is `Stage.level` only. At equal strength the coach wins a T20 or ODI about 40 to 60% of the time (`tools/calibrate_world_tour.py`).
+- A pack is given only when exactly one active pack has the name; otherwise it waits in `progress["owed"]`.
 
-**Pending / next step**: `services/world_tour/rewards.py` and `store.py` (progress, coins, saved matches), then `views.py`, `handlers/world_tour.py`, registration, tests, `docs/world-tour.md`.
+**Modified files**
+- New: `services/world_tour/` (7 files), `models_world_tour.py`, `handlers/world_tour.py`, `tools/calibrate_world_tour.py`, `docs/world-tour.md`, `tests/test_world_tour_game.py`, `test_world_tour_store.py`, `test_world_tour_telegram.py`, `_world_tour_world.py`.
+- `database.py` (registers the tables), `bot.py` (menu line, `register`), `services/command_catalog.py`, `services/tournament_only_guard.py` (`wtr:`), `services/user_reset_service.py`, `BOT_COMMANDS.md`; the two reset tests register the new tables, the two menu tests know the command.
+
+**Known bugs**: none new. Old failures, the same without this work (checked in a clean copy of `1ce17b9`, or in a run before the first change): `test_admin_fixture_delete_and_reset` 1, `test_auction_focus` 1, `test_bot_menu_commands` 1, `test_concussion_substitute` 2, `test_franchise_command_migration` 1, `test_live_event_gameplay_registration` 1, `test_night_outage_fixes` 2.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): new: `test_world_tour_game` 29, `test_world_tour_store` 11, `test_world_tour_telegram` 12. All 59 files that read the bot menu, command list, database start, guard, reset or Rewind: only the old failures above.
+
+**Balance** (the coach plays both sides): T20 30 to 60% at +1 strength; daily chases 40 to 70%; Tests are even in a mirror match (40 won, 40 lost, 20 drawn), and strength counts for less there: +8 is about 50% won.
+
+**Pending**: a pull request, when the user asks for one; then a deploy of the main bot. Not tried on a live Telegram chat.
+
+**Next step**: ask the user whether to open the pull request.
 
 ## 30 Dec 2026 (2): players in their team's jersey
 

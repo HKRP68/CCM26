@@ -1,0 +1,534 @@
+"""The World Tour screens. Each is one card that edits itself, with an HTML twin."""
+from telegram import InlineKeyboardButton as Button
+
+from engine.approach_modifiers import BATTING_APPROACHES, BOWLING_APPROACHES
+from services import bot_captain, cipl_match as cm
+from services import fiveday_match as fd, fiveday_rules as D, fiveday_story as story
+from services import mtest_forecast, mtest_match as M
+from services.rewind.views import Card, _rows
+from services.world_tour import daily, game as G, rewards as W, teams as T
+
+PACE_LABELS = {"1": "1 over", "5": "5 overs", "w": "To next wicket"}
+TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
+SHORT = {"Rotate Strike": "Rotate", "Ultra Attack": "Ultra"}
+COINS = "🪙"
+
+
+def key(tg, text, *route):
+    return Button(text, callback_data=":".join(map(str, ("wtr", tg, *route))))
+
+
+def _stars(got):
+    return "".join("★" if g else "☆" for g in got)
+
+
+def _title(stage, level=0):
+    return stage.name + (f" · Defence {level}" if level else "")
+
+
+# ════════════════════════════════════════════════════════════════════
+# The tour
+# ════════════════════════════════════════════════════════════════════
+
+def home(tg, data):
+    p = data["progress"]
+    c = Card("🌏 World Tour")
+    rows = []
+    for fmt, spec in T.FORMATS.items():
+        side, level = T.ladder(fmt), W.top_level(p, fmt)
+        rows.append([f"{spec['icon']} {spec['short']}" + (f" · D{level}" if level else ""),
+                     f"{W.beaten(p, fmt, level)}/{len(side)}",
+                     f"{W.star_count(p, fmt)}/{3 * len(side)}",
+                     spec["badge"] if W.beaten(p, fmt) >= len(side) else "–"])
+    c.table(["Tour", "Beaten", "Stars", "Cup"], rows)
+    if not p["stars"] and not data["live"]:
+        c.line("Take your own XI around the world and through history. Beat 25 great sides in "
+               "three formats. Every side has three stars to win, and every match can be left "
+               "and picked up later.")
+    line = f"⭐ {W.star_count(p)} of {3 * len(T.STAGES)} stars"
+    if data["rank"]:
+        line += f" · World rank {data['rank']}"
+    c.line(line, True)
+    if p["owed"]:
+        c.line("🎁 On its way: " + ", ".join(name for name, _ in p["owed"]) + ".")
+    keys = []
+    for fmt, spec in T.FORMATS.items():
+        mark = "▶️" if fmt in data["live"] else spec["icon"]
+        keys.append(key(tg, f"{mark} {spec['short']}", "lad", fmt, W.top_level(p, fmt)))
+    c.keys.append(keys)
+    if data["day"] >= 1:
+        mark = {None: "🎯", "playing": "▶️"}.get(data["daily"], "✅")
+        c.keys.append([key(tg, f"{mark} Daily chase · Day {data['day']}", "day")])
+    c.keys.append([key(tg, "🏅 World table", "top", 0), key(tg, "📖 Records", "rec")])
+    c.keys.append([key(tg, "👤 My tour", "me"), key(tg, "🎁 Rewards", "how")])
+    return c
+
+
+def ladder(tg, fmt, level, progress, live):
+    spec, side = T.FORMATS[fmt], T.ladder(fmt)
+    level = min(level, W.top_level(progress, fmt))
+    done = W.beaten(progress, fmt, level)
+    c = Card(f"{spec['icon']} {spec['name']}" + (f" · Defence {level}" if level else ""))
+    if level:
+        c.line(f"Every side is {T.LEVEL_STEP * level} points stronger than the first time.")
+    c.table(["", "Side", "Level", "Stars"], [
+        ["✅" if i < done else "🏏" if i == done else "🔒",
+         s.name + (" 👑" if s.boss else ""), T.strength(s, level),
+         _stars(W.stars_of(progress, s.id))] for i, s in enumerate(side)])
+    if done >= len(side):
+        c.line(f"{spec['badge']} {'Title defended' if level else 'You won the ' + spec['cup']}!", True)
+        if level < T.MAX_LEVEL:
+            c.line(f"Now defend it: {len(side)} stronger sides are waiting.")
+            c.keys.append([key(tg, f"🛡 Title defence {level + 1}", "lad", fmt, level + 1)])
+    else:
+        c.line(f"Next: {side[done].name}, for {W.first_win(side[done], level):,} coins "
+               f"and up to three stars.", True)
+    if live:
+        c.keys.append([key(tg, f"▶️ Continue against {T.BY_ID[live[0]].name}", "g", fmt)])
+    buttons = [key(tg, f"{'🏏' if i == done else '↻'} {s.name}", "st", s.id, level)
+               for i, s in enumerate(side) if i <= done]
+    if done < len(side):
+        c.keys.append([buttons.pop()])
+    c.keys.extend(_rows(buttons))
+    nav = []
+    if level:
+        nav.append(key(tg, "‹ " + (f"Defence {level - 1}" if level > 1 else "First tour"),
+                       "lad", fmt, level - 1))
+    nav.append(key(tg, "🌏 World Tour", "home"))
+    c.keys.append(nav)
+    return c
+
+
+def _conditions(pitch, cond):
+    return " · ".join(filter(None, (f"{pitch} pitch", cond.get("weather"),
+                                    f"{cond['temperature']}°C" if cond.get("temperature") else "")))
+
+
+def preview(tg, stage, level, progress):
+    c = Card(f"{T.FORMATS[stage.fmt]['icon']} {_title(stage, level)}")
+    c.line(stage.story)
+    c.line(f"📍 {stage.ground} · {stage.pitch} pitch")
+    c.line(f"Level {T.strength(stage, level)} · Captain: "
+           f"{bot_captain.PERSONAS[stage.persona]['label']}")
+    got = W.stars_of(progress, stage.id)
+    c.line("Stars", True)
+    for have, text in zip(got, ["Win the match"] + [T.goal_text(g) for g in stage.stars]):
+        c.line(f"{'★' if have else '☆'} {text}")
+    if not all(got):
+        c.line("Stars two and three only count in a win. You can take them in different matches.")
+    c.details(f"{stage.name} XI", [
+        f"{i}. {p['name']} · " + {"Bowler": f"{p['bowl_rating']} ball",
+                                  "All-rounder": f"{p['bat_rating']} bat, {p['bowl_rating']} ball"}
+        .get(p["category"], f"{p['bat_rating']} bat")
+        + "".join(f" · {t['emoji']} {t['display_name']}" for t in p["traits"])
+        for i, p in enumerate(T.build_xi(stage, level), 1)])
+    c.keys.append([key(tg, "🪙 Go to the toss", "go", stage.id, level)])
+    c.keys.append([key(tg, "‹ Ladder", "lad", stage.fmt, level)])
+    return c
+
+
+# ════════════════════════════════════════════════════════════════════
+# A match
+# ════════════════════════════════════════════════════════════════════
+
+def match(tg, view, note=""):
+    g = view["game"]
+    if g["phase"] == "left":
+        c = Card("🏳 Match given up")
+        c.keys.append([key(tg, "‹ Ladder", "lad", g["fmt"], g["level"])])
+        return c
+    stage = T.BY_ID[g["stage"]] if g["kind"] == "tour" else None
+    if stage:
+        c = Card(f"{T.FORMATS[stage.fmt]['icon']} {T.FORMATS[stage.fmt]['short']} World Tour · "
+                 f"{_title(stage, g['level'])}")
+    else:
+        c = Card(f"🎯 Daily chase · Day {g['day']} · {g['chase']['title']}")
+    if note:
+        c.line(f"ℹ️ {note}")
+
+    def move(text, what):
+        return key(tg, text, "m", view["slot"], view["revision"], what)
+
+    asked = G.turn(g)
+    {"toss": _toss, "choose": _choose, "done": _done}.get(asked, _live)(c, g, asked, move, stage, tg)
+    if asked != "done":
+        last = [key(tg, "🌏 Save and leave", "home")]
+        if stage:
+            last.append(key(tg, "🏳 Give up", "q", view["slot"], view["revision"]))
+        c.keys.append(last)
+    return c
+
+
+def _toss(c, g, asked, move, stage, tg):
+    c.line(f"📍 {g['ground']}")
+    c.line(_conditions(g["pitch"], g["conditions"]))
+    c.line("The captains are in the middle. Call it.", True)
+    c.keys.append([move("🪙 Heads", "toss.heads"), move("🪙 Tails", "toss.tails")])
+
+
+def _choose(c, g, asked, move, stage, tg):
+    c.line(f"It's {g['toss']['landed']}. You won the toss!", True)
+    c.line(_conditions(g["pitch"], g["conditions"]))
+    c.keys.append([move("🏏 Bat first", "elect.bat"), move("🎾 Bowl first", "elect.bowl")])
+
+
+def _toss_line(g):
+    who = "You" if g["toss"]["winner"] == "me" else g["names"][1]
+    return f"{who} won the toss and chose to {g['toss']['call']}."
+
+
+def _live(c, g, asked, move, stage, tg):
+    if not g["last"] and not g["innings"] and g["kind"] == "tour":
+        c.line(_toss_line(g))
+    (_test if g["fmt"] == "test" else _overs)(c, g, asked, move)
+    if stage:
+        c.line("☆ " + " · ".join(T.goal_text(goal) for goal in stage.stars))
+
+
+def _overs(c, g, asked, move):
+    s = g["live"]
+    s_score = f"{s['bat_team_name']}  {cm.format_score(s)}  ({s['current_over'] - 1}.{s['current_ball']}/{s['overs']})"
+    if g["super"]:
+        c.line("⚡ Super Over", True)
+    c.line(s_score, True)
+    if s["target"]:
+        need = s["target"] - s["total_runs"]
+        left = cm.total_balls(s) - cm.balls_bowled(s)
+        text = f"Need {need} from {left} balls"
+        chance = None if g["super"] else cm.chase_chance_now(s)
+        if chance:
+            mine = chance["chasing_chance"] if asked == "bat" else 100 - chance["chasing_chance"]
+            text += f" · Your chance {round(mine)}%"
+        c.line(text)
+    else:
+        c.line(f"Run rate {cm.current_run_rate(s):.2f}")
+    _batters(c, s)
+    if g["last"]:
+        c.table(["Over", "Bowler", "Balls", "Runs"], [
+            [o["over"], o["bowler"].split()[-1], " ".join(o["balls"]),
+             f"{o['runs']}" + (f"/{o['wickets']}" if o["wickets"] else "")] for o in g["last"]])
+    _told(c, g)
+    bowler = s["current_bowler"]
+    if asked == "bat":
+        c.line(f"🎾 Next over: {_bowler(s, bowler)}")
+        c.line("🔔 How do you bat?", True)
+        c.keys.extend(_rows([move(f"{e} {SHORT.get(t, t)}", f"bat.{k}")
+                             for k, e, t in BATTING_APPROACHES]
+                            + [move("🧢 Ask the coach", "coach")], 3))
+    else:
+        c.line(f"🎾 Your bowler: {_bowler(s, bowler)}")
+        c.line("🔔 Pick a bowler and a plan", True)
+        rid = str(bowler["roster_id"])
+        c.keys.extend(_rows([
+            move(("✅ " if str(p["roster_id"]) == rid else "") + _figures(s, p), f"bowler.{i}")
+            for i, p in enumerate(G.bowlers(g))]))
+        c.keys.extend(_rows([move(f"{e} {SHORT.get(t, t)}", f"bowl.{k}")
+                             for k, e, t in BOWLING_APPROACHES]
+                            + [move("🧢 Ask the coach", "coach")], 3))
+    c.keys.append([move(("• " if g["pace"] == k else "") + t, f"pace.{k}")
+                   for k, t in PACE_LABELS.items()])
+    _scorecard(c, g)
+
+
+def _batters(c, s):
+    order = s["batting_order"]
+    pair = [order[i] for i in dict.fromkeys((s["striker_idx"], s["non_striker_idx"]))
+            if i < len(order)]
+    rows = []
+    for n, p in enumerate(pair):
+        b = s["bat_stats"][str(p["roster_id"])]
+        rows.append([p["name"] + (" *" if n == 0 else ""), b["runs"], b["balls"], b["fours"], b["sixes"]])
+    c.table(["Batter", "R", "B", "4s", "6s"], rows)
+
+
+def _spell(w):
+    return f"{w['wickets']}/{w['runs']} ({w['balls'] // 6}{'.' + str(w['balls'] % 6) if w['balls'] % 6 else ''})"
+
+
+def _bowler(s, p):
+    w = s["bowl_stats"][str(p["roster_id"])]
+    return f"{p['name']} · {p['bowl_rating']} · {p['bowl_style']}" + (f" · {_spell(w)}" if w["balls"] else "")
+
+
+def _figures(s, p):
+    w = s["bowl_stats"][str(p["roster_id"])]
+    return f"{p['name'].split()[-1]} {p['bowl_rating']}" + (f" · {_spell(w)}" if w["balls"] else "")
+
+
+def _told(c, g):
+    for text in g["shouts"]:
+        c.line(text)
+    if g.get("read") and g["fmt"] != "test":
+        c.line(f"🧠 {g['read']}")
+
+
+def _test(c, g, asked, move):
+    s = g["live"]
+    v = s["view"]
+    for inn in s["archive"]:
+        score = f"{inn['runs']}" if inn["wickets"] >= 10 else f"{inn['runs']}/{inn['wickets']}"
+        c.line(f"{M.team(s, inn['bat'])['name']}  {score}")
+    c.line(f"Day {s['clock']['day']} · {fd.session_name(s)} · {fd.next_break(s)} in "
+           f"{story.count(fd.spell_left(s), 'over')} · {story.sky_line(s['weather'])}")
+    if asked == "follow_on":
+        c.line(f"You lead by {M.lead(s, g['me'])}. Send them in again?", True)
+        c.keys.append([move("🔁 Enforce the follow-on", "follow.yes"), move("🏏 Bat again", "follow.no")])
+        _told(c, g)
+        return
+    bat = M.batting_idx(s)
+    c.line(f"{M.team(s, bat)['name']}  {cm.format_score(v)}  ({cm.balls_bowled(v) // 6} overs)", True)
+    if v["target"]:
+        c.line(f"Need {v['target'] - v['total_runs']} more to win · {fd.overs_left(s)} overs left in the match")
+    elif s["innings_no"] > 1:
+        lead = M.lead(s, g["me"])
+        c.line("Scores level" if not lead else f"You {'lead' if lead > 0 else 'trail'} by {abs(lead)}")
+    odds = mtest_forecast.forecast(s)
+    if odds:
+        win, loss = (odds["bat"], odds["bowl"]) if asked == "bat" else (odds["bowl"], odds["bat"])
+        c.line(f"Your chances: win {win}% · draw {odds['draw']}% · lose {loss}%")
+    _batters(c, v)
+    c.line(f"{fd.pitch_label(s)} pitch · {fd.ball_label(v)}")
+    if g["last"]:
+        c.table(["Spell", "Overs", "Score", "Bowlers"], [
+            [f"D{o['day']} {o['session']}", o["overs"], f"{o['runs']}/{o['wickets']}",
+             " & ".join(b.split()[-1] for b in o["bowlers"])] for o in g["last"]])
+    _told(c, g)
+    if asked == "bat":
+        pair = v["field"]["bowlers"]
+        names = {str(p["roster_id"]): p for p in v["bowl_xi"]}
+        c.line("🎾 Bowling next: " + " & ".join(names[str(r)]["name"] for r in pair))
+        c.line("🔔 How do you bat?", True)
+        plans, verb = D.TEMPOS, "bat"
+    else:
+        pair = [str(r) for r in G.suggested_pair(g)]
+        c.line("🔔 Pick two bowlers and a plan", True)
+        c.keys.extend(_rows([
+            move(("✅ " if str(p["roster_id"]) in pair else "") + _figures(v, p), f"bowler.{i}")
+            for i, p in enumerate(G.bowlers(g))]))
+        plans, verb = D.PLANS, "bowl"
+    c.keys.extend(_rows([move(f"{x['emoji']} {x['label']}", f"{verb}.{k}") for k, x in plans.items()]
+                        + [move("🧢 Ask the coach", "coach")], 3))
+    c.keys.append([move(("• " if g["pace"] == k else "") + t, f"pace.{k}")
+                   for k, t in TEST_PACE_LABELS.items()])
+    extra = []
+    if asked == "bat" and fd.can_declare(s):
+        extra.append(move("✋ Declare", "declare"))
+    if fd.can_shake(s):
+        extra.append(move("🤝 Shake hands, draw", "draw"))
+    if extra:
+        c.keys.append(extra)
+
+
+def _innings_lines(inn):
+    out = [f"{inn['team']} {inn['runs']}" + ("" if inn["all_out"] else f"/{inn['wickets']}")
+           + f" ({inn['overs']})"]
+    for b in inn["batting"]:
+        if b["balls"] or b["out"]:
+            out.append(f"{b['name']} {b['runs']}{'' if b['out'] else '*'} ({b['balls']})")
+    out.append("Bowling: " + ", ".join(f"{w['name']} {w['wkts']}/{w['runs']} ({w['overs']})"
+                                       for w in inn["bowling"]))
+    return out
+
+
+def _scorecard(c, g):
+    lines = [line for inn in g["innings"] for line in (_innings_lines(inn) + [""])]
+    if lines:
+        c.details("Scorecard", lines[:-1])
+
+
+def _done(c, g, asked, move, stage, tg):
+    res = g["result"]
+    c.line({"won": "🏆 ", "drawn": "🤝 ", "lost": ""}[res["outcome"]] + res["text"], True)
+    c.table(["Innings", "Score", "Overs"], [
+        [i["team"] + (" · Super Over" if i["super"] else ""),
+         f"{i['runs']}" + ("" if i["all_out"] else f"/{i['wickets']}"
+                           + (" dec" if i["declared"] else "")), i["overs"]]
+        for i in g["innings"]])
+    if res["potm"]:
+        c.line(f"🏅 Player of the match: {res['potm']}")
+    if stage:
+        for got, text in zip(G.stars(g), ["Win the match"] + [T.goal_text(x) for x in stage.stars]):
+            c.line(f"{'★' if got else '☆'} {text}")
+    prize = g.get("reward") or {}
+    if prize.get("crown"):
+        c.line("👑 TRIPLE CROWN! All three cups are yours.", True)
+    elif prize.get("title"):
+        c.line(f"{T.FORMATS[g['fmt']]['badge']} "
+               + (f"Title defence {g['level']} complete!" if g["level"]
+                  else f"You won the {T.FORMATS[g['fmt']]['cup']}!"), True)
+    if prize.get("lines"):
+        c.table(["Reward", ""], prize["lines"])
+    elif res["outcome"] == "lost":
+        c.line("No coins for a defeat. Try them again whenever you like.")
+    elif stage:
+        c.line(f"You have had your {W.REPEATS_A_DAY} repeat rewards for today.")
+    _scorecard(c, g)
+    if stage is None:
+        c.keys.append([key(tg, "🏅 Today's board", "dt", g["day"])])
+        c.keys.append([key(tg, "🌏 World Tour", "home")])
+        return
+    side = T.ladder(g["fmt"])
+    step = side.index(stage)
+    if res["outcome"] == "won" and step + 1 < len(side):
+        nxt = side[step + 1]
+        c.keys.append([key(tg, f"▶️ Next: {nxt.name}", "st", nxt.id, g["level"])])
+    c.keys.append([key(tg, "↻ Play them again", "st", stage.id, g["level"]),
+                   key(tg, "‹ Ladder", "lad", g["fmt"], g["level"])])
+
+
+def give_up(tg, view):
+    c = Card("🏳 Give up this match?")
+    c.line("It goes down as a defeat. To pause instead, just leave: the match is saved.")
+    c.keys.append([key(tg, "🏳 Yes, give up", "x", view["slot"], view["revision"]),
+                   key(tg, "‹ Back to the match", "g", view["slot"])])
+    return c
+
+
+# ════════════════════════════════════════════════════════════════════
+# The daily chase and the boards
+# ════════════════════════════════════════════════════════════════════
+
+def day(tg, number, state):
+    ch = daily.chase(number)
+    bat, bowl = T.BY_ID[ch["bat"]], T.BY_ID[ch["bowl"]]
+    c = Card(f"🎯 Daily chase · Day {number}")
+    c.line(ch["title"], True)
+    c.line(f"You are {bat.name}. {bowl.name} are bowling at {bowl.ground}, on a "
+           f"{ch['pitch'].lower()} pitch.")
+    c.line(f"Need {ch['target']} from {ch['overs']} overs with {ch['wickets']} wickets in hand.", True)
+    c.line("The same for every captain, and one attempt each. You need no squad. The fastest "
+           "winner leads the board.")
+    c.line(f"{COINS} {W.DAILY_WIN:,} coins for a win, {W.DAILY_PLAY:,} for playing.")
+    if state is None:
+        c.keys.append([key(tg, "🏏 Start the chase", "gd")])
+    else:
+        c.keys.append([key(tg, "▶️ Continue" if state == "playing" else "📋 My scorecard", "g", "daily")])
+    c.keys.append([key(tg, "🏅 Board", "dt", number), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def daily_table(tg, data, today):
+    n = data["day"]
+    c = Card(f"🏅 Daily chase · Day {n}")
+    ch = daily.chase(n)
+    c.line(f"{ch['title']} · {T.BY_ID[ch['bat']].name}, {ch['target']} from {ch['overs']} overs")
+    if data["rows"]:
+        c.table(["#", "Captain", "Result"],
+                [[i, name, detail] for i, (name, detail, _) in enumerate(data["rows"], 1)])
+    else:
+        c.line("Nobody has finished this chase yet.")
+    if data["place"]:
+        c.line(f"You: {data['place']}. {data['mine']}", True)
+    nav = []
+    if n > 1:
+        nav.append(key(tg, f"‹ Day {n - 1}", "dt", n - 1))
+    if n < today:
+        nav.append(key(tg, f"Day {n + 1} ›", "dt", n + 1))
+    if nav:
+        c.keys.append(nav)
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def _pages(c, tg, route, page, more):
+    nav = []
+    if page:
+        nav.append(key(tg, "‹ Previous", route, page - 1))
+    if more:
+        nav.append(key(tg, "Next ›", route, page + 1))
+    if nav:
+        c.keys.append(nav)
+
+
+def table(tg, page, rows):
+    c = Card("🏅 World table")
+    if rows:
+        c.table(["#", "Captain", "Stars", "Titles"], [
+            [page * 10 + i, r["name"] + (" 👑" if r["crown"] else ""), r["stars"], r["titles"] or "–"]
+            for i, r in enumerate(rows[:10], 1)])
+        c.line("By stars, then titles, then who got there first. 👑 has won all three cups.")
+    else:
+        c.line("No stars won yet. The first captain to beat a side leads the world.")
+    _pages(c, tg, "top", page, len(rows) > 10)
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def records(tg, data):
+    c = Card("📖 World Tour records")
+    empty = True
+    for fmt, (bats, bowls) in data.items():
+        if not (bats or bowls):
+            continue
+        empty = False
+        c.line(f"{T.FORMATS[fmt]['icon']} {T.FORMATS[fmt]['name']}", True)
+        c.table(["Player", "Record", "Captain"], [list(r) for r in (*bats, *bowls)])
+    if empty:
+        c.line("No match has been finished yet.")
+    c.line("Players of a captain's own XI. Bowling in a Test is for the whole match.")
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def mine(tg, data):
+    p = data["progress"]
+    c = Card(f"👤 {data['name']}{' 👑' if data['crown'] else ''}")
+    c.line(f"⭐ {W.star_count(p)} stars · {W.titles(p)} titles"
+           + (f" · World rank {data['rank']}" if data["rank"] else ""), True)
+    rows = [[T.FORMATS[f]["short"], b["played"], b["won"], b["runs"], b["wickets"], b["sixes"],
+             f"{b['hundreds']}/{b['fifties']}"] for f, b in p["book"].items()]
+    if rows:
+        c.table(["", "P", "W", "Runs", "Wkts", "6s", "100/50"], rows)
+    totals = {}
+    for b in p["book"].values():
+        for name, (runs, wickets) in b["players"].items():
+            t = totals.setdefault(name, [0, 0])
+            t[0] += runs
+            t[1] += wickets
+    if totals:
+        bat = max(totals.items(), key=lambda kv: kv[1][0])
+        bowl = max(totals.items(), key=lambda kv: kv[1][1])
+        c.line(f"🏏 Most runs: {bat[0]}, {bat[1][0]:,}")
+        c.line(f"🎾 Most wickets: {bowl[0]}, {bowl[1][1]}")
+    c.line(f"🎯 Daily chases: {data['days'][1]} won of {data['days'][0]}")
+    c.line(f"{COINS} Earned on tour: {data['coins']:,} coins")
+    c.keys.append([key(tg, "📜 My matches", "his", 0), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+_MARK = {"won": "✅", "lost": "❌", "drawn": "🤝"}
+
+
+def history(tg, page, rows):
+    c = Card("📜 My matches")
+    if rows:
+        c.table(["", "Match", "Result"], [
+            [_MARK[r.outcome],
+             f"Daily · Day {r.day}" if r.day else
+             f"{T.FORMATS[r.fmt]['short']} · {T.BY_ID[r.stage].name}"
+             + (f" · D{r.level}" if r.level else ""),
+             r.detail + (f" {'★' * r.stars}" if r.stars else "")] for r in rows[:10]])
+    else:
+        c.line("No finished match yet.")
+    _pages(c, tg, "his", page, len(rows) > 10)
+    c.keys.append([key(tg, "‹ My tour", "me")])
+    return c
+
+
+def rewards(tg):
+    c = Card("🎁 World Tour rewards")
+    c.table(["", "T20", "ODI", "Test"], [
+        ["First win", *(f"{W.first_win(T.ladder(f)[0], 0):,} to {W.first_win(T.ladder(f)[-1], 0):,}"
+                        for f in T.FORMATS)],
+        ["Each star", *(f"{W.STAR[f]:,}" for f in T.FORMATS)],
+        ["Win again, or draw", *(f"{W.REPEAT[f]:,}" for f in T.FORMATS)]])
+    c.line(f"Repeat rewards: {W.REPEATS_A_DAY} a day. Title defences pay half of a first win.")
+    c.line(f"Halfway up a ladder: {W.HALFWAY_PACK}")
+    c.line(f"A cup: {W.TROPHY_PACK} and {W.TROPHY_GEMS} gems")
+    c.line(f"Every star of a ladder: {W.ALL_STARS_GEMS} gems")
+    c.line(f"A title defended: {W.DEFENCE_PACK}")
+    c.line(f"👑 Triple Crown, all three cups: {W.CROWN_PACK}", True)
+    c.line(f"🎯 Daily chase: {W.DAILY_WIN:,} coins for a win, {W.DAILY_PLAY:,} for playing")
+    c.line("Packs go to your inventory. Open them with /openpack.")
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c

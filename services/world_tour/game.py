@@ -14,6 +14,7 @@ match (``engine.sim.report``), so the drawn summary cards work as they are.
 from contextlib import contextmanager
 from types import SimpleNamespace
 import random
+import re
 
 from engine import pitch_registry
 from engine.approach_modifiers import BATTING_KEYS, BOWLING_KEYS
@@ -79,7 +80,12 @@ def new_chase(chase, title):
     _open(g, ME, FOE, chase["overs"], chase["wickets"])
     g["live"].update(innings=2, target=chase["target"], inn1_runs=chase["target"] - 1,
                      inn1_bat_team=foe.name)
-    _prepare(g)
+    # Every captain starts the same match: no luck of the day, no change of weather,
+    # and their best bowler first. Only the balls themselves are anybody's guess.
+    g["live"]["innings_variance"] = 1.0
+    g["live"]["conditions"] = dict(g["live"]["conditions"], timeline=[])
+    g["live"]["current_bowler"] = max(
+        cm.eligible_bowlers(g["live"]), key=lambda p: (p["bowl_rating"], -p["roster_id"]))
     return g
 
 
@@ -283,7 +289,7 @@ def _one_over(g, asked, pick):
         bot.observe_over(s, summary)
     g["last"] = (g["last"] + [dict(
         over=summary["over_no"], bowler=bowler, runs=summary["over_runs"],
-        wickets=summary["over_wickets"], balls=list(map(str, summary["over_timeline"])),
+        wickets=summary["over_wickets"], balls=[re.sub(r"[\[\]]| (?=🅽)", "", str(b)).strip() for b in summary["over_timeline"]],
         bat=summary["batting_approach"], bowl=summary["bowling_approach"])])[-5:]
     _shout(g, before, s)
     note = bot.take_read_note(s)
@@ -305,6 +311,10 @@ def _innings_over(g):
     g["innings"].append(_file(g, s))
     if s["innings"] == 1:
         cm.end_first_innings(s)
+        done = g["innings"][-1]
+        score = f"{done['runs']}" + ("" if done["all_out"] else f"/{done['wickets']}")
+        g["shouts"] = (g["shouts"] + [
+            f"🔚 {done['team']} finish on {score}. {done['bowling_team']} need {s['target']}."])[-SHOUTS:]
         _prepare(g)
         return
     res = cm.compute_result(s)

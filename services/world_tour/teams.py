@@ -330,7 +330,7 @@ STAGES = (
           Glenn McGrath; l; 34; 96; F; bowl_powerplay"""), boss=True),
 
     # ── Test ─────────────────────────────────────────────────────────
-    Stage("test-zim98", "test", "Zimbabwe 1998", "ZIM", 75, "Dry", "Rawalpindi Cricket Stadium",
+    Stage("test-zim98", "test", "Zimbabwe 1998", "ZIM", 70, "Dry", "Rawalpindi Cricket Stadium",
           "grinder", "easy",
           "Won a Test series in Pakistan, their first away from home.",
           (("batter", 80), ("day", 4)), _side("""
@@ -345,7 +345,7 @@ STAGES = (
           Paul Strang; l; 60; 79; L;
           Henry Olonga; l; 40; 77; F;
           Pommie Mbangwa; l; 34; 76; M;""")),
-    Stage("test-eng05", "test", "England 2005", "ENG", 79, "Green", "The Oval",
+    Stage("test-eng05", "test", "England 2005", "ENG", 75, "Green", "The Oval",
           "aggressor", "normal",
           "Four fast bowlers and Flintoff's summer. The Ashes came home after sixteen years.",
           (("bowler", 6), ("day", 4)), _side("""
@@ -360,7 +360,7 @@ STAGES = (
           Matthew Hoggard; l; 45; 86; M; bowl_powerplay
           Steve Harmison; l; 42; 88; F;
           Simon Jones*; l; 38; 87; F; bowl_spell_builder""")),
-    Stage("test-sa12", "test", "South Africa 2012", "SA", 83, "Bouncy", "Newlands Cricket Ground",
+    Stage("test-sa12", "test", "South Africa 2012", "SA", 80, "Bouncy", "Newlands Cricket Ground",
           "grinder", "normal",
           "Took the number one ranking from England at Lord's. Amla made 311 not out at The Oval.",
           (("batter", 125), ("big_win", (100, 6))), _side("""
@@ -375,7 +375,7 @@ STAGES = (
           Dale Steyn; l; 42; 96; F; bowl_wicket_hunter
           Morne Morkel*; l; 40; 90; F;
           Imran Tahir; l; 34; 79; L;""")),
-    Stage("test-ind21", "test", "India 2021", "IND", 86, "Dusty", "M.A. Chidambaram Stadium",
+    Stage("test-ind21", "test", "India 2021", "IND", 84, "Dusty", "M.A. Chidambaram Stadium",
           "tactician", "hard",
           "Half this side was injured when India ended Australia's 32 years unbeaten at the Gabba. "
           "Today they are all fit.",
@@ -391,7 +391,7 @@ STAGES = (
           Mohammed Shami; l; 42; 91; F;
           Ishant Sharma; l; 38; 88; F;
           Jasprit Bumrah; l; 34; 95; F; bowl_spell_builder""")),
-    Stage("test-wi84", "test", "West Indies 1984", "WI", 88, "Bouncy", "Sabina Park",
+    Stage("test-wi84", "test", "West Indies 1984", "WI", 87, "Bouncy", "Sabina Park",
           "aggressor", "hard",
           "Won 5-0 in England. Greenidge's double hundred chased 342 at Lord's on the last day.",
           (("wkts_lost", 16), ("batter", 150)), _side("""

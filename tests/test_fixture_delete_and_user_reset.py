@@ -49,6 +49,7 @@ def setUpModule():
     from sqlalchemy import event
     from database import Base, engine
     import models  # noqa: F401  (registers the tables on Base)
+    import models_world_tour  # noqa: F401  (reset_user empties these too)
 
     @event.listens_for(engine, "connect")
     def _fk_on(dbapi_conn, _record):

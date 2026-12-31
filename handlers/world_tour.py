@@ -1,0 +1,175 @@
+"""/worldtour: one captain, three ladders, one card that edits itself."""
+import asyncio
+import logging
+
+from telegram.error import TelegramError
+from telegram.ext import CallbackQueryHandler, CommandHandler
+
+from services import rich_message as R
+from services.world_tour import daily, rewards as W, store as S, teams as T, views as V
+from services.world_tour.game import RuleError
+
+logger = logging.getLogger(__name__)
+COMMANDS = ("worldtour", "wtour", "clubtour")
+OLD = "That button is too old. Send /worldtour."
+
+
+async def _db(fn, *args):
+    return await asyncio.to_thread(S.run, fn, *args)
+
+
+def _number(text, top):
+    if not (text.isascii() and text.isdecimal() and len(text) <= 9 and int(text) <= top):
+        raise RuleError(OLD)
+    return int(text)
+
+
+def parse(data, tg):
+    """``wtr:<owner>:<route>:<args>`` as ``(route, args)``, for its owner only."""
+    parts = data.split(":")
+    if len(parts) < 3 or parts[1] != str(tg):
+        raise RuleError("This is another captain's tour. Send /worldtour for your own.")
+    route, args = parts[2], parts[3:]
+    if route in ("home", "day", "gd", "rec", "me", "how") and not args:
+        return route, ()
+    if route == "lad" and len(args) == 2 and args[0] in T.FORMATS:
+        return route, (args[0], _number(args[1], T.MAX_LEVEL))
+    if route in ("st", "go") and len(args) == 2 and args[0] in T.BY_ID:
+        return route, (args[0], _number(args[1], T.MAX_LEVEL))
+    if route == "g" and len(args) == 1 and args[0] in S.SLOTS:
+        return route, tuple(args)
+    if route in ("q", "x") and len(args) == 2 and args[0] in S.SLOTS:
+        return route, (args[0], _number(args[1], 10**9))
+    if route == "m" and len(args) == 3 and args[0] in S.SLOTS:
+        return route, (args[0], _number(args[1], 10**9), args[2])
+    if route in ("top", "his", "dt") and len(args) == 1:
+        return route, (_number(args[0], 10**6),)
+    raise RuleError(OLD)
+
+
+def _command(args):
+    word = args[0].lower() if args else ""
+    if word in T.FORMATS:
+        return "lad", (word, 0)
+    routes = {"": ("home", ()), "daily": ("day", ()), "top": ("top", (0,)),
+              "records": ("rec", ()), "me": ("me", ()), "rewards": ("how", ()),
+              "history": ("his", (0,))}
+    if word not in routes:
+        raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, top, "
+                        "records, me, history or rewards.")
+    return routes[word]
+
+
+def screen(db, tg, route, args):
+    """Every page that needs one transaction."""
+    if route == "lad":
+        progress, live = S.ladder(db, tg, args[0])
+        return V.ladder(tg, *args, progress, live)
+    if route == "st":
+        stage, level = T.BY_ID[args[0]], args[1]
+        progress = S.progress(db, S.user(db, tg).id)
+        if not W.stage_open(progress, stage, level):
+            raise RuleError("Beat the side before this one first.")
+        return V.preview(tg, stage, level, progress)
+    if route == "go":
+        view = S.start(db, tg, *args)
+        g = view["game"]
+        other = (g["stage"], g["level"]) != args
+        return V.match(tg, view, "You are still in this match. Finish it first." if other else "")
+    if route == "g":
+        return V.match(tg, S.resume(db, tg, *args))
+    if route == "q":
+        return V.give_up(tg, dict(slot=args[0], revision=args[1]))
+    if route == "x":
+        stage, level = S.give_up(db, tg, *args)
+        return V.preview(tg, T.BY_ID[stage], level, S.progress(db, S.user(db, tg).id))
+    if route == "day":
+        data = S.home(db, tg)
+        if data["day"] < 1:
+            raise RuleError("The daily chase has not started yet.")
+        return V.day(tg, data["day"], data["daily"])
+    if route == "gd":
+        return V.match(tg, S.start_daily(db, tg))
+    if route == "dt":
+        today = daily.number()
+        if not 1 <= args[0] <= today:
+            raise RuleError(OLD)
+        return V.daily_table(tg, S.daily_table(db, tg, args[0]), today)
+    if route == "top":
+        return V.table(tg, args[0], S.table(db, args[0]))
+    if route == "rec":
+        return V.records(tg, S.records(db))
+    if route == "me":
+        return V.mine(tg, S.mine(db, tg))
+    if route == "his":
+        return V.history(tg, args[0], S.history(db, tg, args[0]))
+    if route == "how":
+        return V.rewards(tg)
+    return V.home(tg, S.home(db, tg))
+
+
+async def _show(update, card, fresh=False):
+    if update.callback_query and not fresh:
+        if await R.edit_rich(update.callback_query, card.blocks, card.html, reply_markup=card.markup):
+            return
+    await R.reply_rich(update.effective_message, card.blocks, card.html, reply_markup=card.markup)
+
+
+async def _picture(update, g):
+    """The drawn scorecard of a finished match. The card above already has the result."""
+    from services.world_tour.picture import render
+    try:
+        png = await asyncio.to_thread(render, g)
+        if png:
+            await update.effective_message.reply_photo(png, caption=g["result"]["text"],
+                                                       parse_mode=None)
+    except Exception as exc:
+        logger.warning("World Tour picture not sent (%s)", type(exc).__name__)
+
+
+async def handle(update, context):
+    user, query = update.effective_user, update.callback_query
+    if not user or user.is_bot or not update.effective_message or not update.effective_chat:
+        return
+    tg, finished, note = user.id, None, ""
+    try:
+        route, args = parse(query.data, tg) if query else _command(context.args)
+        if route == "m":
+            try:
+                view = await asyncio.to_thread(S.act, tg, *args)
+                if view["status"] == "done":
+                    finished = view["game"]
+            except S.Moved as exc:
+                # A double tap or an old card: show where the match really is.
+                note = str(exc)
+                view = await _db(S.resume, tg, args[0])
+            card = V.match(tg, view)
+        else:
+            card = await _db(screen, tg, route, args)
+    except RuleError as exc:
+        error = str(exc)
+    except Exception:
+        logger.exception("World Tour screen failed")
+        error = "Something went wrong. Your match is saved: send /worldtour."
+    else:
+        if query:
+            try:
+                await query.answer(note or None)
+            except TelegramError:
+                pass                    # an expired spinner must not hide a saved move
+        await _show(update, card)
+        if finished:
+            await _picture(update, finished)
+        return
+    if query:
+        try:
+            await query.answer(error[:200], show_alert=True)
+        except TelegramError:
+            pass
+    else:
+        await update.effective_message.reply_text(error, do_quote=False)
+
+
+def register(app):
+    app.add_handler(CommandHandler(list(COMMANDS), handle))
+    app.add_handler(CallbackQueryHandler(handle, pattern=r"^wtr:"))

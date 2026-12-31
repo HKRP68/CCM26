@@ -1,0 +1,193 @@
+"""Every screen and button of /worldtour, through the handler."""
+import asyncio
+import json
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from handlers import world_tour as H
+from services.world_tour import daily, game as G, rewards as W, store as S, teams as T, views as V
+from tests._world_tour_world import template, world  # noqa: F401
+from tests.test_world_tour_store import end_it
+
+
+class Chat:
+    """One captain in one chat, tapping the card that is on the screen."""
+
+    def __init__(self, monkeypatch, tg=100):
+        self.tg, self.card, self.texts, self.photos, self.alerts = tg, None, [], [], []
+
+        async def show(update, card, fresh=False):
+            self.card = card
+        monkeypatch.setattr(H, "_show", show)
+        self.message = SimpleNamespace(reply_text=self._text, reply_photo=self._photo)
+
+    async def _text(self, text, **kw):
+        self.texts.append(text)
+
+    async def _photo(self, png, **kw):
+        self.photos.append(png)
+
+    def _update(self, query=None):
+        return SimpleNamespace(effective_user=SimpleNamespace(id=self.tg, is_bot=False),
+                               effective_message=self.message, callback_query=query,
+                               effective_chat=SimpleNamespace(id=self.tg))
+
+    def send(self, *args):
+        asyncio.run(H.handle(self._update(), SimpleNamespace(args=list(args))))
+        return self
+
+    def data(self, data):
+        async def answer(text=None, show_alert=False):
+            self.alerts.append(text)
+        asyncio.run(H.handle(self._update(SimpleNamespace(data=data, answer=answer)),
+                             SimpleNamespace(args=[])))
+        return self
+
+    @property
+    def buttons(self):
+        return {b.text: b.callback_data for row in self.card.keys for b in row}
+
+    def tap(self, words):
+        return self.data(next(d for t, d in self.buttons.items() if words in t))
+
+    def check(self):
+        """What Telegram would refuse, and what a player should never read."""
+        for row in self.card.keys:
+            assert 1 <= len(row) <= 4
+            for b in row:
+                assert len(b.callback_data.encode()) <= 64 and H.parse(b.callback_data, self.tg)
+        plain = re.sub(r"<[^>]+>", "", self.card.html)
+        assert len(self.card.html) < 12_000
+        assert not re.search(r"\bNone\b|\{|\}|\bnan\b", plain), plain
+        return plain
+
+
+@pytest.fixture()
+def chat(world, monkeypatch):  # noqa: F811
+    from services.world_tour import picture
+    monkeypatch.setattr(picture, "render", lambda g: b"png")
+    return Chat(monkeypatch)
+
+
+def test_from_the_command_to_a_result(chat):
+    chat.send().check()
+    chat.tap("T20").check()
+    chat.tap("Netherlands 2009").check()
+    chat.tap("Go to the toss").check()
+    chat.tap("Heads").check()
+    if "🏏 Bat first" in chat.buttons:
+        chat.tap("Bat first").check()
+    chat.tap("To next wicket").check()
+    for _ in range(90):
+        if "↻ Play them again" in chat.buttons:
+            break
+        chat.tap("Ask the coach").check()
+    assert "↻ Play them again" in chat.buttons and chat.photos == [b"png"]
+    assert not chat.texts and not [a for a in chat.alerts if a]
+
+
+@pytest.mark.parametrize("fmt", ["odi", "test"])
+def test_a_long_match_shows_every_moment(chat, fmt):
+    side = T.ladder(fmt)[0].name
+    chat.send(fmt).tap(side).tap("Go to the toss").tap("Heads")
+    if "🏏 Bat first" in chat.buttons:
+        chat.tap("Bat first")
+    chat.tap("To next wicket" if fmt == "odi" else "To stumps")
+    for _ in range(120):
+        chat.check()
+        if chat.photos:
+            break
+        chat.tap("follow-on" if "🔁 Enforce the follow-on" in chat.buttons else "Ask the coach")
+    assert chat.photos
+
+
+def test_the_daily_from_start_to_board(chat, monkeypatch):
+    monkeypatch.setattr(daily, "number", lambda now=None: 3)
+    chat.send("daily").check()
+    chat.tap("Start the chase").check()
+    for _ in range(6):
+        if chat.photos:
+            break
+        chat.tap("Ultra").check()
+    assert "Chase" in chat.check()
+    assert "You: 1." in chat.tap("Today's board").check()
+    chat.tap("Day 2").check()
+    chat.tap("World Tour").check()
+    assert "✅ Daily chase · Day 3" in chat.buttons
+    chat.tap("Daily chase").tap("My scorecard").check()
+
+
+def test_every_other_page(chat, monkeypatch):
+    for page in ("top", "records", "me", "history", "rewards"):
+        chat.send(page).check()
+    end_it(monkeypatch)
+    for fmt in T.FORMATS:
+        for stage in T.ladder(fmt):
+            chat.send(fmt).data(f"wtr:100:go:{stage.id}:0")
+            view = S.run(S.resume, 100, fmt)
+            S.act(100, fmt, view["revision"], "coach")
+    text = chat.data("wtr:100:g:test").check()
+    assert "TRIPLE CROWN" in text
+    for page in ("top", "records", "me", "history", "rewards"):
+        chat.send(page).check()
+    assert "Next ›" in chat.send("history").buttons
+    chat.tap("Next ›").check()
+    chat.send("t20").check()
+    chat.tap("Title defence 1").check()
+    chat.tap("Netherlands").check()
+    assert "Defence 1" in chat.tap("Go to the toss").check()
+    assert "👑" in chat.send("me").check()
+
+
+def test_leaving_giving_up_and_a_double_tap(chat):
+    chat.send("t20").tap("Netherlands").tap("Go to the toss")
+    toss = chat.buttons["🪙 Heads"]
+    chat.data(toss)
+    chat.data(toss)                     # the same button again
+    assert "earlier moment" in chat.alerts[-1] and "🪙 Heads" not in chat.buttons
+    chat.tap("Save and leave")
+    assert "▶️ T20" in chat.buttons
+    chat.tap("▶️ T20").tap("Continue against").tap("Give up").check()
+    chat.tap("Back to the match").tap("Give up").tap("Yes, give up").check()
+    assert "🪙 Go to the toss" in chat.buttons
+
+
+def test_only_the_owner_may_tap_and_nonsense_is_refused(chat):
+    chat.data("wtr:200:home")
+    assert "another captain" in chat.alerts[-1] and chat.card is None
+    for bad in ("wtr:100", "wtr:100:", "wtr:100:zz", "wtr:100:lad:t20", "wtr:100:lad:t20:99",
+                "wtr:100:st:nobody:0", "wtr:100:m:t20:x:coach", "wtr:100:m:moon:1:coach",
+                "wtr:100:g:t20:5", "wtr:100:top:-1", "wtr:100:dt:0", "wtr:100:dt:99999",
+                "wtr:100:go:t20-all:0", "wtr:100:g:odi"):
+        chat.data(bad)
+        assert chat.alerts[-1], bad
+        assert chat.card is None, bad
+    chat.send("nonsense")
+    assert "Try /worldtour" in chat.texts[-1]
+
+
+def test_a_picture_that_fails_does_not_hide_the_result(chat, monkeypatch):
+    from services.world_tour import picture
+    monkeypatch.setattr(picture, "render", lambda g: 1 / 0)
+    chat.send("t20").tap("Netherlands").tap("Go to the toss")
+    end_it(monkeypatch)
+    chat.tap("Heads")
+    assert "Riders win" in chat.check() and not chat.photos
+
+
+@pytest.mark.parametrize("fmt", list(T.FORMATS))
+def test_the_picture_is_drawn(fmt):
+    from services.world_tour.picture import render
+    from tests.test_world_tour_game import begin, finish
+    png = render(finish(begin(T.ladder(fmt)[0].id), "d" if fmt == "test" else "w"))
+    assert png and png[:4] == b"\x89PNG"
+
+
+def test_a_locked_account_can_look_but_not_play():
+    from services.tournament_only_guard import _callback_action
+    context = SimpleNamespace(bot_data={})
+    for data, plays in (("wtr:1:home", False), ("wtr:1:st:t20-ned09:0", False), ("wtr:1:day", False),
+                        ("wtr:1:go:t20-ned09:0", True), ("wtr:1:gd", True), ("wtr:1:m:t20:3:coach", True)):
+        assert (_callback_action(data, context, 1) is not None) is plays, data
