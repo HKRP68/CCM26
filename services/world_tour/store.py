@@ -184,11 +184,12 @@ def act(tg, slot, revision, move):
 
 def give_up(db, tg, slot, revision):
     """Leave a match for good. It counts as a defeat, and nothing is paid."""
-    row = _saved(db, user(db, tg).id, slot)
+    # The match first and a throne after it, as when a match ends: two taps can not block each other.
+    row = db.scalar(select(Game).where(Game.user_id == user(db, tg).id, Game.slot == slot).with_for_update())
     if row is None or row.revision != revision or row.status != "live" or slot in ("daily", "duel"):
         raise Moved("That button is from an earlier moment. Here is your match now.")
     g = json.loads(row.state_json)
-    left = {k: g.get(k) for k in ("kind", "fmt", "stage", "level", "moment", "week", "owner")}
+    left = {k: g.get(k) for k in ("kind", "fmt", "stage", "level", "moment", "week", "owner", "names")}
     if g["kind"] == "throne":
         from services.world_tour import champions
         champions.give_up(db, db.get(User, row.user_id), g)

@@ -829,7 +829,7 @@ def _eleven(c, title, xi):
         for i, p in enumerate(xi, 1)])
 
 
-def champions_page(tg, page, rows):
+def champions_page(tg, page, rows, live=False):
     c = Card("👑 Champion XIs")
     c.line("These captains won a World Tour cup. Their XI plays on without them, and it plays "
            "the way they do. Can you beat it?")
@@ -841,6 +841,8 @@ def champions_page(tg, page, rows):
         c.keys.extend(_rows([key(tg, f"⚔️ {r['name']}", "tc", r["uid"]) for r in rows[:10]]))
     else:
         c.line("The throne is empty. Win any World Tour cup, and it is yours.", True)
+    if live:
+        c.keys.append([key(tg, "▶️ Continue your match", "g", "throne")])
     _pages(c, tg, "thr", page, len(rows) > 10)
     c.keys.append([key(tg, "👑 My champion XI", "tm"), key(tg, "🌏 World Tour", "home")])
     return c

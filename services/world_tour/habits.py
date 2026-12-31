@@ -1,8 +1,8 @@
 """How a captain plays, counted over by over, and a side that plays the same way.
 
 ``habits`` is ``{"bat": {phase: {approach: overs}}, "bowl": {phase: {plan: overs}},
-"hand": {phase: {bowler: overs}}}``. Only plans the captain tapped count, never the
-coach's. When their champion XI plays without them, each of its choices is one of
+"hand": {phase: {bowler: overs}}}``. Only plans and bowlers the captain tapped count,
+never the coach's. When their champion XI plays without them, each of its choices is one of
 theirs as often as enough is known, and otherwise the choice of the bot captain.
 
 Nothing here touches a rating: it only picks between moves everybody has.
@@ -36,7 +36,7 @@ def note(g, s, asked, pick):
     book, phase = g.setdefault("mine", {}), cm.approach_phase(s)
     if pick:
         _add(book, asked, phase, pick)
-    if asked == "bowl" and not g.get("lent") and g["kind"] not in _LENT:
+    if asked == "bowl" and g.get("chose") and not g.get("lent") and g["kind"] not in _LENT:
         _add(book, "hand", phase, s["current_bowler"]["name"])
 
 

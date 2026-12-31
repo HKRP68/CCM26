@@ -17,9 +17,16 @@ The owner sent a file with the champions of CMU Cup seasons 1 to 6 (elevens of t
 
 **Known bugs**: none new; the old failures are listed below. Not tried on a live Telegram chat.
 
+**Review of #735, all five points fixed before the merge** (`champions.py`, `store.py`, `habits.py`, `game.py`, `views.py`, handler; three new tests, `test_world_tour_champions` is now 16)
+- A saved match against a champion who has left the throne: "Continue your match" is on the Champion XIs page.
+- An old Continue button after giving up shows "Match given up" and no error (`names` stays in the row).
+- An old match can not write into an attempt whose number was given out again after a reset.
+- Giving up locks the match before the throne, as the end of a match does, so two taps can not block each other. Reviewed in the code, not tried on PostgreSQL.
+- Only bowlers the captain picked are learned, not the coach's.
+
 **Film**: an 86 second announcement film and a playable page of it were made for the owner. Neither is in the repository; nothing in the bot depends on them.
 
-**Next step**: pull request #735 (entries 4 and 5) is open; merge only when the owner says so, then deploy the main bot. Next idea: International Tours. Season 7's champion is one more entry in `heritage.CHAPTERS`.
+**Next step**: the owner asked for pull request #735 (entries 4 and 5) to be merged. Then deploy the main bot, and post the film after that. Next idea: International Tours. Season 7's champion is one more entry in `heritage.CHAPTERS`.
 
 ## 2026-12-31 (4): World Tour, champion XIs ("Become the Boss") (COMPLETE, pull request #735 open)
 

@@ -281,3 +281,47 @@ def test_both_pictures_wear_both_crests(world, monkeypatch):
     while G.turn(g) != "done":
         G.play(g, "coach")
     assert picture.draw(g, 7).size[0] == 1280 and asked[2:] == [7, 1]
+
+
+def test_a_saved_match_is_found_when_the_champion_has_left(chat, monkeypatch):  # noqa: F811
+    cup(monkeypatch)
+    S.run(C.put, 100, "Flat")
+    monkeypatch.setattr(G, "turn", lambda g: "bat" if g["phase"] == "live" else g["phase"])
+    chat.tg = 200
+    chat.send("champions")
+    assert "▶️ Continue your match" not in chat.buttons
+    chat.tap("⚔️ Team 1").tap("Take them on").tap("Save and leave")
+    S.run(C.leave, 100)
+    chat.send("champions").tap("Continue your match").check()
+    chat.tap("Give up").tap("Yes, give up").check()
+    assert "Match given up" in chat.data("wtr:200:g:throne").check()     # an old Continue button
+    chat.send("champions")
+    assert "▶️ Continue your match" not in chat.buttons
+
+
+def test_an_old_match_does_not_write_into_the_attempt_of_somebody_else(world, monkeypatch):
+    cup(monkeypatch)
+    S.run(C.put, 100, "Flat")
+    view = S.run(C.start, 200, 1)
+    with world.begin() as db:           # a reset, and the number is given out again
+        db.get(Siege, view["game"]["siege"]).user_id = 3
+    end_it(monkeypatch, outcome="drawn")
+    S.act(200, "throne", view["revision"], "coach")
+    with world() as db:
+        assert db.get(Siege, view["game"]["siege"]).outcome is None
+        assert db.get(Throne, 1).streak == 0
+
+
+def test_only_a_bowler_you_picked_is_learned():
+    g = throne_match({})
+    random.seed(4)
+    while G.turn(g) == "bat":
+        G.play(g, "coach")
+    g["pace"] = "1"
+    G.play(g, "coach")
+    assert "hand" not in g.get("mine", {})
+    G.play(g, "bowler.1")
+    name = g["live"]["current_bowler"]["name"]
+    G.play(g, "coach")                  # your bowler, the coach's plan
+    G.play(g, "coach")
+    assert [n for line in g["mine"]["hand"].values() for n in line.items()] == [(name, 1)]

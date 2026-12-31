@@ -133,7 +133,7 @@ def screen(db, tg, route, args, bot=""):
         other = view["game"]["stage"] != args[0]
         return V.match(tg, view, "You are still in this one. Finish it first." if other else "")
     if route == "thr":
-        return V.champions_page(tg, args[0], champions.board(db, args[0]))
+        return V.champions_page(tg, args[0], champions.board(db, args[0]), champions.waiting(db, tg))
     if route == "tc":
         return V.champion(tg, champions.show(db, tg, args[0]))
     if route == "ts":

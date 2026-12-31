@@ -58,7 +58,7 @@ The champions of our own CMU Cup, seasons 1 to 6, one after the other: 20 overs,
 A captain who has won any cup can put their XI on a **throne** (`/worldtour throne`). Others take it on while they are away: ten overs, the challenger brings their own XI and bats first, **one attempt a day against each champion**. A tie, or giving up, counts as a defence. The list sorts by matches unbeaten.
 
 - The side is a copy of the captain's XI with its own ratings. Update copies `/xi` again; the record stays. The captain also picks the home pitch.
-- It plays **the way its captain plays**. Every plan a captain taps in a limited-overs match is counted by phase (powerplay, middle, death), and who bowls when (`habits.py`, kept in `progress["habits"]`; older overs fade). The champion side then makes part of its choices that way and the rest as the bot captain. Asking the coach teaches it nothing. The card shows the style, so a challenger can prepare. Ratings are never changed.
+- It plays **the way its captain plays**. Every plan a captain taps in a limited-overs match is counted by phase (powerplay, middle, death), and the bowlers they pick themselves (`habits.py`, kept in `progress["habits"]`; older overs fade). The champion side then makes part of its choices that way and the rest as the bot captain. Asking the coach teaches it nothing. The card shows the style, so a challenger can prepare. Ratings are never changed.
 - The challenger gets 1,500 coins for the first win of the day. **The owner earns nothing**, because a second account could lose to it all day.
 - When the XI is beaten its captain gets a private message, at most one a day, with a button to challenge back if the winner has a throne too.
 

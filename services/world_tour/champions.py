@@ -109,6 +109,12 @@ def _open(db, owner):
     return row
 
 
+def waiting(db, tg):
+    """Whether this captain has a match against a champion to finish, even one who has left."""
+    row = S._saved(db, S.user(db, tg).id, "throne")
+    return row is not None and row.status == "live"
+
+
 def show(db, tg, owner):
     u = S.user(db, tg)
     o, t = _open(db, owner)
@@ -149,7 +155,8 @@ def close(db, u, g, outcome, detail):
     from services.world_tour import duels
     siege, t = db.get(Siege, g["siege"]), _throne(db, g["owner"], lock=True)
     out = dict(owner=g["owner"], name=g["names"][1], streak=0, tell=None)
-    if siege is None or t is None:      # that account was reset in the meantime
+    if t is None or siege is None or (siege.owner_id, siege.user_id) != (g["owner"], u.id):
+        # That account was reset in the meantime, and the number may belong to somebody else now.
         return out
     siege.outcome, siege.detail, siege.at = outcome, detail[:120], S._utc()
     if outcome != "won":

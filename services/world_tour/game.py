@@ -271,6 +271,7 @@ def _coach(s):
 def _prepare(g):
     """Name the next bowler. Yours is the coach's suggestion until you change it."""
     s = g["live"]
+    g.pop("chose", None)
     if s["bowl_team_id"] == ME:
         with _coach(s):
             s["current_bowler"] = bot.pick_bowler(s)
@@ -286,7 +287,7 @@ def _over_move(g, asked, kind, arg):
         options = bowlers(g)
         if not arg.isdecimal() or int(arg) >= len(options):
             _wrong()
-        s["current_bowler"] = options[int(arg)]
+        s["current_bowler"], g["chose"] = options[int(arg)], True
         return
     if kind == "coach":
         pick = None
