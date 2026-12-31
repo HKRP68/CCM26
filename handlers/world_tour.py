@@ -8,8 +8,8 @@ from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from services import rich_message as R
-from services.world_tour import (boss, daily, duels, moments, rewards as W, store as S, teams as T,
-                                 views as V)
+from services.world_tour import (boss, champions, daily, duels, moments, rewards as W, store as S,
+                                 teams as T, views as V)
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ def parse(data, tg):
         raise RuleError("This is another captain's tour. Send /worldtour for your own.")
     route, args = parts[2], parts[3:]
     if route in ("home", "day", "gd", "rec", "me", "how", "boss", "bs", "mom", "rem", "du",
-                 "dn", "cab", "bad") and not args:
+                 "dn", "cab", "bad", "tm", "tq") and not args:
         return route, ()
     if route == "lad" and len(args) == 2 and args[0] in T.FORMATS:
         return route, (args[0], _number(args[1], T.MAX_LEVEL))
@@ -53,7 +53,11 @@ def parse(data, tg):
         return route, (args[0], *(_number(n, 1) for n in args[1:]))
     if route in ("mo", "ms") and len(args) == 1 and args[0] in moments.BY_ID:
         return route, tuple(args)
-    if route in ("top", "his", "dt", "bt") and len(args) == 1:
+    if route in ("tc", "ts") and len(args) == 1:
+        return route, (_number(args[0], 10**9),)
+    if route == "tp" and len(args) == 1:
+        return route, (champions.PITCHES[_number(args[0], len(champions.PITCHES) - 1)],)
+    if route in ("top", "his", "dt", "bt", "thr") and len(args) == 1:
         return route, (_number(args[0], 10**6),)
     raise RuleError(OLD)
 
@@ -66,10 +70,11 @@ def _command(args):
               "records": ("rec", ()), "me": ("me", ()), "rewards": ("how", ()),
               "history": ("his", (0,)), "boss": ("boss", ()), "moments": ("mom", ()),
               "duel": ("du", ()), "duels": ("du", ()), "challenge": ("du", ()),
+              "champions": ("thr", (0,)), "champion": ("tm", ()), "throne": ("tm", ()),
               "cabinet": ("cab", ()), "badges": ("bad", ())}
     if word not in routes:
         raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, boss, "
-                        "moments, duel, top, records, me, cabinet, badges, history or "
+                        "moments, duel, champions, top, records, me, cabinet, badges, history or "
                         "rewards.")
     return routes[word]
 
@@ -99,6 +104,8 @@ def screen(db, tg, route, args, bot=""):
         if left["kind"] == "tour":
             return V.preview(tg, T.BY_ID[left["stage"]], left["level"],
                              S.progress(db, S.user(db, tg).id))
+        if left["kind"] == "throne":
+            return V.champions_page(tg, 0, champions.board(db))
         route = {"moment": "mom", "boss": "boss"}[left["kind"]]
     if route == "rem":
         S.remind(db, tg)
@@ -109,6 +116,23 @@ def screen(db, tg, route, args, bot=""):
         if data["day"] < 1:
             raise RuleError("The daily chase has not started yet.")
         return {"day": V.day, "boss": V.boss_page, "mom": V.moments_page}[route](tg, data)
+    if route == "thr":
+        return V.champions_page(tg, args[0], champions.board(db, args[0]))
+    if route == "tc":
+        return V.champion(tg, champions.show(db, tg, args[0]))
+    if route == "ts":
+        view = champions.start(db, tg, args[0])
+        other = view["game"]["owner"] != args[0]
+        return V.match(tg, view, "You are still in this one. Finish it first." if other else "")
+    if route in ("tm", "tp", "tq"):
+        note = ""
+        if route == "tp":
+            champions.put(db, tg, args[0])
+            note = "👑 Your XI is on the throne."
+        elif route == "tq":
+            champions.leave(db, tg)
+            note = "Your XI has left the throne. Its record is kept."
+        return V.my_champion(tg, champions.mine(db, tg), note)
     if route == "du":
         return V.duels_page(tg, duels.mine(db, tg))
     if route == "dn":
@@ -227,6 +251,9 @@ async def handle(update, context):
             duel = (finished[0].get("reward") or {}).get("duel")
             if duel and duel["tell"]:
                 await _tell(context, duel["tell"], duel["token"])
+            throne = (finished[0].get("reward") or {}).get("throne")
+            if throne and throne["tell"]:
+                await _fallen(context, throne, finished[0])
         return
     if query:
         try:
@@ -255,6 +282,23 @@ async def _tell(context, tg, token, text=None):
             InlineKeyboardMarkup([[V.key(tg, "⚔️ Open the challenge", "d", token)]])))
     except (TelegramError, RuleError) as exc:
         logger.debug("Challenge message (%s)", type(exc).__name__)
+
+
+async def _fallen(context, throne, g):
+    """Tell a champion that their XI was beaten: at most once a day (``champions.close``)."""
+    tg, who = throne["tell"], g["names"][0]
+    run = (f"Its unbeaten run of {throne['ended']} was ended by {who}." if throne["ended"] > 1
+           else f"{who} did it.")
+    try:
+        await context.bot.send_message(
+            chat_id=tg, parse_mode=None,
+            text=f"👑 Your champion XI was beaten! {run}\n{g['result']['text']}.",
+            reply_markup=InlineKeyboardMarkup([
+                [V.key(tg, "👑 My champion XI", "tm")],
+                # Back at their own champion XI, if they have one on a throne.
+                *([[V.key(tg, "⚔️ Challenge back", "tc", throne["back"])]] if throne["back"] else [])]))
+    except TelegramError as exc:
+        logger.debug("Champion message (%s)", type(exc).__name__)
 
 
 async def accept(update, context, token=None):

@@ -16,11 +16,11 @@ from database import get_session
 from models import Pack, User
 from models_world_tour import (WorldTourCaptain as Captain, WorldTourGame as Game,
                                WorldTourReminder as Reminder, WorldTourResult as Result)
-from services.world_tour import badges, boss, daily, game as G, moments, rewards as W, teams as T
+from services.world_tour import badges, boss, daily, game as G, habits, moments, rewards as W, teams as T
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
-SLOTS = ("t20", "odi", "test", "daily", "moment", "boss", "duel")
+SLOTS = ("t20", "odi", "test", "daily", "moment", "boss", "duel", "throne")
 PAGE = 10
 
 
@@ -177,7 +177,10 @@ def give_up(db, tg, slot, revision):
     if row is None or row.revision != revision or row.status != "live" or slot in ("daily", "duel"):
         raise Moved("That button is from an earlier moment. Here is your match now.")
     g = json.loads(row.state_json)
-    left = {k: g.get(k) for k in ("kind", "fmt", "stage", "level", "moment", "week")}
+    left = {k: g.get(k) for k in ("kind", "fmt", "stage", "level", "moment", "week", "owner")}
+    if g["kind"] == "throne":
+        from services.world_tour import champions
+        champions.give_up(db, db.get(User, row.user_id), g)
     if g["kind"] == "tour" and g["phase"] == "live":
         cap = _captain(db, row.user_id)
         cap.played += 1
@@ -221,7 +224,7 @@ def _settle(db, u, g):
     """Close a finished match: its line, the progress and the coins, in one transaction."""
     from services.economy_transactions import lock_user_for_update
     from services.match_rewards import record_active_day
-    from services.world_tour import duels
+    from services.world_tour import champions, duels
     # The wallet first: it is the lock that puts two finishing matches in a row.
     u = lock_user_for_update(db, u)
     cap = _captain(db, u.id)
@@ -230,7 +233,9 @@ def _settle(db, u, g):
     seen = G.facts(g)
     prize = _SETTLE[g["kind"]](db, u, cap, p, g, seen)
     g["stars_won"] = G.stars(g)
-    prize["badges"] = badges.give(p, badges.earned(p, g, seen, duels.won(db, u.id)), _today())
+    habits.learn(p, g)
+    prize["badges"] = badges.give(p, badges.earned(p, g, seen, duels.won(db, u.id),
+                                                   champions.unbeaten(db, u.id)), _today())
     record_active_day(u)
     if prize["coins"] or prize["gems"]:
         from services.activity_service import log_activity
@@ -327,8 +332,13 @@ def _settle_duel(db, u, cap, p, g, seen):
     return dict(W.prize(), duel=duels.settle(db, u, g))
 
 
+def _settle_throne(db, u, cap, p, g, seen):
+    from services.world_tour import champions
+    return champions.settle(db, u, p, g)
+
+
 _SETTLE = {"tour": _settle_tour, "daily": _settle_daily, "moment": _settle_moment,
-           "boss": _settle_boss, "duel": _settle_duel}
+           "boss": _settle_boss, "duel": _settle_duel, "throne": _settle_throne}
 
 
 def _hand_over(db, u, p):
@@ -352,7 +362,7 @@ def _hand_over(db, u, p):
 
 def home(db, tg, now=None):
     from services.economy_transactions import lock_user_for_update
-    from services.world_tour import duels
+    from services.world_tour import champions, duels
     u = user(db, tg)
     p = progress(db, u.id)
     if p["owed"]:
@@ -370,7 +380,7 @@ def home(db, tg, now=None):
     return dict(progress=p, live=live, rank=rank(db, u.id), day=day,
                 daily=None if today is None else today.outcome or "playing",
                 streak=W.streak_now(p, day), remind=db.get(Reminder, tg) is not None,
-                duels=duels.to_play(db, u.id), week=week, tries=boss.TRIES - (line.tries if line else 0),
+                throne=champions.mine(db, tg)["throne"], duels=duels.to_play(db, u.id), week=week, tries=boss.TRIES - (line.tries if line else 0),
                 boss=line.detail if line and line.outcome else None,
                 beaten=bool(line and line.outcome == "won"))
 

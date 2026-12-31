@@ -52,10 +52,11 @@ def _mine(uid, name):
     return _own[key][1:]
 
 
-def sides(mine, theirs, uid=None):
-    """Your side and theirs. ``uid`` is ``None`` when your side is a lent one."""
+def sides(mine, theirs, uid=None, foe=None):
+    """Your side and theirs. ``uid`` is ``None`` when your side is a lent one, and ``foe``
+    is another captain when you play their champion XI."""
     out = []
-    for name, user in ((mine, uid), (theirs, None)):
+    for name, user in ((mine, uid), (theirs, foe)):
         stage = SIDES.get(name)
         if stage is not None and user is None:
             colour = B.rgb(T.COLOURS[stage.code])

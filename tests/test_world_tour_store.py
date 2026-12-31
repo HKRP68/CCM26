@@ -427,13 +427,13 @@ def test_every_badge_can_be_won(world):
     for f in T.FORMATS:
         full["won"][f] = {"0": len(T.ladder(f)), "1": len(T.ladder(f))}
         full["book"][f] = dict(won=1, hundreds=1)
-    full.update(stars={s.id: [True] * 3 for s in T.STAGES}, streak=dict(n=1, last=1, best=30), bosses=5,
+    full.update(champions={"ids": [1, 2, 3, 4, 5]}, stars={s.id: [True] * 3 for s in T.STAGES}, streak=dict(n=1, last=1, best=30), bosses=5,
                 moments={m.id: 1 for m in moments.MOMENTS})
     seen = dict(top_runs=150, top_wickets=10, sixes=15, by_innings=True, by_runs=1, by_wickets=0)
     got = set()
     for fmt in T.FORMATS:
         g = dict(result=dict(outcome="won"), kind="tour", fmt=fmt, stars_won=[True] * 3, low=10)
-        got |= badges.earned(full, g, seen, 5)
+        got |= badges.earned(full, g, seen, 5, 10)
     assert got == set(badges.BY_ID)
     lost = dict(g, result=dict(outcome="lost"), stars_won=[False] * 3)
     nothing = dict(seen, top_runs=0, top_wickets=0, sixes=0, by_innings=False, by_runs=0)

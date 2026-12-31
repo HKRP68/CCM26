@@ -10,6 +10,8 @@
 ``book``   {fmt: totals}, for My tour
 ``streak`` {"n": days in a row, "last": number of the last daily, "best": n}
 ``moments`` {id: wins}
+``habits`` how they captain (``habits.py``)
+``champions`` {"ids": user ids of the champion XIs beaten, "paid": IST date of the last paid win}
 
 A captain from before a key existed does not have it: read those with ``.get``.
 """
@@ -28,6 +30,7 @@ DAILY_PLAY, DAILY_WIN = 500, 2000
 STREAK_START, STREAK_WEEK, STREAK_PACK = (3, 1000), (7, 3000), (30, "Silver Pack")
 MOMENT_WIN = 1000                       # the first win of each great moment
 BOSS_WIN = 3000                         # the first win of the week
+CHAMPION_WIN = 1500                     # the first win of the day over another captain's champion XI
 
 
 def blank():

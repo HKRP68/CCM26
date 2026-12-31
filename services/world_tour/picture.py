@@ -61,6 +61,8 @@ def _title(g):
         return (f"{m.year}" if m.year else "IT NEVER HAPPENED"), "GREAT MOMENT"
     if g["kind"] == "duel":
         return "10 OVERS", "CHALLENGE"
+    if g["kind"] == "throne":
+        return "10 OVERS", "CHAMPION XI"
     if g["kind"] == "boss":
         return f"WEEK {g['week']}", "WEEKLY BOSS"
     ladder = T.ladder(g["fmt"])
@@ -165,7 +167,8 @@ def _prize(image, y, g):
         L.star_row(image, y, PRIZE, [[int(won), text] for won, text in zip(G.stars(g), words)], x1=right)
         return
     said = {"daily": lambda: g["chase"]["title"], "moment": lambda: moments.BY_ID[g["moment"]].title,
-            "boss": lambda: boss.of(g["week"]).story, "duel": lambda: "The same ten overs for both captains"}[g["kind"]]()
+            "boss": lambda: boss.of(g["week"]).story, "duel": lambda: "The same ten overs for both captains",
+            "throne": lambda: "The champions are beaten" if g["result"]["outcome"] == "won" else "The champions stay on their throne"}[g["kind"]]()
     lines = L.wrap(said, "name", 42, right - EDGE - 20)
     for n, text in enumerate(lines):
         B.write(image, EDGE, y + 80 + (n - (len(lines) - 1) / 2) * 46, text, "name", 42, L.WHITE, width=right - EDGE - 10)
@@ -192,7 +195,7 @@ def _face(name, player_id):
 def draw(g, uid=None):
     main = [i for i in g["innings"] if not i["super"]]
     lent = g["kind"] in ("daily", "moment") or g.get("lent")
-    mine, theirs = L.sides(*g["names"], None if lent else uid)
+    mine, theirs = L.sides(*g["names"], None if lent else uid, g.get("owner"))
     first = main[0]["team"]
     a, b = (mine, theirs) if first == mine.name else (theirs, mine)
     names = (first, next(n for n in g["names"] if n != first))
