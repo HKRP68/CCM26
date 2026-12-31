@@ -17,6 +17,8 @@ The owner sent a file with the champions of CMU Cup seasons 1 to 6 (elevens of t
 
 **Known bugs**: none new; the old failures are listed below. Not tried on a live Telegram chat.
 
+**Film**: an 86 second announcement film and a playable page of it were made for the owner. Neither is in the repository; nothing in the bot depends on them.
+
 **Next step**: pull request #735 (entries 4 and 5) is open; merge only when the owner says so, then deploy the main bot. Next idea: International Tours. Season 7's champion is one more entry in `heritage.CHAPTERS`.
 
 ## 2026-12-31 (4): World Tour, champion XIs ("Become the Boss") (COMPLETE, pull request #735 open)
