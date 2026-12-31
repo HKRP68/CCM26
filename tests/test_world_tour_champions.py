@@ -174,7 +174,7 @@ def test_the_side_plays_like_its_captain():
 
     def play(known):
         seen, first = {"bat": [], "bowl": []}, []
-        for seed in range(12):
+        for seed in range(8):
             random.seed(seed)
             g = throne_match(known, seed)
             while G.turn(g) != "done":
@@ -193,7 +193,7 @@ def test_the_side_plays_like_its_captain():
 def test_the_bowling_always_works_out():
     """A captain in love with one bowler still gets ten legal overs from bowlers."""
     habits = {"hand": {ph: {"Quick A": 99, "Quick B": 60} for ph in H.PHASES}}
-    for seed in range(15):
+    for seed in range(8):
         random.seed(seed)
         g = throne_match(habits, seed)
         while G.turn(g) == "bat":

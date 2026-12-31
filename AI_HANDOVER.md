@@ -1,3 +1,30 @@
+## 2026-12-31 (4): World Tour, champion XIs ("Become the Boss") (COMPLETE on the branch, not on `main`)
+
+Pull request #733 (World Tour itself) is **merged** into `main` as `67297a5`. The owner then sent a list of ten ideas for "World Tour 2.0". The first one, Become the Boss, is built. Guide: `docs/world-tour.md`, "Champion XIs".
+
+**Completed**
+- A captain with any cup puts their XI on a throne (`/worldtour throne`), with a home pitch. Others challenge it (`/worldtour champions`): ten overs, own XI, bat first, one attempt a day against each champion. A tie or giving up is a defence.
+- The side plays the way its captain plays: `habits.py` counts the plans a captain taps in each phase and who bowls when. Ratings are never changed.
+- A private message to a beaten champion, at most one a day, with "Challenge back" when the winner has a throne. Three new badges (24 now). Both pictures wear both captains' colours.
+
+**Decisions to keep**
+- The owner of a throne earns no coins, and a challenger is paid for one win a day (1,500): second accounts would farm anything more.
+- An attempt is a row (`world_tour_sieges`) written before the first ball. Leaving a match unfinished keeps the slot busy; giving up is a defence.
+- A captain is only put on a throne when they ask.
+- `habits.TRUST` is how closely the side follows its captain. Copying the bowling plan 80% of the time made a side that always attacks lose 81% of level matches (150 played), so bowling is .4 and batting .75. Now the coach wins 40 to 65% against five one-sided styles (100 each; 41% against a captain nobody knows).
+
+**Modified files**
+- New: `services/world_tour/champions.py`, `habits.py`, `tests/test_world_tour_champions.py`. Two new tables in `models_world_tour.py`: `world_tour_thrones`, `world_tour_sieges` (made at start).
+- `game.py` (habits), `store.py` (slot `throne`, settle, give up), `views.py`, `handlers/world_tour.py`, `badges.py`, `cabinet.py` (eight badges a row), `look.py`, `board.py`, `picture.py`, `rewards.py`, `user_reset_service.py`, `tools/calibrate_world_tour.py` (`--throne`), docs, `BOT_COMMANDS.md`, `command_catalog.py`.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_champions` 13, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_world_tour_telegram` 27, `test_button_access` 32, `test_tournament_only_guard` 34, `test_ispl_card_image` 28, `test_fixture_delete_and_user_reset` 8 pass. The champions (11 of 13, the two without a database left out) and store tests also pass on a real PostgreSQL 16, with 14 matches against two champions finished at the same moment and every one counted.
+
+**Known bugs**: none new. `test_admin_fixture_delete_and_reset` 1 and `test_bot_menu_commands` 1 fail as before (see the entries below). Not tried on a live Telegram chat.
+
+**Pending ideas from the list**: Heritage Tour (old CMU champions as opponents), International Tours, Rewrite your history, a rival that adapts, tour events, exclusive cards, a tour story, a community World Cup, a map.
+
+**Next step**: Heritage Tour. The repository has no squads of old seasons; they can only come from the live database (`LeagueSeason.honours_json` for the champion, then `StatsSeasonPlayer` or the league squad for the players). First find out which seasons are there, on the server or from the owner.
+
 ## 31 Dec 2026 (2): World Tour, the 13 improvements
 
 The user asked for ideas to make `/worldtour` better, then for all 13 of them. Order: the picture (1 to 4), the match screen (5 to 7), scenarios, weekly boss and daily streak (8, 10, 11), challenge a friend (9), trophy cabinet and badges (12, 13).

@@ -20,9 +20,11 @@ Send `/worldtour` (or `/wtour`, `/clubtour`) to take your own XI through 25
 historic sides on a T20, an ODI and a Test ladder. Every side has three stars,
 every match is saved, and there is a **daily chase** that is the same for
 everybody, a **weekly boss**, the last overs of **great matches**, and a
-**challenge** you can send to a friend. Straight to a page: `/worldtour t20`,
-`odi`, `test`, `daily`, `boss`, `moments`, `duel`, `top`, `records`, `me`,
-`cabinet`, `badges`, `history` or `rewards`.
+**challenge** you can send to a friend. Win a cup and your XI can become a
+**champion XI**: others try to beat it while you are away. Straight to a page:
+`/worldtour t20`, `odi`, `test`, `daily`, `boss`, `moments`, `duel`,
+`champions`, `throne`, `top`, `records`, `me`, `cabinet`, `badges`, `history`
+or `rewards`.
 See [how it plays and what it pays](docs/world-tour.md).
 
 ## CMU Rewind 2026

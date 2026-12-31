@@ -16,7 +16,7 @@ A solo campaign: a captain takes their own XI through three ladders of historic 
 - The card shows the score and target first, then the batters, their stand, the last over and how far you are with each star. In a chase it shows the needed rate and your chance, before that where the innings is heading. After the match it names the **turning point**.
 - **Ask the coach** plays the sensible move for you.
 - A tie in T20 or ODI goes to a Super Over.
-- One match can be saved in each format, plus one each of the daily chase, a great moment, the weekly boss and a challenge. Nothing expires. Giving up counts as a defeat.
+- One match can be saved in each format, plus one each of the daily chase, a great moment, the weekly boss, a challenge and a champion XI. Nothing expires. Giving up counts as a defeat.
 
 ## Stars, cups and defences
 
@@ -44,9 +44,18 @@ A very strong side for everybody, a new one every Monday (IST), six in turn. Ten
 
 Two captains play the same ten overs against the same side, with their own XIs or with one given XI. In a group the bot posts an invitation; elsewhere there is a link to send. Each has one attempt and a week. The first to finish sees only their own score, and both get a message at the end. If only one of them plays in time, they win. **It pays no coins**, because a second account could farm them.
 
+## Champion XIs: become the boss (`/worldtour champions`)
+
+A captain who has won any cup can put their XI on a **throne** (`/worldtour throne`). Others take it on while they are away: ten overs, the challenger brings their own XI and bats first, **one attempt a day against each champion**. A tie, or giving up, counts as a defence. The list sorts by matches unbeaten.
+
+- The side is a copy of the captain's XI with its own ratings. Update copies `/xi` again; the record stays. The captain also picks the home pitch.
+- It plays **the way its captain plays**. Every plan a captain taps in a limited-overs match is counted by phase (powerplay, middle, death), and who bowls when (`habits.py`, kept in `progress["habits"]`; older overs fade). The champion side then makes part of its choices that way and the rest as the bot captain. Asking the coach teaches it nothing. The card shows the style, so a challenger can prepare. Ratings are never changed.
+- The challenger gets 1,500 coins for the first win of the day. **The owner earns nothing**, because a second account could lose to it all day.
+- When the XI is beaten its captain gets a private message, at most one a day, with a button to challenge back if the winner has a throne too.
+
 ## Badges, cabinet and the scorecard picture
 
-21 badges, in `badges.py`; they pay nothing. `/worldtour cabinet` draws one picture to share: cups, best performances, badges.
+24 badges, in `badges.py`; they pay nothing. `/worldtour cabinet` draws one picture to share: cups, best performances, badges.
 
 While you play, the card is led by an **approach picture**: score, what is needed, your chance, the batters and bowlers, the last over, your stars and the runs of each over (for a Test: the lead, win/draw/lose, the day). The same figures in words fold under it. Ball by ball there is one picture an over: during the over the card is in words, so each ball is quick. If a picture can't be sent, the card is all words, as before.
 
@@ -67,6 +76,7 @@ All numbers are in `services/world_tour/rewards.py`.
 - A title defence pays half of a first win, and a Bronze Pack at the end.
 - Triple Crown: Star Pack, once.
 - Daily chase: 2,000 coins for a win, 500 for playing.
+- A champion XI: 1,500 coins, for one win a day.
 
 A pack is given only if the shop has **exactly one active pack with that name**. Otherwise it stays owed, the home screen says so, and it comes the next time the captain opens the tour after the pack is back.
 
@@ -76,6 +86,7 @@ A pack is given only if the shop has **exactly one active pack with that name**.
 - **Difficulty**: change `Stage.level`, then `python -m tools.calibrate_world_tour --fmt t20` plays the ladder by the coach and prints the win rates.
 - **Great moments**: `moments.py`. After a change, `python -m tools.calibrate_world_tour --moments --n 90` shows how often each is won; set `grade` to match.
 - **Bosses**: `boss.py`; `--boss --own 88` measures them.
+- **How closely a champion XI follows its captain**: `habits.TRUST`; `--throne --own 88` plays level sides against five styles. Bowling is kept low on purpose: the same plan every over is easy to read. The coach now wins 40 to 65% of level matches.
 - **The daily chases**: `services/world_tour/daily.py`, eleven that repeat. Changing the list changes the chase of old days on the boards too.
 
 ## How it is built
@@ -87,12 +98,13 @@ A pack is given only if the shop has **exactly one active pack with that name**.
 | `rewards.py` | progress and prizes; no database |
 | `store.py` | saved matches, settlement, boards |
 | `duels.py` | challenges |
+| `champions.py`, `habits.py` | champion XIs, and how a captain plays |
 | `badges.py` | the badges and when they are won |
 | `reminders.py` | the evening message |
 | `views.py` | the cards |
 | `look.py` | what the pictures share |
 | `board.py`, `picture.py`, `cabinet.py` | the approach picture, the scorecard, the cabinet |
 | `handlers/world_tour.py` | the command and the buttons |
-| `models_world_tour.py` | five tables of its own, made at start |
+| `models_world_tour.py` | seven tables of its own, made at start |
 
 The cricket is the engine of `/letsplay`, `/odi` and `/test`. World Tour matches never touch the `Match` table, ranked play or career stats. Coins are paid in the transaction that closes the match, and a revision number refuses an old or a double tap. A match can go on in any chat, and only its owner can press the buttons. An account that may only play tournaments can look, and not play.

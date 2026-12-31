@@ -845,8 +845,8 @@ def my_champion(tg, d, note=""):
                "choose yourself in a T20 or ODI match teaches it.")
     if on:
         _eleven(c, "The eleven on the throne", t["xi"])
-        c.line("Changed your team in /xi? Press Update. Pick another pitch to move house. "
-               "It earns no coins, only a name.")
+        c.line("Changed your team in /xi? Press Update. You can pick another home pitch at any time. "
+               "A throne earns no coins, only a name.")
         c.keys.append([key(tg, "🔄 Update my XI", "tp", champions.PITCHES.index(t["pitch"]))])
     c.keys.extend(_rows([key(tg, ("✅ " if on and p == t["pitch"] else "🏟 ") + p, "tp", i)
                          for i, p in enumerate(champions.PITCHES)], 3))

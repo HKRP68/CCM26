@@ -13,7 +13,10 @@ from services import cipl_match as cm
 
 PHASES = {"powerplay": "Powerplay", "middle": "Middle overs", "death": "Death overs"}
 LADDER = ("defensive", "rotate", "balanced", "aggressive", "ultra")
-TRUST, PRIOR = .8, 6                    # at most, and the overs that make it half of that
+#: How often a side does what its captain would, once that is well known. The same bowling
+#: plan again and again is read by anybody: at .8 a level challenger won 81%, at .4 51%.
+TRUST = {"bat": .75, "bowl": .4, "hand": .6}
+PRIOR = 6                               # the overs that make it half of that
 KEEP, NAMES = 120, 14                   # overs a phase; older ones fade
 KNOWN = 12                              # overs before we say how somebody plays
 _LENT = ("daily", "moment")
@@ -54,17 +57,17 @@ def _draw(line):
     return random.choices(list(line), list(line.values()))[0]
 
 
-def _follow(line):
+def _follow(what, line):
     """Whether this choice is the captain's own way, by how much of it is known."""
     n = sum(line.values())
-    return n > 0 and random.random() < TRUST * n / (n + PRIOR)
+    return n > 0 and random.random() < TRUST[what] * n / (n + PRIOR)
 
 
 def plan(habits, what, s, answer):
     """The champion side's plan for this over. ``answer`` is what the bot captain would do."""
     line = ((habits or {}).get(what) or {}).get(cm.approach_phase(s)) or {}
     line = {k: n for k, n in line.items() if k in _WORDS[what]}
-    if not _follow(line):
+    if not _follow(what, line):
         return answer
     mine = _draw(line)
     if what == "bat" and s.get("target"):
@@ -81,7 +84,7 @@ def bowler(habits, s, answer):
     line = ((habits or {}).get("hand") or {}).get(cm.approach_phase(s)) or {}
     options = {p["name"]: p for p in cm.eligible_bowlers(s) if p["category"] in ("Bowler", "All-rounder")}
     line = {name: n for name, n in line.items() if name in options}
-    if len(options) < 2 or not _follow(line):
+    if len(options) < 2 or not _follow("hand", line):
         return answer
     pick = options[_draw(line)]
     # Nobody bowls two in a row, so what is left has to fit into the overs to come.
