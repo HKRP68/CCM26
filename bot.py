@@ -2038,6 +2038,8 @@ def main():
         app.add_handler(CommandHandler("previewsummary", previewsummary_handler))
         app.add_handler(CallbackQueryHandler(team_logo_callback,
                                              pattern=r"^tlogo:"))
+        from handlers import own_pictures as _own_pictures
+        app.add_handler(CallbackQueryHandler(_own_pictures.pressed, pattern=_own_pictures.PATTERN))
         # Serves two awaited inputs, both in a DM: the owner's image and an
         # admin's typed rejection reason. Own group (9) so it stays purely
         # additive, and it returns on a miss for everyone who asked for
@@ -3091,6 +3093,13 @@ def main():
                                             name="tournament_channel_publications")
         except Exception:
             logger.exception("Failed to schedule tournament channel publications")
+
+        try:
+            from handlers.own_pictures import review_job as own_pictures_job
+            if app.job_queue:
+                app.job_queue.run_repeating(own_pictures_job, interval=30, first=40, name="own_pictures")
+        except Exception:
+            logger.exception("Failed to schedule the players' pictures")
 
         from services.tournament_match_delivery import delivery_job, bothealth_handler, retrydelivery_handler
         app.add_handler(CommandHandler("bothealth", bothealth_handler))

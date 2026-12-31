@@ -46,6 +46,37 @@
     <p class="md-small">The pictures are kept in the bot's database only. Use only artwork you have permission for.</p>
   </section>
 
+  {% if waiting or chosen %}
+  <section class="section-card" id="own">
+    <h2 class="section-title">Pictures from team owners</h2>
+    {% if waiting %}<p>{{ waiting|length }} waiting for you. Approve a drawing only when it really is a drawing: it gets the team's jersey. A real photo is shown as it is.</p>
+    <div class="pj-teams">
+      {% for p in waiting %}
+      <article class="pj-team">
+        <h3>{{ p.player_name }}</h3>
+        <p>{{ p.team }}. Sent by {{ p.sent_name or p.sent_by }} as a {{ p.kind }}.</p>
+        <div class="pj-shot"><img alt="{{ p.player_name }} on a card" loading="lazy" src="{{ url_for('admin_tournament_own_picture', tournament_id=t.id, picture_id=p.id) }}"></div>
+        <div class="pj-tools" style="margin:0">
+          {{ start_form('own_yes') }}<input type="hidden" name="picture" value="{{ p.id }}"><button class="action-btn accent-btn" type="submit">Approve</button></form>
+          {% if p.kind == 'drawing' %}{{ start_form('own_photo') }}<input type="hidden" name="picture" value="{{ p.id }}"><button class="action-btn" type="submit">It is a photo: approve without jersey</button></form>{% endif %}
+          {{ start_form('own_no') }}<input type="hidden" name="picture" value="{{ p.id }}"><label>Reject because<select name="reason" required><option value="">Choose</option>{% for key, words in reasons.items() %}<option value="{{ key }}">{{ words[0] }}</option>{% endfor %}</select></label><button class="action-btn danger-btn" type="submit">Reject</button></form>
+        </div>
+      </article>
+      {% endfor %}
+    </div>{% endif %}
+    {% if chosen %}<h3>On the cards now</h3>
+    <div class="pj-teams">
+      {% for p in chosen %}
+      <article class="pj-team">
+        <h3>{{ p.player_name }}</h3><p>{{ p.team }}, {{ p.kind }}</p>
+        <details class="pj-shot" ontoggle="const i=this.querySelector('img');if(this.open&&!i.src)i.src=i.dataset.src"><summary>See the card</summary><img alt="{{ p.player_name }} on a card" data-src="{{ url_for('admin_tournament_own_picture', tournament_id=t.id, picture_id=p.id) }}"></details>
+        {{ start_form('own_end', 'Take the picture of ' ~ p.player_name ~ ' off? The player has the usual picture again.') }}<input type="hidden" name="picture" value="{{ p.id }}"><button class="action-btn danger-btn" type="submit">Take off</button></form>
+      </article>
+      {% endfor %}
+    </div>{% endif %}
+  </section>
+  {% endif %}
+
   {% if art and seven and teams %}
   <section class="section-card" id="teams">
     <h2 class="section-title">Teams</h2>

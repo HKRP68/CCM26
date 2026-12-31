@@ -1,3 +1,27 @@
+## 31 Dec 2026 (3): owners use their own picture for a player
+
+The user asked that each team owner can add an own photo by replying to a PNG with a command and the player's name, and said "Ok do" to:
+preview first, admin approval before it goes live, a button in Stats HQ too, and the picture belongs to that team only.
+
+**Decisions to keep**
+- A drawing gets the team's jersey; a real photo is shown as it is and **never** gets a jersey. The owner says which it is, the admin can correct it ("It is a real photo: approve without jersey").
+- Nothing is on a card before an admin approves it. No credit line for an owner's picture.
+
+**Completed**
+- Stats HQ bot: `/playerphoto <name>` (reply to a PNG file, or as its caption), `... remove`; Mini App: My club > Shirts and pictures.
+- Main bot: a job sends new pictures to the approval reviewers (same people as for team logos); buttons Approve, Approve without jersey, Reject with a reason. Website: Players and jerseys > Pictures from team owners. Stats HQ tells the owner.
+- `kit.measure_any` finds the neck of a drawing of any make and cuts off shoulders.
+
+**Modified files**
+- New: `services/own_pictures.py`, `handlers/stats_pictures.py`, `handlers/own_pictures.py`, `tests/test_own_pictures.py`. New table `team_player_pictures` (`models.py`, made by `create_all`; Stats HQ works without it until the main bot has started once).
+- `services/player_art.py` (the index knows the live pictures), `services/s7/kit.py`, `link.py`, `players.py` (preview card), `services/shirts.py`, `services/stats_hub/media.py`, `graphics.py`, `web.py`; `bot.py`, `stats_bot.py`, `handlers/stats_bot.py`, `services/button_access.py`; `admin.py`, `templates/admin_tournament_players.html`; Stats HQ `shirts.js`, `app.js`, `club.js`, `style.css`.
+
+**Known bugs**: none new; TESTLINE
+
+**Pending**: a pull request, when the user asks for one. Deploy the main bot and website first (it makes the table), then Stats HQ.
+
+**Next step**: ask the user whether to open and merge the pull request.
+
 ## 31 Dec 2026 (2): World Tour, the 13 improvements
 
 The user asked for ideas to make `/worldtour` better, then for all 13 of them. Order: the picture (1 to 4), the match screen (5 to 7), scenarios, weekly boss and daily streak (8, 10, 11), challenge a friend (9), trophy cabinet and badges (12, 13).

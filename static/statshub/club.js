@@ -88,7 +88,7 @@
   /* Pages of the club with nothing to decide now: one line of buttons, no panels. */
   function shortcuts(me, room) {
     if (!me) return null;
-    const ground = me.ground && me.ground.state !== "draft" && !HQ.ground.reminder(me), to = [me.sheet && !HQ.sheet.reminder(me) && ["xi/", "Playing XI: bat first, bowl first"], me.captain && !room && !HQ.captain.reminder(me, room) && ["captain/", "Captain"], me.shirts && ["shirts/", "Shirt numbers"],
+    const ground = me.ground && me.ground.state !== "draft" && !HQ.ground.reminder(me), to = [me.sheet && !HQ.sheet.reminder(me) && ["xi/", "Playing XI: bat first, bowl first"], me.captain && !room && !HQ.captain.reminder(me, room) && ["captain/", "Captain"], me.shirts && ["shirts/", "Shirts and pictures"],
       me.coaches && !HQ.coaches.reminder(me) && ["coaches/", "Coaches and money"], ground && ["ground/", { job: "Home ground: 1 job", match: "Home ground: choose pitch" }[me.ground.state] || "Home ground"]].filter(Boolean);
     return to.length > 0 && h("div", { class: "actions shortcuts" }, to.map(([page, words]) => link(T(page + me.id), { class: "btn soft" }, words)));
   }

@@ -110,6 +110,7 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 | `/teamsheet` | For a team's owner: the saved Playing XI and Impact options, a button to change them, and one to take the best team |
 | `/ground` | For a team's owner: the three home pitches, how worn they are, buttons to pick one for the next home match and for the groundstaff |
 | `/skipper` | For a team's owner: who the captain is, what each kind of captain gives, and buttons to change it. `/skipper Kohli` names one at once |
+| `/playerphoto` | For a team's owner, in private: an own picture for a player. Reply to a PNG sent as a File with `/playerphoto Aiden Markram`; an admin approves it. See `docs/player-jerseys.md`. |
 | `/coaches` | For a team's owner: purse, coaches and last crowd, and during the coach draft a button to the bot it runs in. In a group: every club |
 | `/coachstats` | Every coach's matches, wins and the best of each kind. `/coachstats Fleming` shows one coach |
 | `/spirit` | Morale, unity, captain and fans of every team |

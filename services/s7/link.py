@@ -126,6 +126,9 @@ def portrait(session, *, name=None, player_id=None, who=None, tournament_id=None
         from services.player_portrait_service import get_player_portrait, has_player_portrait
         from services.s7 import kit
         worn = dict(name=name, player_id=player_id, who=who, tournament_id=tournament_id)
+        art = kit.own(session, **worn, close=close)
+        if art is not None:
+            return _trimmed(art)
         art = kit.picture(session, **worn)
         if art is not None:
             return _trimmed(kit.closer(art) if close else art)

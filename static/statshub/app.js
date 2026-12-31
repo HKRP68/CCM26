@@ -236,10 +236,12 @@
   /* This app writes what an owner decides: news about the team, its Playing XI and captain, its pitches, and its coaches and money. */
   HQ.choose = async (value) => (await HQ.private("/api/me/news?to=" + value, {})).news;
   /* Only for the person who asks, so never kept. With a body it is saved. */
-  HQ.private = async (path, body) => {
-    const headers = { Authorization: "tma " + HQ.initData }; if (body) headers["Content-Type"] = "application/json";
+  HQ.private = (path, body) => mine(path, body && JSON.stringify(body), "application/json");
+  HQ.upload = (path, file) => mine(path, file, "application/octet-stream");
+  const mine = async (path, body, kind) => {
+    const headers = { Authorization: "tma " + HQ.initData }; if (body) headers["Content-Type"] = kind;
     let answer;
-    try { answer = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers }); }
+    try { answer = await fetch(path, body ? { method: "POST", headers, body } : { headers }); }
     catch (e) { throw new Error("No connection. Check your internet and try again."); }
     const data = await answer.json().catch(() => ({}));
     if (!answer.ok) throw Object.assign(new Error(data.message || "That didn't work. Try again shortly."), { status: answer.status });

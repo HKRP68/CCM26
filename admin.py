@@ -20384,6 +20384,21 @@ def _player_art_action(db, t, action):
         return f"The line under the pictures is now: {text}" if text else "The pictures have no line about the artist now."
     if action == "remove":
         return f"{player_art.remove(db)} pictures removed. The cards show photos and team logos again."
+    if action in ("own_yes", "own_photo", "own_no", "own_end"):
+        from services import own_pictures as P
+        picture_id = request.form.get("picture", type=int) or 0
+        if action == "own_end":
+            if not P.end(picture_id, t.id):
+                raise ValueError("That picture is not on the cards any more.")
+            return "The picture was taken off. The player has the usual picture again."
+        reason = P.REASONS.get(request.form.get("reason") or "")
+        if action == "own_no" and reason is None:
+            raise ValueError("Choose why the picture is not used.")
+        row = P.decide(picture_id, action != "own_no", by=session.get("admin_user") or "admin", kind=P.PHOTO if action == "own_photo" else None,
+                       reason=reason and reason[1], tournament_id=t.id)
+        if row is None:
+            raise ValueError("That picture was decided already, or the owner sent a newer one.")
+        return f"{row.player_name}: the picture is {'rejected' if action == 'own_no' else 'approved'}. Stats HQ tells the owner."
     # What is left goes to the channel.
     if not link.enabled(t):
         raise ValueError("Choose the CMU Season 7 graphics for this tournament first.")
@@ -20445,8 +20460,27 @@ def admin_tournament_players(tournament_id):
             teams.append(dict(id=team.id, name=team.name, captain=captain.name if captain else None, count=len(squad),
                               players=sorted(((given.get(p.id), p.id, p.name) for p in squad), key=lambda p: p[0] or 0),
                               missing=[p.name for p in squad if art.find(p.source_player_id, p.name) is None]))
-        return render_template("admin_tournament_players.html", t=t, art=art, teams=teams, seven=link.enabled(t),
+        from services import own_pictures
+        return render_template("admin_tournament_players.html", waiting=own_pictures.listed(db, own_pictures.WAITING, t.id), chosen=own_pictures.listed(db, own_pictures.LIVE, t.id),
+                               reasons=own_pictures.REASONS, t=t, art=art, teams=teams, seven=link.enabled(t),
                                place=t.news_chat_id or None, stamp=int(datetime.utcnow().timestamp()))
+    finally:
+        db.close()
+
+
+@app.route("/tournaments/<int:tournament_id>/players/own/<int:picture_id>.jpg")
+@login_required
+def admin_tournament_own_picture(tournament_id, picture_id):
+    """A picture an owner chose, on a card."""
+    from models import TeamPlayerPicture
+    from services import own_pictures
+    db = get_session()
+    try:
+        row = db.get(TeamPlayerPicture, picture_id)
+        made = own_pictures.preview(db, picture_id) if row is not None and row.tournament_id == tournament_id and row.status != own_pictures.DRAFT else None
+        if not made:
+            abort(404)
+        return Response(made, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
     finally:
         db.close()
 
