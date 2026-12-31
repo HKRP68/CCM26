@@ -12,7 +12,7 @@ import math
 from PIL import Image, ImageDraw
 
 from services import match_summary_card as C
-from services.world_tour import game as G, teams as T
+from services.world_tour import boss, game as G, moments, teams as T
 
 logger = logging.getLogger(__name__)
 BAND_H = 176
@@ -60,7 +60,7 @@ def _looks(g, uid, first, second, potm):
     finally:
         if session is not None:
             session.close()
-    sides = {s.name: s for s in T.STAGES}
+    sides = {s.name: s for s in T.STAGES + boss.BOSSES}
     for key, name, other in (("inn1", first, "inn2"), ("inn2", second, "inn1")):
         side = sides.get(name)
         if side is None:
@@ -79,6 +79,14 @@ def _ribbon(g):
     """``(small line, big line)`` for the left of the band."""
     if g["kind"] == "daily":
         return f"DAILY CHASE · DAY {g['day']}", g["chase"]["title"]
+    if g["kind"] == "moment":
+        m = moments.BY_ID[g["moment"]]
+        return "GREAT MOMENTS" + (f" · {m.year}" if m.year else ""), m.title
+    if g["kind"] == "boss":
+        name = boss.of(g["week"]).name
+        return f"BOSS OF THE WEEK · WEEK {g['week']}", {
+            "won": f"{name} beaten", "lost": f"Lost to {name}", "drawn": f"Tied with {name}"
+        }[g["result"]["outcome"]]
     spec = T.FORMATS[g["fmt"]]
     stage = T.BY_ID[g["stage"]]
     side = T.ladder(g["fmt"])
@@ -171,11 +179,16 @@ def _finish(png, g):
 
 def _over_rail(g, card):
     """The five overs of a chase, as the rail a Test uses for its days."""
-    runs = wickets = 0
+    runs = wickets = skip = 0
     nodes = []
+    if g["kind"] == "moment":           # the overs before you took over are not known
+        m = moments.BY_ID[g["moment"]]
+        skip = T.FORMATS[g["fmt"]]["overs"] - m.balls // 6
+        nodes.append({"label": "You take over", "line": f"{m.score}/{m.wickets}"})
     for i, (r, w) in enumerate(zip(card["innings"][0]["over_runs"], card["innings"][0]["over_wkts"]), 1):
         runs, wickets = runs + r, wickets + w
-        nodes.append({"label": f"Over {i}", "line": f"{runs}/{wickets}"})
+        if i > skip:
+            nodes.append({"label": f"Over {i}", "line": f"{runs}/{wickets}"})
     if nodes:
         nodes[-1]["final"] = True
     return nodes[-6:]
@@ -198,7 +211,7 @@ def render(g, uid=None):
         if g["fmt"] != "test":
             inn = card["innings"][0]
             kwargs.update(days=_over_rail(g, card), timeline_tab=("OVER BY", "OVER"),
-                          header_left="DAILY CHASE", win_margin_text=card["result"]["text"]
+                          header_left="DAILY CHASE" if g["kind"] == "daily" else "GREAT MOMENT", win_margin_text=card["result"]["text"]
                           if not card["result"]["winner"] else kwargs["win_margin_text"])
             kwargs["innings"][0]["meta_text"] = f"Target {inn['target']} · {inn['overs']} overs"
         else:
@@ -206,7 +219,8 @@ def render(g, uid=None):
         png = generate_test_summary(**{**looks, **kwargs, **words})
     else:
         kwargs = L.summary_image_kwargs(dict(card, format="ODI"))
-        kwargs.update(overs_total=T.FORMATS[g["fmt"]]["overs"], pitch_type=g["pitch"],
-                      header_left=f"{T.FORMATS[g['fmt']]['short']} TOUR")
+        kwargs.update(overs_total=g.get("overs") or T.FORMATS[g["fmt"]]["overs"], pitch_type=g["pitch"],
+                      header_left="WEEKLY BOSS" if g["kind"] == "boss"
+                      else f"{T.FORMATS[g['fmt']]['short']} TOUR")
         png = C.generate_match_summary(**{**looks, **kwargs, **words})
     return png and _finish(png, g)

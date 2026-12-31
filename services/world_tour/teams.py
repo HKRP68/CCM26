@@ -447,13 +447,14 @@ def ladder(fmt):
 #: The shirt of each country: the badge and the bar of the drawn scorecard.
 COLOURS = {"NED": "#E8641B", "AFG": "#0B4EA2", "PAK": "#0B6B3A", "SL": "#1B3F94", "IND": "#1666C8",
            "AUS": "#C99A06", "WI": "#7A1331", "ENG": "#C2182B", "KEN": "#146B3A", "SA": "#0A7A52",
-           "ZIM": "#B3231D", "ALL": "#3B2A6B"}
+           "ZIM": "#B3231D", "ALL": "#3B2A6B", "SIX": "#5B1A6E", "FAST": "#7E1D1D",
+           "SPIN": "#1F5E63", "LEFT": "#4A2A86", "CAPT": "#23395B", "BEST": "#6B4E0E"}
 
 
 def badge(stage):
     """``("IND", "'21")``, or ``("ALL", "TIME")``."""
     year = stage.name.rsplit(" ", 1)[-1]
-    return stage.code, f"'{year[-2:]}" if year.isdigit() else "TIME"
+    return stage.code, f"'{year[-2:]}" if year.isdigit() else "TIME" if stage.code == "ALL" else "BOSS"
 
 
 def strength(stage, level=0):

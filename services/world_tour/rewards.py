@@ -8,6 +8,10 @@
 ``repeat`` {"day": IST date, "n": paid repeats that day}
 ``owed``   packs still to be handed over (a pack name, and why)
 ``book``   {fmt: totals}, for My tour
+``streak`` {"n": days in a row, "last": number of the last daily, "best": n}
+``moments`` {id: wins}
+
+A captain from before a key existed does not have it: read those with ``.get``.
 """
 from services.world_tour import teams as T
 
@@ -20,6 +24,10 @@ TROPHY_GEMS, ALL_STARS_GEMS = 20, 50
 HALFWAY_PACK, TROPHY_PACK = "Bronze Pack", "Silver Pack"
 DEFENCE_PACK, CROWN_PACK = "Bronze Pack", "Star Pack"
 DAILY_PLAY, DAILY_WIN = 500, 2000
+#: Days in a row with a finished daily chase. Day 3 of a streak, then every week and month.
+STREAK_START, STREAK_WEEK, STREAK_PACK = (3, 1000), (7, 3000), (30, "Silver Pack")
+MOMENT_WIN = 1000                       # the first win of each great moment
+BOSS_WIN = 3000                         # the first win of the week
 
 
 def blank():
@@ -126,6 +134,46 @@ def settle(progress, stage, level, outcome, stars, today):
             progress["paid"].append(key)
             give(f"Every {T.FORMATS[fmt]['short']} star", gems=ALL_STARS_GEMS)
     return out
+
+
+def prize():
+    return dict(coins=0, gems=0, lines=[], new_stars=0, title=False, crown=False)
+
+
+def add(out, why, coins=0, what=None):
+    out["coins"] += coins
+    out["lines"].append((why, what or f"{coins:,} coins"))
+
+
+def streak_now(progress, day):
+    """Days in a row that still count: today's chase can be played until midnight."""
+    s = progress.get("streak") or {}
+    return s["n"] if s and s["last"] >= day - 1 else 0
+
+
+def keep_streak(progress, day, out):
+    """A daily chase was finished. Adds what the streak earns to ``out``."""
+    old = progress.get("streak") or {"n": 0, "last": 0, "best": 0}
+    if day <= old["last"]:              # yesterday's, finished after today's
+        return
+    n = old["n"] + 1 if old["last"] == day - 1 else 1
+    progress["streak"] = {"n": n, "last": day, "best": max(n, old["best"])}
+    if n == STREAK_START[0]:
+        add(out, f"{n} days in a row", STREAK_START[1])
+    if n % STREAK_WEEK[0] == 0:
+        add(out, f"{n} days in a row", STREAK_WEEK[1])
+    if n % STREAK_PACK[0] == 0:
+        progress["owed"].append([STREAK_PACK[1], f"{n} days in a row"])
+        add(out, f"{n} days in a row", what=STREAK_PACK[1])
+
+
+def next_streak(n):
+    """``(day, reward)`` the streak is heading for."""
+    day, coins = min((d for d in ((STREAK_START if n < STREAK_START[0] else (10**9, 0)),
+                                  ((n // STREAK_WEEK[0] + 1) * STREAK_WEEK[0], STREAK_WEEK[1]))),
+                     key=lambda d: d[0])
+    pack = (n // STREAK_PACK[0] + 1) * STREAK_PACK[0]
+    return (pack, STREAK_PACK[1]) if pack < day else (day, f"{coins:,} coins")
 
 
 _NAMES = 60

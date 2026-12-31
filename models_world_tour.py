@@ -23,10 +23,10 @@ class WorldTourCaptain(Base):
 
 
 class WorldTourGame(Base):
-    """The saved match of a captain in one slot: t20, odi, test or daily.
+    """The saved match of a captain in one slot (``store.SLOTS``).
 
-    The row is used again for the next match, so the table never grows past four
-    rows a captain, and ``revision`` never goes back: a button of an old match can
+    The row is used again for the next match, so the table never grows past one
+    row a slot, and ``revision`` never goes back: a button of an old match can
     not touch a new one.
     """
     __tablename__ = "world_tour_games"
@@ -42,7 +42,8 @@ class WorldTourGame(Base):
 
 
 class WorldTourResult(Base):
-    """One line for each match. A daily chase writes its line when it starts."""
+    """One line for each match. A daily and a boss write theirs when they start; the
+    attempts of a boss week share one line, which keeps the best."""
     __tablename__ = "world_tour_results"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -51,9 +52,11 @@ class WorldTourResult(Base):
     stage = Column(String(16), nullable=True)
     level = Column(Integer, nullable=False, default=0)
     day = Column(Integer, nullable=True)                # the number of a daily chase
-    outcome = Column(String(8), nullable=True)          # null while a daily is being played
+    week = Column(Integer, nullable=True)               # the number of a weekly boss
+    tries = Column(Integer, nullable=False, default=0)  # boss: attempts started this week
+    outcome = Column(String(8), nullable=True)          # null until a daily or boss is finished
     detail = Column(String(120), nullable=True)
-    metric = Column(Integer, nullable=True)             # daily: balls left, or runs short
+    metric = Column(Integer, nullable=True)             # what a board sorts by
     stars = Column(Integer, nullable=False, default=0)
     coins = Column(Integer, nullable=False, default=0)
     top_name = Column(String(80), nullable=True)
@@ -65,7 +68,16 @@ class WorldTourResult(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "day", name="uq_world_tour_day"),
         Index("ix_world_tour_history", "user_id", "at"),
+        UniqueConstraint("user_id", "week", name="uq_world_tour_week"),
         Index("ix_world_tour_daily", "day", "metric"),
+        Index("ix_world_tour_boss", "week", "metric"),
         Index("ix_world_tour_bat", "fmt", "top_runs"),
         Index("ix_world_tour_bowl", "fmt", "best_wickets"),
     )
+
+
+class WorldTourReminder(Base):
+    """A captain who asked for a message in the evening, and the last day it was sent."""
+    __tablename__ = "world_tour_reminders"
+    tg = Column(BigInteger, primary_key=True, autoincrement=False)
+    sent = Column(Integer, nullable=False, default=0)

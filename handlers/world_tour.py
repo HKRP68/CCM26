@@ -6,7 +6,8 @@ from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from services import rich_message as R
-from services.world_tour import daily, rewards as W, store as S, teams as T, views as V
+from services.world_tour import (boss, daily, moments, rewards as W, store as S, teams as T,
+                                 views as V)
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ def parse(data, tg):
     if len(parts) < 3 or parts[1] != str(tg):
         raise RuleError("This is another captain's tour. Send /worldtour for your own.")
     route, args = parts[2], parts[3:]
-    if route in ("home", "day", "gd", "rec", "me", "how") and not args:
+    if route in ("home", "day", "gd", "rec", "me", "how", "boss", "bs", "mom", "rem") and not args:
         return route, ()
     if route == "lad" and len(args) == 2 and args[0] in T.FORMATS:
         return route, (args[0], _number(args[1], T.MAX_LEVEL))
@@ -42,7 +43,9 @@ def parse(data, tg):
         return route, (args[0], _number(args[1], 10**9))
     if route == "m" and len(args) == 3 and args[0] in S.SLOTS:
         return route, (args[0], _number(args[1], 10**9), args[2])
-    if route in ("top", "his", "dt") and len(args) == 1:
+    if route in ("mo", "ms") and len(args) == 1 and args[0] in moments.BY_ID:
+        return route, tuple(args)
+    if route in ("top", "his", "dt", "bt") and len(args) == 1:
         return route, (_number(args[0], 10**6),)
     raise RuleError(OLD)
 
@@ -53,10 +56,10 @@ def _command(args):
         return "lad", (word, 0)
     routes = {"": ("home", ()), "daily": ("day", ()), "top": ("top", (0,)),
               "records": ("rec", ()), "me": ("me", ()), "rewards": ("how", ()),
-              "history": ("his", (0,))}
+              "history": ("his", (0,)), "boss": ("boss", ()), "moments": ("mom", ())}
     if word not in routes:
-        raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, top, "
-                        "records, me, history or rewards.")
+        raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, boss, "
+                        "moments, top, records, me, history or rewards.")
     return routes[word]
 
 
@@ -81,20 +84,36 @@ def screen(db, tg, route, args):
     if route == "q":
         return V.give_up(tg, dict(slot=args[0], revision=args[1]))
     if route == "x":
-        stage, level = S.give_up(db, tg, *args)
-        return V.preview(tg, T.BY_ID[stage], level, S.progress(db, S.user(db, tg).id))
-    if route == "day":
+        left = S.give_up(db, tg, *args)
+        if left["kind"] == "tour":
+            return V.preview(tg, T.BY_ID[left["stage"]], left["level"],
+                             S.progress(db, S.user(db, tg).id))
+        route = {"moment": "mom", "boss": "boss"}[left["kind"]]
+    if route == "rem":
+        S.remind(db, tg)
+        db.flush()
+        route = "day"
+    if route in ("day", "boss", "mom"):
         data = S.home(db, tg)
         if data["day"] < 1:
             raise RuleError("The daily chase has not started yet.")
-        return V.day(tg, data["day"], data["daily"])
+        return {"day": V.day, "boss": V.boss_page, "mom": V.moments_page}[route](tg, data)
+    if route == "mo":
+        return V.moment_page(tg, moments.BY_ID[args[0]])
+    if route == "ms":
+        view = S.start_moment(db, tg, args[0])
+        other = view["game"]["moment"] != args[0]
+        return V.match(tg, view, "You are still in this one. Finish it first." if other else "")
+    if route == "bs":
+        return V.match(tg, S.start_boss(db, tg))
     if route == "gd":
         return V.match(tg, S.start_daily(db, tg))
-    if route == "dt":
-        today = daily.number()
-        if not 1 <= args[0] <= today:
+    if route in ("dt", "bt"):
+        last = daily.number() if route == "dt" else boss.number()
+        if not 1 <= args[0] <= last:
             raise RuleError(OLD)
-        return V.daily_table(tg, S.daily_table(db, tg, args[0]), today)
+        data = S.board(db, tg, "day" if route == "dt" else "week", args[0])
+        return (V.daily_table if route == "dt" else V.boss_table)(tg, data, last)
     if route == "top":
         return V.table(tg, args[0], S.table(db, args[0]))
     if route == "rec":
@@ -171,5 +190,9 @@ async def handle(update, context):
 
 
 def register(app):
+    from services.world_tour import reminders
+    if app.job_queue:
+        app.job_queue.run_repeating(reminders.tick, interval=reminders.INTERVAL, first=90,
+                                    name="world_tour_reminders")
     app.add_handler(CommandHandler(list(COMMANDS), handle))
     app.add_handler(CallbackQueryHandler(handle, pattern=r"^wtr:"))

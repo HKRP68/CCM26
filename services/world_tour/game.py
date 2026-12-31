@@ -80,13 +80,59 @@ def new_chase(chase, title):
     _open(g, ME, FOE, chase["overs"], chase["wickets"])
     g["live"].update(innings=2, target=chase["target"], inn1_runs=chase["target"] - 1,
                      inn1_bat_team=foe.name)
-    # Every captain starts the same match: no luck of the day, no change of weather,
-    # and their best bowler first. Only the balls themselves are anybody's guess.
-    g["live"]["innings_variance"] = 1.0
-    g["live"]["conditions"] = dict(g["live"]["conditions"], timeline=[])
-    g["live"]["current_bowler"] = max(
-        cm.eligible_bowlers(g["live"]), key=lambda p: (p["bowl_rating"], -p["roster_id"]))
+    _level(g)
     return g
+
+
+def _level(g):
+    """Every captain gets the same match: no luck of the day, no change of weather,
+    and their best bowler first. Only the balls themselves are anybody's guess."""
+    s = g["live"]
+    s["innings_variance"] = 1.0
+    s["conditions"] = dict(s["conditions"], timeline=[])
+    if s["bowl_team_id"] == FOE:
+        s["current_bowler"] = max(cm.eligible_bowlers(s),
+                                  key=lambda p: (p["bowl_rating"], -p["roster_id"]))
+
+
+def new_short(kind, name, xi, foe, foe_xi, overs, title):
+    """You bat first for ``overs``, then they chase. For a boss or a challenge."""
+    g = _blank("t20", name, xi, foe.name, foe_xi, foe.pitch, foe.ground, random.Random(title))
+    g.update(kind=kind, stage=foe.id, level=0, persona=foe.persona, difficulty="hard",
+             fair=True, overs=overs, toss={"winner": "foe", "call": "bowl"})
+    _open(g, ME, FOE, overs)
+    _level(g)
+    return g
+
+
+def new_moment(m, rng=None):
+    """The end of a match that has been going on for hours."""
+    you, them = T.BY_ID[m.you], T.BY_ID[m.them]
+    g = _blank(you.fmt, you.name, T.build_xi(you, base_id=800_000, target=m.levels[0]),
+               them.name, T.build_xi(them, target=m.levels[1]), you.pitch, you.ground,
+               rng or random.SystemRandom())
+    g.update(kind="moment", moment=m.id, persona=them.persona, difficulty="hard",
+             pace="b" if m.balls <= 12 else "1",
+             toss={"winner": "foe" if m.chase else "me", "call": "bat"})
+    bat, bowl = (ME, FOE) if m.chase else (FOE, ME)
+    _open(g, bat, bowl, T.FORMATS[you.fmt]["overs"])
+    s = g["live"]
+    pair = [next(p for p in s["bat_xi"] if p["name"] == name) for name in m.pair]
+    rest = [p for p in s["bat_xi"] if p not in pair]
+    gone = s["overs"] - m.balls // 6
+    s.update(
+        innings=2, target=m.target, inn1_runs=m.target - 1, inn1_bat_team=g["names"][_side(bowl)],
+        batting_order=rest[:m.wickets] + pair + rest[m.wickets:], total_runs=m.score,
+        total_wickets=m.wickets, striker_idx=m.wickets, non_striker_idx=m.wickets + 1,
+        next_batsman_idx=m.wickets + 2, current_over=gone + 1, innings_variance=1.0,
+        # The engine wants a line for each over gone. Nothing on a card reads these.
+        over_runs=_spread(m.score, gone), over_wkts=_spread(m.wickets, gone))
+    _prepare(g)
+    return g
+
+
+def _spread(total, overs):
+    return [total * (i + 1) // overs - total * i // overs for i in range(overs)]
 
 
 def _side(uid):
@@ -374,6 +420,8 @@ def _innings_over(g):
     g["innings"].append(_file(g, s))
     if s["innings"] == 1:
         cm.end_first_innings(s)
+        if g.get("fair"):
+            s["innings_variance"] = 1.0
         done = g["innings"][-1]
         score = f"{done['runs']}" + ("" if done["all_out"] else f"/{done['wickets']}")
         g["shouts"] = (g["shouts"] + [
@@ -384,6 +432,9 @@ def _innings_over(g):
     if res["tie"]:
         if g["kind"] == "daily":
             _finish(g, "lost", f"{g['names'][0]} finish one short")
+            return
+        if g.get("fair"):
+            _finish(g, "drawn", f"The match is tied on {s['total_runs']}")
             return
         # A tie is settled the way it is on television. The side that batted
         # second goes first, and it goes on until somebody wins.

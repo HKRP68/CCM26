@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from handlers import world_tour as H
-from services.world_tour import daily, game as G, rewards as W, store as S, teams as T, views as V
+from services.world_tour import (boss, daily, game as G, moments, rewards as W, store as S, teams as T,
+                                 views as V)
 from tests._world_tour_world import template, world  # noqa: F401
 from tests.test_world_tour_store import end_it
 
@@ -115,8 +116,45 @@ def test_the_daily_from_start_to_board(chat, monkeypatch):
     assert "You: 1." in chat.tap("Today's board").check()
     chat.tap("Day 2").check()
     chat.tap("World Tour").check()
-    assert "✅ Daily chase · Day 3" in chat.buttons
+    assert "✅ Daily chase" in chat.buttons
     chat.tap("Daily chase").tap("My scorecard").check()
+
+
+def test_a_great_moment_ball_by_ball(chat):
+    chat.send("moments").check()
+    for m in moments.MOMENTS:
+        chat.tap(m.title).check()
+        chat.tap("Great moments").check()
+    chat.tap("One run from the final").tap("Take over")
+    assert "205/9" in chat.check()
+    for _ in range(40):
+        if chat.photos:
+            break
+        chat.tap("Ask the coach").check()
+    assert "What really happened" in chat.check()
+    chat.tap("Try it again").check()
+    chat.tap("Give up").check()
+    assert "Great moments" in chat.tap("Yes, give up").check()
+
+
+def test_the_boss_from_start_to_board(chat):
+    chat.send("boss").check()
+    chat.tap("Face the boss").check()
+    chat.tap("5 overs")
+    for _ in range(60):
+        if chat.photos:
+            break
+        chat.tap("Ask the coach").check()
+    assert "2 attempts left" in chat.check()
+    assert "You: 1." in chat.tap("Board").check()
+    chat.send("boss").tap("Face the boss").tap("Give up").tap("Yes, give up")
+    assert "1 attempt left" in chat.check()
+
+
+def test_the_reminder_button(chat):
+    chat.send("daily").tap("Remind me").check()
+    chat.tap("Stop the evening reminder").check()
+    assert any("Remind me" in t for t in chat.buttons)
 
 
 def test_every_other_page(chat, monkeypatch):
@@ -177,7 +215,7 @@ def test_a_picture_that_fails_does_not_hide_the_result(chat, monkeypatch):
     assert "Riders win" in chat.check() and not chat.photos
 
 
-@pytest.mark.parametrize("fmt", [*T.FORMATS, "daily"])
+@pytest.mark.parametrize("fmt", [*T.FORMATS, "daily", "moment", "boss"])
 def test_the_picture_is_drawn(world, fmt):  # noqa: F811
     """With a crest of the captain's own, for every kind of match, a cup included."""
     from io import BytesIO
@@ -187,13 +225,21 @@ def test_the_picture_is_drawn(world, fmt):  # noqa: F811
     if fmt == "daily":
         g = finish(G.new_chase(daily.chase(2), "tour-2"), "1")
         g.update(day=2, reward=dict(coins=2000, gems=0))
+    elif fmt == "moment":
+        g = finish(G.new_moment(moments.BY_ID["ind24"]), "1")
+        g["reward"] = dict(coins=1000, gems=0)
+    elif fmt == "boss":
+        foe = boss.of(1)
+        g = finish(G.new_short("boss", "Riders", T.build_xi(T.BY_ID["t20-aus21"], base_id=1), foe,
+                               T.build_xi(foe), boss.OVERS, "x"), "5")
+        g.update(week=1, reward=dict(coins=3000, gems=0))
     else:
         g = finish(begin(T.ladder(fmt)[0].id), "d" if fmt == "test" else "5")
         g["reward"] = dict(coins=7500, gems=20)
     plain = Image.open(BytesIO(picture.render(g, 1)))
     g["reward"]["title"] = True
     assert plain.width == 1675 and plain.height > 1000
-    if fmt != "daily":
+    if fmt in T.FORMATS:
         gold = Image.open(BytesIO(picture.render(g, 1)))
         assert gold.width > plain.width and gold.getpixel((3, 3)) == picture.GOLD
 

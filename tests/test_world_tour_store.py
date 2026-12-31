@@ -8,7 +8,8 @@ from sqlalchemy import select
 from models import ActivityLog, Pack, UnopenedPack, User
 from models_world_tour import (WorldTourCaptain as Captain, WorldTourGame as Game,
                                WorldTourResult as Result)
-from services.world_tour import daily, game as G, rewards as W, store as S, teams as T
+from services.world_tour import (boss, daily, game as G, moments, reminders, rewards as W,
+                                 store as S, teams as T)
 from tests._world_tour_world import template, world  # noqa: F401
 
 DAY5 = datetime(2027, 1, 4, 12, tzinfo=daily.IST)
@@ -146,7 +147,7 @@ def test_giving_up_is_a_defeat_without_coins(world):
     view = S.act(100, "t20", view["revision"], "toss.heads")
     if G.turn(view["game"]) == "choose":
         view = S.act(100, "t20", view["revision"], "elect.bat")
-    assert S.run(S.give_up, 100, "t20", view["revision"]) == ("t20-ned09", 0)
+    assert S.run(S.give_up, 100, "t20", view["revision"])["stage"] == "t20-ned09"
     with pytest.raises(S.Moved):
         S.run(S.give_up, 100, "t20", view["revision"])
     assert wallet(world) == (0, 0) and S.run(S.history, 100)[0].outcome == "lost"
@@ -169,7 +170,7 @@ def test_the_daily_is_one_attempt_and_the_fastest_leads(world, monkeypatch):
     c = S.run(S.start_daily, 300, DAY5)         # no squad at all, and still welcome
     end_it(monkeypatch, "lost", mine=60, wickets_lost=5)
     S.act(300, "daily", c["revision"], "coach")
-    board = S.run(S.daily_table, 100, 5)
+    board = S.run(S.board, 100, "day", 5)
     assert [r[0] for r in board["rows"]] == ["Team 2", "Team 1", "Team 3"]
     assert board["place"] == 2 and board["mine"] == "Won with 4 balls left"
     assert (wallet(world)[0], wallet(world, 3)[0]) == (W.DAILY_WIN, W.DAILY_PLAY)
@@ -210,3 +211,123 @@ def test_a_match_keeps_the_eleven_it_started_with(world):
         db.query(UserRoster).filter_by(user_id=1).delete()
     view = S.act(100, "t20", view["revision"], "toss.tails")
     assert len(view["game"]["xis"][0]) == 11 and len(json.dumps(view["game"])) < 100_000
+
+
+def test_a_streak_grows_pays_and_breaks(world, monkeypatch):
+    end_it(monkeypatch)
+    lines = {}
+    for n in [*range(8), 9]:            # day 13 is missed
+        view = S.run(S.start_daily, 100, DAY5 + timedelta(days=n))
+        lines[n] = S.act(100, "daily", view["revision"], "coach")["game"]["reward"]["lines"]
+    assert [n for n, got in lines.items() if len(got) > 1] == [2, 6]
+    assert lines[2][1] == ("3 days in a row", "1,000 coins")
+    assert wallet(world)[0] == 9 * W.DAILY_WIN + 1000 + 3000
+    home = S.run(S.home, 100, DAY5 + timedelta(days=9))
+    assert home["streak"] == 1 and home["progress"]["streak"]["best"] == 8
+    assert S.run(S.home, 100, DAY5 + timedelta(days=11))["streak"] == 0
+
+
+def test_streak_rewards_have_no_gap():
+    p, coins, packs = W.blank(), 0, 0
+    for day in range(1, 61):
+        goal, what = W.next_streak(W.streak_now(p, day))
+        out = W.prize()
+        W.keep_streak(p, day, out)
+        assert bool(out["lines"]) == (goal == day)
+        assert not out["lines"] or what in [w for _, w in out["lines"]]
+        coins, packs = coins + out["coins"], len(p["owed"])
+        W.keep_streak(p, day, out)      # the same day twice counts once
+    assert (coins, packs) == (1000 + 8 * 3000, 2)
+
+
+def test_the_boss_takes_three_attempts_and_keeps_the_best(world, monkeypatch):
+    now = DAY5
+    assert boss.number(now) == 2 and boss.number(now - timedelta(days=1)) == 1
+
+    def attempt(tg, outcome, runs):
+        view = S.run(S.start_boss, tg, now)
+        end_it(monkeypatch, outcome, by_runs=runs, mine=100, theirs=100 - runs)
+        real = G.play
+        monkeypatch.setattr(G, "play", lambda g, move, rng=None: (
+            real(g, move), g.update(innings=[{"legal_balls": 52}])))
+        return S.act(tg, "boss", view["revision"], "coach")["game"]["reward"]
+    assert attempt(100, "lost", -1)["coins"] == 0
+    assert S.run(S.board, 100, "week", 2)["mine"] == "Lost with 8 balls left (100 made)"
+    assert attempt(100, "won", 20)["coins"] == W.BOSS_WIN
+    last = attempt(100, "won", 5)       # a smaller win moves nothing and pays nothing
+    assert (last["coins"], last["tries"], last["best"]) == (0, 0, "Won by 20 runs (100 v 80)")
+    with pytest.raises(G.RuleError, match="Monday"):
+        S.run(S.start_boss, 100, now)
+    attempt(200, "won", 21)
+    table = S.run(S.board, 100, "week", 2)
+    assert [r[0] for r in table["rows"]] == ["Team 2", "Team 1"] and table["place"] == 2
+    assert S.run(S.start_boss, 100, now + timedelta(days=7))["game"]["week"] == 3
+    assert wallet(world)[0] == W.BOSS_WIN
+
+
+def test_a_moment_pays_its_first_win_only(world, monkeypatch):
+    end_it(monkeypatch)
+    for coins in (W.MOMENT_WIN, 0):
+        view = S.run(S.start_moment, 300, "jo07")       # no squad needed
+        assert S.act(300, "moment", view["revision"], "coach")["game"]["reward"]["coins"] == coins
+    view = S.run(S.start_moment, 300, "sa99")
+    assert S.run(S.start_moment, 300, "jo07")["game"]["moment"] == "sa99"
+    assert S.run(S.give_up, 300, "moment", view["revision"])["kind"] == "moment"
+    assert S.run(S.records)["t20"] == ([], []) and S.run(S.table, 0) == []
+
+
+def test_the_reminder_goes_once_to_those_who_asked_and_have_not_played(world, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from telegram.error import Forbidden, RetryAfter
+    clock = [DAY5.replace(hour=20)]
+    monkeypatch.setattr(reminders, "_now", lambda: clock[0])
+    monkeypatch.setattr(reminders, "PACE", 0)
+    monkeypatch.setattr(reminders, "is_restricted", lambda u, db: False)
+    sent, fail = [], {}
+
+    async def send_message(chat_id, text, **kw):
+        if chat_id in fail:
+            raise fail[chat_id]
+        sent.append((chat_id, text))
+    bot = SimpleNamespace(bot=SimpleNamespace(send_message=send_message), bot_data={})
+    tick = lambda: asyncio.run(reminders.tick(bot))
+    assert S.run(S.remind, 100) and S.run(S.remind, 200)
+    end_it(monkeypatch)
+    for n in (-1, 0):
+        view = S.run(S.start_daily, 200, DAY5 + timedelta(days=n))
+        S.act(200, "daily", view["revision"], "coach")
+    tick()
+    tick()
+    assert [tg for tg, _ in sent] == [100] and "midnight" in sent[0][1]
+    clock[0] += timedelta(days=1)
+    clock[0] = clock[0].replace(hour=12)
+    tick()                              # not in the evening
+    assert len(sent) == 1
+    clock[0] = clock[0].replace(hour=19)
+    fail[100] = RetryAfter(30)
+    tick()
+    assert len(sent) == 1
+    fail.clear()
+    bot.bot_data.clear()
+    tick()
+    assert [tg for tg, _ in sent[1:]] == [100, 200] and "2 days in a row" in sent[2][1]
+    clock[0] += timedelta(days=1)
+    fail[100] = Forbidden("blocked")
+    assert not S.run(S.remind, 200)
+    tick()
+    with world() as db:
+        assert db.get(User, 1).dm_blocked and len(sent) == 3
+    assert not S.run(S.home, 100)["remind"]
+
+
+def test_moments_are_on_the_list_as_they_start():
+    assert len({m.id for m in moments.MOMENTS}) == len(moments.MOMENTS)
+    for m in moments.MOMENTS:
+        g = G.new_moment(m)
+        s = g["live"]
+        assert G.turn(g) == ("bat" if m.chase else "bowl")
+        assert [s["batting_order"][s[k]]["name"] for k in ("striker_idx", "non_striker_idx")] == list(m.pair)
+        assert (s["total_runs"], s["total_wickets"], s["target"]) == (m.score, m.wickets, m.target)
+        assert G.cm.total_balls(s) - G.cm.balls_bowled(s) == m.balls
+        assert sum(s["over_runs"]) == m.score and len(s["batting_order"]) == 11

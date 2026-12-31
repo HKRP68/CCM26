@@ -17,7 +17,14 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 
 **Tests**: `test_world_tour_game` 34, `test_world_tour_store` 11, `test_world_tour_telegram` 13, `test_scorecard_themes` 61, `test_sim_long` 46, all pass. 140 whole Tests played by a script without an error.
 
-**Pending and next step**: scenarios, weekly boss and daily streak: a new `services/world_tour/moments.py` and `boss.py`, new slots in `store.SLOTS`.
+**Completed: great moments, weekly boss, daily streak**
+- `/worldtour moments`: ten last-overs scenarios (six from real matches), both sides lent, 1,000 coins for the first win of each. `/worldtour boss`: six sides in turn, a new one every Monday (India time), ten overs, own XI bats first, three attempts, best one on the board, 3,000 coins for the first win of the week. Streak: day 3 1,000 coins, every 7th day 3,000, every 30th a Silver Pack. Evening message for captains who ask for it (19:00 to 23:00 India time, `CMU_WORLD_TOUR_REMINDERS_ENABLED=0` stops it).
+- The score and target of a real moment are the real ones; the other side is the nearest one on the tour and the card says so. Keep it honest.
+- The boss (`fair=True`) has no hidden luck roll and no weather change, in both innings. An attempt is used before the first ball.
+- `store._settle` calls one function for each kind of match (`_SETTLE`). New: `boss.py`, `moments.py`, `reminders.py`, table `world_tour_reminders`, columns `week` and `tries` in `world_tour_results`.
+- Measured with `tools/calibrate_world_tour.py --moments` and `--boss --own 88`: moments 10 to 70% (the grade on the card), bosses 21 to 46% an attempt.
+
+**Pending and next step**: challenge a friend: table `WorldTourDuel`, slot `duel`, `game.new_short(kind="duel")`, a shared button `wtd:` in the group and a `/start` link. Then badges and the trophy cabinet picture. Then docs (`docs/world-tour.md`, `BOT_COMMANDS.md`).
 
 ## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
 

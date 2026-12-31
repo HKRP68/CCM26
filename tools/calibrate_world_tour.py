@@ -3,6 +3,7 @@
     python -m tools.calibrate_world_tour                      # every stage, coach v them
     python -m tools.calibrate_world_tour --fmt odi --own 85 --n 60
     python -m tools.calibrate_world_tour --daily --n 200
+    python -m tools.calibrate_world_tour --moments --n 200    # or --boss --own 88
 
 Plays whole matches through ``services.world_tour.game``, the code the buttons
 use, with the coach making every decision for an XI rated ``--own``. Prints how
@@ -13,7 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 import json
 import random
 
-from services.world_tour import daily, game as G, teams as T
+from services.world_tour import boss, daily, game as G, moments, teams as T
 
 
 def own_xi(rating):
@@ -40,6 +41,11 @@ def play(job):
     random.seed(seed)
     if kind == "daily":
         g = G.new_chase(daily.CHASES[key], f"cal-{seed}")
+    elif kind == "moment":
+        g = G.new_moment(moments.BY_ID[key], rng)
+    elif kind == "boss":
+        foe = boss.BOSSES[key]
+        g = G.new_short("boss", "Club XI", own_xi(own), foe, T.build_xi(foe), boss.OVERS, f"cal-{key}")
     else:
         g = G.new_match(T.BY_ID[key], level, "Club XI", own_xi(own), rng)
     size = 0
@@ -60,10 +66,16 @@ def main():
     ap.add_argument("--level", type=int, default=0)
     ap.add_argument("--n", type=int, default=60)
     ap.add_argument("--daily", action="store_true")
+    ap.add_argument("--moments", action="store_true")
+    ap.add_argument("--boss", action="store_true")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
     if a.daily:
         jobs = [("daily", i, 0, 0, s) for i in range(len(daily.CHASES)) for s in range(a.n)]
+    elif a.moments:
+        jobs = [("moment", m, 0, 0, s) for m in moments.BY_ID for s in range(a.n)]
+    elif a.boss:
+        jobs = [("boss", i, 0, a.own or 88, s) for i in range(len(boss.BOSSES)) for s in range(a.n)]
     else:
         stages = [s for s in T.STAGES if (not a.fmt or s.fmt == a.fmt)
                   and (not a.stage or s.id == a.stage)]

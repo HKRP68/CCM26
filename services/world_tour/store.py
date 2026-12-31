@@ -15,12 +15,12 @@ from sqlalchemy.orm.exc import StaleDataError
 from database import get_session
 from models import Pack, User
 from models_world_tour import (WorldTourCaptain as Captain, WorldTourGame as Game,
-                               WorldTourResult as Result)
-from services.world_tour import daily, game as G, rewards as W, teams as T
+                               WorldTourReminder as Reminder, WorldTourResult as Result)
+from services.world_tour import boss, daily, game as G, moments, rewards as W, teams as T
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
-SLOTS = ("t20", "odi", "test", "daily")
+SLOTS = ("t20", "odi", "test", "daily", "moment", "boss")
 PAGE = 10
 
 
@@ -132,6 +132,36 @@ def start_daily(db, tg, now=None):
     return _put(db, u.id, "daily", g)
 
 
+def start_moment(db, tg, mid):
+    u, m = user(db, tg), moments.BY_ID.get(mid)
+    if m is None:
+        raise RuleError("That moment is not on the list any more.")
+    row = _saved(db, u.id, "moment")
+    if row is not None and row.status == "live":
+        return _view(row)
+    return _put(db, u.id, "moment", G.new_moment(m))
+
+
+def start_boss(db, tg, now=None):
+    u, week = user(db, tg), boss.number(now)
+    row = _saved(db, u.id, "boss")
+    if row is not None and row.status == "live":
+        return _view(row)
+    line = db.scalar(select(Result).where(Result.user_id == u.id, Result.week == week))
+    if line is None:
+        line = Result(user_id=u.id, at=_utc(), fmt="boss", stage=boss.of(week).id, week=week, tries=0)
+        db.add(line)
+    if line.tries >= boss.TRIES:
+        raise RuleError(f"You have used all {boss.TRIES} attempts. A new boss comes on Monday.")
+    xi = my_xi(db, u.id)
+    line.tries += 1                     # used before the first ball, like the daily
+    foe = boss.of(week)
+    g = G.new_short("boss", u.team_name or label(u), xi, foe, T.build_xi(foe), boss.OVERS,
+                    f"boss-{week}")
+    g["week"] = week
+    return _put(db, u.id, "boss", g)
+
+
 def act(tg, slot, revision, move):
     """Play one button. Call on a worker thread; it opens its own transactions."""
     view = run(resume, tg, slot)
@@ -147,17 +177,17 @@ def give_up(db, tg, slot, revision):
     if row is None or row.revision != revision or row.status != "live" or slot == "daily":
         raise Moved("That button is from an earlier moment. Here is your match now.")
     g = json.loads(row.state_json)
-    if g["phase"] == "live":
+    left = {k: g.get(k) for k in ("kind", "fmt", "stage", "level", "moment", "week")}
+    if g["kind"] == "tour" and g["phase"] == "live":
         cap = _captain(db, row.user_id)
         cap.played += 1
         db.add(Result(user_id=row.user_id, at=_utc(), fmt=g["fmt"], stage=g["stage"],
                       level=g["level"], outcome="lost", detail="Given up"))
     row.status, row.changed_at = "done", _utc()
     # The row stays, for its revision. The scorecard does not.
-    row.state_json = json.dumps({"kind": "tour", "fmt": g["fmt"], "phase": "left",
-                                 "stage": g["stage"], "level": g["level"]})
+    row.state_json = json.dumps(dict(left, phase="left"))
     db.flush()
-    return g["stage"], g["level"]
+    return left
 
 
 def _save(db, tg, slot, revision, g):
@@ -188,6 +218,7 @@ def _captain(db, uid):
 
 
 def _settle(db, u, g):
+    """Close a finished match: its line, the progress and the coins, in one transaction."""
     from services.economy_transactions import lock_user_for_update
     from services.match_rewards import record_active_day
     # The wallet first: it is the lock that puts two finishing matches in a row.
@@ -195,39 +226,7 @@ def _settle(db, u, g):
     cap = _captain(db, u.id)
     db.refresh(cap)
     p = json.loads(cap.progress_json)
-    seen, outcome = G.facts(g), g["result"]["outcome"]
-    if g["kind"] == "daily":
-        row = db.scalar(select(Result).where(Result.user_id == u.id, Result.day == g["day"]))
-        chase = g["chase"]
-        won, spare = outcome == "won", chase["overs"] * 6 - seen["balls"]
-        coins = W.DAILY_WIN if won else W.DAILY_PLAY
-        prize = dict(coins=coins, gems=0, new_stars=0, title=False, crown=False,
-                     lines=[("Chase won" if won else "Chase played", f"{coins:,} coins")])
-        left = chase["wickets"] - seen["wickets_lost"]
-        # Winners by balls to spare, then wickets in hand. The others by runs.
-        row.metric = 10_000 + 10 * spare + left if won else seen["mine"]
-        row.detail = (f"Won with {spare} ball{'s' * (spare != 1)} left" if won
-                      else f"{seen['mine']}/{seen['wickets_lost']}, chasing {chase['target']}")
-    else:
-        stage = T.BY_ID[g["stage"]]
-        prize = W.settle(p, stage, g["level"], outcome, G.stars(g), _today())
-        row = Result(user_id=u.id, fmt=g["fmt"], stage=stage.id, level=g["level"],
-                     detail=g["result"]["text"][:120], stars=sum(G.stars(g)))
-        db.add(row)
-        W.keep_book(p, g["fmt"], outcome, seen)
-        cap.played += 1
-        cap.won += outcome == "won"
-        if prize["new_stars"]:
-            cap.starred_at = _utc()
-        cap.stars, cap.titles = W.star_count(p), W.titles(p)
-        cap.crown = cap.crown or prize["crown"]
-    row.at, row.outcome, row.coins = _utc(), outcome, prize["coins"]
-    for key, fact in (("top_name", "top_name"), ("top_runs", "top_runs"),
-                      ("top_balls", "top_balls"), ("best_name", "best_name"),
-                      ("best_wickets", "top_wickets"), ("best_runs", "best_runs")):
-        setattr(row, key, seen[fact])
-    if g["kind"] == "daily":
-        row.best_name = row.best_wickets = row.best_runs = None
+    prize = _SETTLE[g["kind"]](db, u, cap, p, g, G.facts(g))
     record_active_day(u)
     if prize["coins"] or prize["gems"]:
         from services.activity_service import log_activity
@@ -238,6 +237,89 @@ def _settle(db, u, g):
     _hand_over(db, u, p)
     cap.progress_json = json.dumps(p)
     return prize
+
+
+def _close(row, g, prize):
+    row.at, row.outcome = _utc(), g["result"]["outcome"]
+    row.coins = (row.coins or 0) + prize["coins"]
+
+
+def _settle_tour(db, u, cap, p, g, seen):
+    stage, outcome = T.BY_ID[g["stage"]], g["result"]["outcome"]
+    prize = W.settle(p, stage, g["level"], outcome, G.stars(g), _today())
+    row = Result(user_id=u.id, fmt=g["fmt"], stage=stage.id, level=g["level"],
+                 detail=g["result"]["text"][:120], stars=sum(G.stars(g)))
+    db.add(row)
+    W.keep_book(p, g["fmt"], outcome, seen)
+    cap.played += 1
+    cap.won += outcome == "won"
+    if prize["new_stars"]:
+        cap.starred_at = _utc()
+    cap.stars, cap.titles = W.star_count(p), W.titles(p)
+    cap.crown = cap.crown or prize["crown"]
+    for key, fact in (("top_name", "top_name"), ("top_runs", "top_runs"),
+                      ("top_balls", "top_balls"), ("best_name", "best_name"),
+                      ("best_wickets", "top_wickets"), ("best_runs", "best_runs")):
+        setattr(row, key, seen[fact])
+    _close(row, g, prize)
+    return prize
+
+
+def _settle_daily(db, u, cap, p, g, seen):
+    row = db.scalar(select(Result).where(Result.user_id == u.id, Result.day == g["day"]))
+    chase, won, prize = g["chase"], g["result"]["outcome"] == "won", W.prize()
+    W.add(prize, "Chase won" if won else "Chase played", W.DAILY_WIN if won else W.DAILY_PLAY)
+    W.keep_streak(p, g["day"], prize)
+    spare, left = chase["overs"] * 6 - seen["balls"], chase["wickets"] - seen["wickets_lost"]
+    # Winners by balls to spare, then wickets in hand. The others by runs.
+    row.metric = 10_000 + 10 * spare + left if won else seen["mine"]
+    row.detail = (f"Won with {spare} ball{'s' * (spare != 1)} left" if won
+                  else f"{seen['mine']}/{seen['wickets_lost']}, chasing {chase['target']}")
+    row.top_name, row.top_runs, row.top_balls = (seen["top_name"], seen["top_runs"],
+                                                 seen["top_balls"])
+    _close(row, g, prize)
+    return prize
+
+
+def _settle_moment(db, u, cap, p, g, seen):
+    prize, wins = W.prize(), p.setdefault("moments", {})
+    if g["result"]["outcome"] == "won":
+        wins[g["moment"]] = wins.get(g["moment"], 0) + 1
+        if wins[g["moment"]] == 1:
+            W.add(prize, "First win", W.MOMENT_WIN)
+    row = Result(user_id=u.id, fmt="moment", stage=g["moment"], detail=g["result"]["text"][:120])
+    db.add(row)
+    _close(row, g, prize)
+    return prize
+
+
+def short_score(g):
+    """``(what a board sorts by, the line on it)`` of ten overs each."""
+    outcome, seen = g["result"]["outcome"], G.facts(g)
+    if outcome == "won":
+        n = seen["by_runs"]
+        return 1000 + n, f"Won by {n} run{'s' * (n != 1)} ({seen['mine']} v {seen['theirs']})"
+    if outcome == "drawn":
+        return 600, f"Tied on {seen['mine']}"
+    left = 6 * g["overs"] - g["innings"][-1]["legal_balls"]
+    return 500 - left, f"Lost with {left} ball{'s' * (left != 1)} left ({seen['mine']} made)"
+
+
+def _settle_boss(db, u, cap, p, g, seen):
+    row = db.scalar(select(Result).where(Result.user_id == u.id, Result.week == g["week"]))
+    prize, (metric, detail) = W.prize(), short_score(g)
+    if g["result"]["outcome"] == "won" and row.outcome != "won":
+        W.add(prize, "The boss is beaten", W.BOSS_WIN)
+        p["bosses"] = p.get("bosses", 0) + 1
+    if row.outcome is None or metric > row.metric:
+        row.metric, row.detail = metric, detail
+        _close(row, g, prize)
+    prize["tries"], prize["best"] = boss.TRIES - row.tries, row.detail
+    return prize
+
+
+_SETTLE = {"tour": _settle_tour, "daily": _settle_daily, "moment": _settle_moment,
+           "boss": _settle_boss}
 
 
 def _hand_over(db, u, p):
@@ -273,8 +355,25 @@ def home(db, tg, now=None):
                                                              Game.status == "live"))}
     day = daily.number(now)
     today = db.scalar(select(Result).where(Result.user_id == u.id, Result.day == day))
+    week = boss.number(now)
+    line = db.scalar(select(Result).where(Result.user_id == u.id, Result.week == week))
     return dict(progress=p, live=live, rank=rank(db, u.id), day=day,
-                daily=None if today is None else today.outcome or "playing")
+                daily=None if today is None else today.outcome or "playing",
+                streak=W.streak_now(p, day), remind=db.get(Reminder, tg) is not None,
+                week=week, tries=boss.TRIES - (line.tries if line else 0),
+                boss=line.detail if line and line.outcome else None,
+                beaten=bool(line and line.outcome == "won"))
+
+
+def remind(db, tg):
+    """Turn the evening message on or off. Returns whether it is on now."""
+    user(db, tg)
+    row = db.get(Reminder, tg)
+    if row is not None:
+        db.delete(row)
+        return False
+    db.add(Reminder(tg=tg, sent=0))
+    return True
 
 
 def ladder(db, tg, fmt):
@@ -318,23 +417,23 @@ def rank(db, uid):
                          .join(User, User.id == Captain.user_id).where(ahead, *_REAL))
 
 
-def daily_table(db, tg, day):
-    """The first ten of a day, and this captain's own place and line."""
-    order = (Result.metric.desc(), Result.at.asc(), Result.id.asc())
+def board(db, tg, kind, number):
+    """The first ten of a ``day`` or a ``week``, and this captain's own place and line."""
+    this = and_(getattr(Result, kind) == number, Result.outcome.isnot(None))
     rows = db.execute(select(Result, *_WHO).join(User, User.id == Result.user_id)
-                      .where(Result.day == day, Result.outcome.isnot(None), *_REAL)
-                      .order_by(*order).limit(PAGE)).all()
+                      .where(this, *_REAL)
+                      .order_by(Result.metric.desc(), Result.at.asc(), Result.id.asc())
+                      .limit(PAGE)).all()
     me = db.scalar(select(Result).join(User, User.id == Result.user_id)
-                   .where(Result.day == day, Result.outcome.isnot(None), User.telegram_id == tg))
+                   .where(this, User.telegram_id == tg))
     place = None
     if me is not None:
         ahead = or_(Result.metric > me.metric,
                     and_(Result.metric == me.metric, Result.at < me.at),
                     and_(Result.metric == me.metric, Result.at == me.at, Result.id < me.id))
         place = 1 + db.scalar(select(func.count()).select_from(Result)
-                              .join(User, User.id == Result.user_id)
-                              .where(Result.day == day, Result.outcome.isnot(None), ahead, *_REAL))
-    return dict(day=day, rows=[(label(r), r[0].detail, r[0].outcome) for r in rows],
+                              .join(User, User.id == Result.user_id).where(this, ahead, *_REAL))
+    return dict(number=number, rows=[(label(r), r[0].detail, r[0].outcome) for r in rows],
                 place=place, mine=me.detail if me is not None else None)
 
 
@@ -367,7 +466,7 @@ def mine(db, tg):
 
 def history(db, tg, page=0):
     u = user(db, tg)
-    return db.execute(select(Result.at, Result.fmt, Result.stage, Result.level, Result.day,
+    return db.execute(select(Result.at, Result.fmt, Result.stage, Result.level, Result.day, Result.week,
                              Result.outcome, Result.detail, Result.stars, Result.coins)
                       .where(Result.user_id == u.id, Result.outcome.isnot(None))
                       .order_by(Result.at.desc(), Result.id.desc())

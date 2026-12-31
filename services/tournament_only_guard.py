@@ -172,7 +172,7 @@ def _callback_action(data, context, chat_id):
         return None
     if data.startswith("wtr:"):
         # World Tour: starting a match and playing it. Looking around is free.
-        return Action() if data.split(":", 3)[2:3] in (["go"], ["gd"], ["m"]) else None
+        return Action() if data.split(":", 3)[2:3] in (["go"], ["gd"], ["m"], ["ms"], ["bs"]) else None
     # A Rewind gameplay tap (join, move or idle cover) must check both the host
     # and the guest, not only the tapping user. Carry the game id; the DB load
     # happens on the worker thread in _check_action. rw26:invite:/rw26:play: act

@@ -6,7 +6,7 @@ from services import bot_captain, cipl_match as cm
 from services import fiveday_match as fd, fiveday_rules as D, fiveday_story as story
 from services import mtest_forecast, mtest_match as M
 from services.rewind.views import Card, _rows
-from services.world_tour import daily, game as G, rewards as W, teams as T
+from services.world_tour import boss, daily, game as G, moments, rewards as W, teams as T
 
 PACE_LABELS = {"b": "1 ball", "1": "1 over", "5": "5 overs", "w": "Next wicket"}
 TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
@@ -58,10 +58,20 @@ def home(tg, data):
     c.keys.append(keys)
     if data["day"] >= 1:
         mark = {None: "🎯", "playing": "▶️"}.get(data["daily"], "✅")
-        c.keys.append([key(tg, f"{mark} Daily chase · Day {data['day']}", "day")])
+        c.keys.append([key(tg, f"{mark} Daily chase", "day"),
+                       key(tg, f"{'▶️' if 'boss' in data['live'] else '✅' if data['beaten'] else '👹'} "
+                               "Weekly boss", "boss")])
+        c.keys.append([key(tg, f"{'▶️' if 'moment' in data['live'] else '🎬'} Great moments", "mom")])
+        if data["streak"]:
+            c.line(f"🔥 {_days(data['streak'])} in a row on the daily chase"
+                   + ("" if data["daily"] not in (None, "playing") else ". Play today to keep it."))
     c.keys.append([key(tg, "🏅 World table", "top", 0), key(tg, "📖 Records", "rec")])
     c.keys.append([key(tg, "👤 My tour", "me"), key(tg, "🎁 Rewards", "how")])
     return c
+
+
+def _days(n):
+    return story.count(n, "day")
 
 
 def ladder(tg, fmt, level, progress, live):
@@ -131,18 +141,29 @@ def preview(tg, stage, level, progress):
 # A match
 # ════════════════════════════════════════════════════════════════════
 
+def _head(g):
+    """The title of a match card, and the button that leads out of it."""
+    kind = g["kind"]
+    if kind == "tour":
+        return (f"{T.FORMATS[g['fmt']]['icon']} {T.FORMATS[g['fmt']]['short']} World Tour · "
+                f"{_title(T.BY_ID[g['stage']], g['level'])}", ("‹ Ladder", "lad", g["fmt"], g["level"]))
+    if kind == "moment":
+        m = moments.BY_ID[g["moment"]]
+        return f"🎬 {m.title}" + (f" · {m.year}" if m.year else ""), ("‹ Great moments", "mom")
+    if kind == "boss":
+        return f"👹 Boss of the week · {boss.of(g['week']).name}", ("‹ Weekly boss", "boss")
+    return f"🎯 Daily chase · Day {g['day']} · {g['chase']['title']}", ("‹ Daily chase", "day")
+
+
 def match(tg, view, note=""):
     g = view["game"]
+    title, back = _head(g)
     if g["phase"] == "left":
         c = Card("🏳 Match given up")
-        c.keys.append([key(tg, "‹ Ladder", "lad", g["fmt"], g["level"])])
+        c.keys.append([key(tg, *back)])
         return c
     stage = T.BY_ID[g["stage"]] if g["kind"] == "tour" else None
-    if stage:
-        c = Card(f"{T.FORMATS[stage.fmt]['icon']} {T.FORMATS[stage.fmt]['short']} World Tour · "
-                 f"{_title(stage, g['level'])}")
-    else:
-        c = Card(f"🎯 Daily chase · Day {g['day']} · {g['chase']['title']}")
+    c = Card(title)
     if note:
         c.line(f"ℹ️ {note}")
 
@@ -153,7 +174,7 @@ def match(tg, view, note=""):
     {"toss": _toss, "choose": _choose, "done": _done}.get(asked, _live)(c, g, asked, move, stage, tg)
     if asked != "done":
         last = [key(tg, "🌏 Save and leave", "home")]
-        if stage:
+        if g["kind"] in ("tour", "moment", "boss"):
             last.append(key(tg, "🏳 Give up", "q", view["slot"], view["revision"]))
         c.keys.append(last)
     return c
@@ -376,15 +397,30 @@ def _done(c, g, asked, move, stage, tg):
         c.line(f"{T.FORMATS[g['fmt']]['badge']} "
                + (f"Title defence {g['level']} complete!" if g["level"]
                   else f"You won the {T.FORMATS[g['fmt']]['cup']}!"), True)
+    if g["kind"] == "moment" and moments.BY_ID[g["moment"]].after:
+        c.line("📼 What really happened: " + moments.BY_ID[g["moment"]].after)
     if prize.get("lines"):
         c.table(["Reward", ""], prize["lines"])
-    elif res["outcome"] == "lost":
+    elif g["kind"] == "moment" and res["outcome"] == "won":
+        c.line("You have won this one before, so there are no coins for it.")
+    elif res["outcome"] == "lost" and g["kind"] != "boss":
         c.line("No coins for a defeat. Try them again whenever you like.")
     elif stage:
         c.line(f"You have had your {W.REPEATS_A_DAY} repeat rewards for today.")
     _scorecard(c, g)
-    if stage is None:
+    if g["kind"] == "daily":
         c.keys.append([key(tg, "🏅 Today's board", "dt", g["day"])])
+        c.keys.append([key(tg, "🌏 World Tour", "home")])
+        return
+    if g["kind"] == "moment":
+        c.keys.append([key(tg, "↻ Try it again", "ms", g["moment"]),
+                       key(tg, "‹ Great moments", "mom")])
+        return
+    if g["kind"] == "boss":
+        c.line(f"Your best this week: {prize['best']}. "
+               f"{story.count(prize['tries'], 'attempt')} left.", True)
+        again = [key(tg, "↻ Another attempt", "bs")] if prize["tries"] else []
+        c.keys.append(again + [key(tg, "🏅 Board", "bt", g["week"])])
         c.keys.append([key(tg, "🌏 World Tour", "home")])
         return
     side = T.ladder(g["fmt"])
@@ -398,7 +434,10 @@ def _done(c, g, asked, move, stage, tg):
 
 def give_up(tg, view):
     c = Card("🏳 Give up this match?")
-    c.line("It goes down as a defeat. To pause instead, just leave: the match is saved.")
+    c.line({"moment": "You can start it again at any time.",
+            "boss": "This attempt is used up, and it does not count for the board."}
+           .get(view["slot"], "It goes down as a defeat.")
+           + " To pause instead, just leave: the match is saved.")
     c.keys.append([key(tg, "🏳 Yes, give up", "x", view["slot"], view["revision"]),
                    key(tg, "‹ Back to the match", "g", view["slot"])])
     return c
@@ -408,7 +447,8 @@ def give_up(tg, view):
 # The daily chase and the boards
 # ════════════════════════════════════════════════════════════════════
 
-def day(tg, number, state):
+def day(tg, data):
+    number, state = data["day"], data["daily"]
     ch = daily.chase(number)
     bat, bowl = T.BY_ID[ch["bat"]], T.BY_ID[ch["bowl"]]
     c = Card(f"🎯 Daily chase · Day {number}")
@@ -419,34 +459,120 @@ def day(tg, number, state):
     c.line("The same for every captain, and one attempt each. You need no squad. The fastest "
            "winner leads the board.")
     c.line(f"{COINS} {W.DAILY_WIN:,} coins for a win, {W.DAILY_PLAY:,} for playing.")
+    n, best = data["streak"], (data["progress"].get("streak") or {}).get("best", 0)
+    goal, what = W.next_streak(n)
+    c.line((f"🔥 {_days(n)} in a row" + (f" (your best: {best})" if best > n else "")
+            if n else "🔥 Play every day to build a streak") + f". Day {goal} brings {what}.")
     if state is None:
         c.keys.append([key(tg, "🏏 Start the chase", "gd")])
     else:
         c.keys.append([key(tg, "▶️ Continue" if state == "playing" else "📋 My scorecard", "g", "daily")])
+    c.keys.append([key(tg, "🔕 Stop the evening reminder" if data["remind"]
+                       else "🔔 Remind me in the evening", "rem")])
     c.keys.append([key(tg, "🏅 Board", "dt", number), key(tg, "🌏 World Tour", "home")])
     return c
 
 
 def daily_table(tg, data, today):
-    n = data["day"]
+    n = data["number"]
     c = Card(f"🏅 Daily chase · Day {n}")
     ch = daily.chase(n)
     c.line(f"{ch['title']} · {T.BY_ID[ch['bat']].name}, {ch['target']} from {ch['overs']} overs")
+    _board(c, tg, data, "dt", "Day", n, today, "Nobody has finished this chase yet.")
+    return c
+
+
+def _board(c, tg, data, route, word, n, last, empty):
     if data["rows"]:
         c.table(["#", "Captain", "Result"],
                 [[i, name, detail] for i, (name, detail, _) in enumerate(data["rows"], 1)])
     else:
-        c.line("Nobody has finished this chase yet.")
+        c.line(empty)
     if data["place"]:
         c.line(f"You: {data['place']}. {data['mine']}", True)
     nav = []
     if n > 1:
-        nav.append(key(tg, f"‹ Day {n - 1}", "dt", n - 1))
-    if n < today:
-        nav.append(key(tg, f"Day {n + 1} ›", "dt", n + 1))
+        nav.append(key(tg, f"‹ {word} {n - 1}", route, n - 1))
+    if n < last:
+        nav.append(key(tg, f"{word} {n + 1} ›", route, n + 1))
     if nav:
         c.keys.append(nav)
     c.keys.append([key(tg, "🌏 World Tour", "home")])
+
+
+# ════════════════════════════════════════════════════════════════════
+# The weekly boss and the great moments
+# ════════════════════════════════════════════════════════════════════
+
+def boss_page(tg, data):
+    week = data["week"]
+    foe, tries = boss.of(week), data["tries"]
+    c = Card(f"👹 Boss of the week · {foe.name}")
+    c.line(foe.story)
+    c.line(f"📍 {foe.ground} · {foe.pitch} pitch · Level {foe.level}")
+    c.line(f"You bat first with your own XI. {boss.OVERS} overs each.", True)
+    c.line(f"{boss.TRIES} attempts a week, and your best one counts. The biggest win leads "
+           "the board. A new boss comes every Monday.")
+    c.line(f"{COINS} {W.BOSS_WIN:,} coins for your first win of the week.")
+    c.details(f"{foe.name}, the eleven", [
+        f"{i}. {p['name']}" + "".join(f" · {t['emoji']} {t['display_name']}" for t in p["traits"])
+        for i, p in enumerate(T.build_xi(foe), 1)])
+    if data["boss"]:
+        c.line(f"Your best: {data['boss']}", True)
+    left = boss.days_left()
+    c.line(f"{story.count(tries, 'attempt')} left · "
+           + ("last day of this boss" if left == 1 else f"{_days(left)} to go"))
+    if "boss" in data["live"]:
+        c.keys.append([key(tg, "▶️ Continue", "g", "boss")])
+    elif tries:
+        c.keys.append([key(tg, "🏏 Face the boss", "bs")])
+    c.keys.append([key(tg, "🏅 Board", "bt", week), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def boss_table(tg, data, this_week):
+    n = data["number"]
+    c = Card(f"🏅 Weekly boss · Week {n}")
+    c.line(f"{boss.of(n).name} · until {boss.ends(n):%d %b}".replace(" 0", " "))
+    _board(c, tg, data, "bt", "Week", n, this_week, "Nobody has finished an attempt yet.")
+    return c
+
+
+def moments_page(tg, data):
+    wins = data["progress"].get("moments") or {}
+    c = Card("🎬 Great moments")
+    c.line("The last overs of a famous match, and you are the captain. Two minutes each. "
+           "You need no squad.")
+    rows = []
+    for m in moments.MOMENTS:
+        rows.append(["✅" if m.id in wins else "", m.title + (f" ({m.year})" if m.year else ""),
+                     f"{'Need' if m.chase else 'Defend'} {m.need if m.chase else m.need - 1} "
+                     f"off {m.balls}", moments.GRADES[m.grade]])
+    c.table(["", "Moment", "Task", "Odds"], rows)
+    c.line(f"{COINS} {W.MOMENT_WIN:,} coins for the first win of each. You have won "
+           f"{len(wins)} of {len(moments.MOMENTS)}.")
+    if "moment" in data["live"]:
+        c.keys.append([key(tg, "▶️ Continue", "g", "moment")])
+    c.keys.extend(_rows([key(tg, f"{'✅' if m.id in wins else '🎬'} {m.title}", "mo", m.id)
+                         for m in moments.MOMENTS]))
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def moment_page(tg, m):
+    you, them = T.BY_ID[m.you], T.BY_ID[m.them]
+    c = Card(f"🎬 {m.title}" + (f" · {m.year}" if m.year else ""))
+    c.line(m.story)
+    bat = you if m.chase else them
+    c.line(f"{bat.name} {m.score}/{m.wickets}, chasing {m.target}", True)
+    task = (f"make {m.need}" if m.chase else f"keep them to {m.need - 1} or fewer")
+    c.line(f"You are {you.name}: {task} off {m.balls} balls.", True)
+    c.line(f"At the crease: {m.pair[0]} (on strike) and {m.pair[1]}")
+    if m.note:
+        c.line(f"The score and the target are the real ones. {m.note}")
+    c.line(f"Odds: {moments.GRADES[m.grade].lower()}")
+    c.keys.append([key(tg, "🏏 Take over", "ms", m.id)])
+    c.keys.append([key(tg, "‹ Great moments", "mom")])
     return c
 
 
@@ -525,6 +651,9 @@ def history(tg, page, rows):
         c.table(["", "Match", "Result"], [
             [_MARK[r.outcome],
              f"Daily · Day {r.day}" if r.day else
+             f"Boss · {boss.of(r.week).name}" if r.week else
+             f"Moment · {moments.BY_ID[r.stage].title if r.stage in moments.BY_ID else r.stage}"
+             if r.fmt == "moment" else
              f"{T.FORMATS[r.fmt]['short']} · {T.BY_ID[r.stage].name}"
              + (f" · D{r.level}" if r.level else ""),
              r.detail + (f" {'★' * r.stars}" if r.stars else "")] for r in rows[:10]])
@@ -549,6 +678,11 @@ def rewards(tg):
     c.line(f"A title defended: {W.DEFENCE_PACK}")
     c.line(f"👑 Triple Crown, all three cups: {W.CROWN_PACK}", True)
     c.line(f"🎯 Daily chase: {W.DAILY_WIN:,} coins for a win, {W.DAILY_PLAY:,} for playing")
+    c.line(f"🔥 Daily chase {W.STREAK_START[0]} days in a row: {W.STREAK_START[1]:,} coins. Every "
+           f"{W.STREAK_WEEK[0]} days: {W.STREAK_WEEK[1]:,}. Every {W.STREAK_PACK[0]} days: "
+           f"{W.STREAK_PACK[1]}")
+    c.line(f"👹 Weekly boss: {W.BOSS_WIN:,} coins for your first win of the week")
+    c.line(f"🎬 Great moments: {W.MOMENT_WIN:,} coins for the first win of each")
     c.line("Packs go to your inventory. Open them with /openpack.")
     c.keys.append([key(tg, "🌏 World Tour", "home")])
     return c
