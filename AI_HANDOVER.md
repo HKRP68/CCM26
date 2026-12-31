@@ -1,4 +1,4 @@
-## 2026-12-31 (6): approach boards, one way to count overs (COMPLETE, not merged)
+## 2026-12-31 (6): approach boards, one way to count overs (COMPLETE, merged)
 
 The owner found the overs on the approach pictures confusing: the header said `OVER 17/20` (the over about to start) while the table under it said `16.0/20`, and "LAST OVER" could mean the previous over or the final one.
 
@@ -14,7 +14,9 @@ The owner found the overs on the approach pictures confusing: the header said `O
 
 **Known bugs**: none new. On the league board a long line under the bowler's name can be cut (`ECO...`); it was like that before. Not tried on a live Telegram chat.
 
-**Next step**: merge when the owner says so, then deploy the main bot.
+**Merged** into `main` as `d96c27f` (pull request #736). The repository runs no checks on pull requests.
+
+**Next step**: deploy the main bot from `main`, then look at one live approach card.
 
 ## 2026-12-31 (5): World Tour, CMU Heritage (COMPLETE, pull request #735 open)
 
