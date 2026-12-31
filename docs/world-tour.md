@@ -48,7 +48,7 @@ Two captains play the same ten overs against the same side, with their own XIs o
 
 21 badges, in `badges.py`; they pay nothing. `/worldtour cabinet` draws one picture to share: cups, best performances, badges.
 
-While you play, the card is led by an **approach picture**: score, what is needed, your chance, the batters and bowlers, the last over, your stars and the runs of each over (for a Test: the lead, win/draw/lose, the day). The same figures in words fold under it. If a picture can't be sent, the card is all words, as before.
+While you play, the card is led by an **approach picture**: score, what is needed, your chance, the batters and bowlers, the last over, your stars and the runs of each over (for a Test: the lead, win/draw/lose, the day). The same figures in words fold under it. Ball by ball there is one picture an over: during the over the card is in words, so each ball is quick. If a picture can't be sent, the card is all words, as before.
 
 Every finished match gets a drawn **scorecard** in the same look: the best three batters and bowlers of each side, the player of the match, the stars and the coins. A cup turns the result and the frame gold. After changing `board.py` or `look.py`, bump `board.VERSION`.
 

@@ -432,7 +432,8 @@ def png(image):
     return out.getvalue()
 
 
-def jpeg(image, quality=88):
+def jpeg(image, quality=88, light=False):
+    """``light`` keeps less colour detail, as Telegram does itself: a third less to upload."""
     image, out = credited(image), io.BytesIO()
-    image.save(out, "JPEG", quality=quality, subsampling=0)
+    image.save(out, "JPEG", quality=quality, subsampling=2 if light else 0)
     return out.getvalue()

@@ -2,7 +2,8 @@
 
 It leads the card you play from. :func:`view` reduces a match to the few values that are
 drawn, so the picture changes only when something on it does: picking a bowler or a pace
-does not. The signed link and the upload are the ones of every other approach card
+does not. In the middle of an over the card is in words: one picture an over is enough, and
+playing ball by ball stays quick. The signed link and the upload are the ones of every other approach card
 (``services.ispl_card_image``, ``services.ispl_card_sender``).
 """
 import logging
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 MODE, VERSION = "wt", 1                 # bump the version when the drawing changes
 W, EDGE = L.W, L.EDGE
 RACE, OVER, STARS, BARS, LEAD = 142, 104, 104, 190, 214
-ASKS = {"bat": "HOW DO YOU BAT?", "bowl": "PICK A BOWLER AND A PLAN", "plan": "PICK YOUR PLAN",
+ASKS = {"bat": "HOW DO YOU BAT?", "bowl": "PICK A BOWLER AND A PLAN",
         "follow_on": "ENFORCE THE FOLLOW-ON?"}
 
 
@@ -49,20 +50,17 @@ def _style(p):
 def _over_view(g, asked):
     s = g["live"]
     balls, left = cm.balls_bowled(s), cm.total_balls(s) - cm.balls_bowled(s)
-    going = bool(s.get("over_in_progress"))
-    raw = league.live_view(s, league.BAT if asked == "bat" or going else league.BOWLER, colours=[])
+    raw = league.live_view(s, league.BAT if asked == "bat" else league.BOWLER, colours=[])
     styles = {league._latin(p["name"], "Bowler"): _style(p) for p in s["bowl_xi"]}
     v = dict(
-        k="o", ask="plan" if asked == "bowl" and going else asked, s=raw["s"], o=L.overs(balls), n=raw["n"],
+        k="o", ask=asked, s=raw["s"], o=L.overs(balls), n=raw["n"],
         bat=raw["bat"], bowl=[dict(p, st=styles.get(p["n"], "")) for p in raw["bowl"]], now=raw["now"],
         ps=raw["ps"], pit=raw["pitch"], sup=bool(g["super"]))
     # The overs of a great moment before you came in are not known, so there is no chart.
     if g["kind"] != "moment" and not g["super"]:
         v.update({"or": raw["or"], "ow": raw["ow"], "gor": raw["gor"]})
-    if going and g["last"]:
-        v.update(l=[league._mark(b) for b in g["last"][-1]["balls"]], lt="This over", lr=int(g["last"][-1]["runs"]))
-    elif raw["or"] and not (g["kind"] == "moment" and not g["last"]):
-        v.update(l=raw["l"], lt="Last over", lr=raw["or"][-1])
+    if raw["or"] and not (g["kind"] == "moment" and not g["last"]):
+        v.update(l=raw["l"], lr=raw["or"][-1])
     if raw["c"]:
         chance = None if g["super"] else G.my_chance(s)
         v["c"] = dict(need=raw["c"]["need"], balls=left, rrr=raw["c"]["rrr"], target=s["target"], crr=raw["crr"],
@@ -108,9 +106,9 @@ def _test_view(g, asked):
 
 
 def view(g, uid=None):
-    """The drawn values of a match in progress, JSON-safe, or ``None`` when nothing is being asked."""
+    """The drawn values of a match in progress, JSON-safe, or ``None`` when there is no picture to show."""
     asked = G.turn(g)
-    if asked not in ("bat", "bowl", "follow_on"):
+    if asked not in ("bat", "bowl", "follow_on") or g["live"].get("over_in_progress"):
         return None
     lent = g["kind"] in ("daily", "moment") or g.get("lent")
     v = _test_view(g, asked) if g["fmt"] == "test" else _over_view(g, asked)
@@ -205,7 +203,7 @@ def _last(image, y, v):
     L.label(image, EDGE, y + 44, "TOGETHER")
     B.write(image, EDGE, y + 88, f"{runs} off {balls}", "figure", 42, L.WHITE)
     if v.get("l"):
-        L.label(image, 420, y + 44, v["lt"].upper(), "r")
+        L.label(image, 420, y + 44, "LAST OVER", "r")
         B.write(image, 412, y + 88, f"{v['lr']} run{'' if v['lr'] == 1 else 's'}", "figure", 42, L.WHITE, anchor="rs")
         L.chips(image, y + 16, v["l"], 450, W - EDGE + 10)
 
@@ -327,4 +325,4 @@ def draw(v):
 
 def jpeg(v):
     """JPEG bytes for ``ispl_card_image.jpeg_for``. ``None`` for a drawing of an older version."""
-    return L.jpeg(draw(v)) if v.get("v") == VERSION else None
+    return B.jpeg(draw(v), 82, light=True) if v.get("v") == VERSION else None

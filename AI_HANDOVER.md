@@ -48,6 +48,7 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 **Completed**
 - The scorecard is redrawn in the flat Season 7 style the owner settled on, with World Tour's own gold and badges, no season mark. The stadium card is gone from World Tour.
 - The match card leads with an approach picture in every mode and format. The words fold under it; the HTML fallback is unchanged. Picking a bowler or a pace does not change the picture, so those taps upload nothing.
+- One picture an over, never one a ball (asked for after a look at how prime-pitch does it: its smallest step is an over, one picture a tap, choices change only the words). During an over the card is in words. The picture is saved lighter (`brand.jpeg(light=True)`).
 - "Your chance" stays between 1 and 99 until the match is over.
 
 **Files**
@@ -55,10 +56,10 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 - `views.py` (`MatchCard.lead`), `game.py` (`my_chance`), `handlers/world_tour.py` (the match card is built in a thread), `services/ispl_card_image.py` (`jpeg_for` hands `"m": "wt"` over).
 - `services/test_summary_card.py`: back to what `main` has; nothing uses the extra arguments now.
 
-**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_telegram` 26, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_ispl_card_image` 28, `test_cipl_card_image` 39, `test_threetc_card_image` 22, `test_s7_graphics` 62, `test_button_access` 32, `test_scorecard_themes` 61, `test_sim_long` 46, `test_rewind_telegram` 12, `test_tournament_only_guard` 34 pass. `test_bot_menu_commands` 1 failed, 16 passed: the same old failure as in the baseline.
-- 133 whole matches in all modes, a picture link checked at every step and 307 pictures drawn: no error; the longest link is 824 of 1,800 characters. Drawing takes under 0.1 s, about 300 KB.
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_telegram` 27, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_ispl_card_image` 28, `test_cipl_card_image` 39, `test_threetc_card_image` 22, `test_s7_graphics` 62, `test_button_access` 32, `test_scorecard_themes` 61, `test_sim_long` 46, `test_rewind_telegram` 12, `test_tournament_only_guard` 34 pass. `test_bot_menu_commands` 1 failed, 16 passed: the same old failure as in the baseline.
+- 133 whole matches in all modes, a picture link checked at every step and 307 pictures drawn: no error; the longest link is 824 of 1,800 characters. Drawing takes under 0.1 s, about 130 to 190 KB.
 
-**Known limits:** not tried in a real Telegram chat. Playing one ball at a time uploads a picture for each ball. A team name in a script the fonts lack shows as "My XI". The trophy cabinet keeps its own look.
+**Known limits:** not tried in a real Telegram chat. A team name in a script the fonts lack shows as "My XI". The trophy cabinet keeps its own look.
 
 **Next step:** ask the owner what they think of the pictures, then the pull request and the deploy.
 

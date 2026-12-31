@@ -339,6 +339,22 @@ def test_a_bowler_or_a_pace_does_not_change_the_picture():
     assert board.view(g, 1) == before
 
 
+def test_ball_by_ball_there_is_one_picture_an_over(monkeypatch):
+    from tests.test_world_tour_game import begin
+    monkeypatch.setenv("BOT_TOKEN", "1:test")
+    g = begin("t20-ned09")
+    G.play(g, "pace.b")
+    seen = {True: 0, False: 0}
+    while len(g["live"]["over_runs"]) < 3 and g["live"]["innings"] == 1:
+        card = V.match(100, dict(game=g, slot="t20", revision=1, uid=1))
+        going = bool(g["live"].get("over_in_progress"))
+        assert ("photo" in {b["type"] for b in card.blocks}) is not going
+        assert "🔔" in card.html and (not going or "This over:" in card.html)
+        seen[going] += 1
+        G.play(g, "coach")
+    assert seen[False] == 3 and seen[True] >= 15
+
+
 def test_the_approach_picture_is_uploaded_once(monkeypatch):
     from services import ispl_card_sender as sender
     from tests.test_world_tour_game import begin
