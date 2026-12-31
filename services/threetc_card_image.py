@@ -20,7 +20,7 @@ from services.threetc_theme import colours
 logger = logging.getLogger(__name__)
 
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
-VERSION = 1
+VERSION = 2
 MODE = T.MODE
 SUPER, LEAD, LAST, POWER = "super", "lead", "last", "pp"
 
@@ -180,7 +180,7 @@ def view_from_state(view, *, projected=None, bowlers=(), names=None):
     names, runs, b = names or {}, view.get("over_runs") or [], view["threetc_board"]
     fresh = not runs or b["new"]
     return {**b, "m": MODE, "v": VERSION, "ac": label_of(b["rows"]),
-            "s": cm.format_score(view), "o": int(view["current_over"]), "n": int(view["overs"]),
+            "s": cm.format_score(view), "ov": cm.format_overs(view), "ln": len(runs), "n": int(view["overs"]),
             "bat": batter_rows(view, names), "bowl": bowler_rows(bowlers, names),
             "l": [] if fresh else [str(x) for x in view.get("last_over_timeline") or []][:12],
             "lr": 0 if fresh else int(runs[-1]),
@@ -229,7 +229,7 @@ def break_url(state):
 # ── Drawing ──────────────────────────────────────────────────────────────
 
 _RIBBON = {SUPER: ("GOLD SUPER OVER", A.GOLD), LEAD: ("NEW LEADERS", A.LIME),
-           LAST: ("LAST OVER", A.RED), POWER: ("POWERPLAY", A.CYAN)}
+           LAST: ("FINAL OVER", A.RED), POWER: ("POWERPLAY", A.CYAN)}
 
 
 def _status(rows, index):
@@ -258,7 +258,7 @@ def _draw_rings(art, view, cx, cy):
     paint = A.rgb(view["a"])
     art.write(cx, cy - 78, view["ac"].upper(), "display", 44, paint, anchor="mm", width=230)
     art.led(cx, cy + 2, view["s"], paint, 286)
-    over = f"Over {view['o']} of {view['n']}" if view["n"] > 1 else "One over"
+    over = f"{view['ov']}/{view['n']} overs" if view["n"] > 1 else "One over"
     art.write(cx, cy + 82, over, "bold", 28, A.WHITE, anchor="mm", width=250)
 
 
@@ -320,8 +320,8 @@ def _draw_over(art, view, top):
         art.write(76, top + 90, "Back in the middle" if view["new"] else "First ball coming up",
                   "display", 42, A.SOFT)
         return
-    by = f"Last over, {view['lb']}"
-    by = by if view["lb"] and A.font("bold", 26).getlength(by) <= 206 else "Last over"
+    by = f"Over {view['ln']}, {view['lb']}"
+    by = by if view["lb"] and A.font("bold", 26).getlength(by) <= 206 else f"Over {view['ln']}"
     art.write(76, top + 54, by, "bold", 26, A.DIM)
     art.write(76, top + 112, f"{view['lr']} run{'' if view['lr'] == 1 else 's'}", "display", 46, A.WHITE, width=200)
     count = len(view["l"])
