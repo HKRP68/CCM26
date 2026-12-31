@@ -48,7 +48,9 @@ Two captains play the same ten overs against the same side, with their own XIs o
 
 21 badges, in `badges.py`; they pay nothing. `/worldtour cabinet` draws one picture to share: cups, best performances, badges.
 
-Every finished match gets a drawn scorecard with the badge and colours of the historic side, your crest and colours, the stars and the coins. A cup turns it gold.
+While you play, the card is led by an **approach picture**: score, what is needed, your chance, the batters and bowlers, the last over, your stars and the runs of each over (for a Test: the lead, win/draw/lose, the day). The same figures in words fold under it. If a picture can't be sent, the card is all words, as before.
+
+Every finished match gets a drawn **scorecard** in the same look: the best three batters and bowlers of each side, the player of the match, the stars and the coins. A cup turns the result and the frame gold. After changing `board.py` or `look.py`, bump `board.VERSION`.
 
 ## Rewards
 
@@ -87,7 +89,9 @@ A pack is given only if the shop has **exactly one active pack with that name**.
 | `duels.py` | challenges |
 | `badges.py` | the badges and when they are won |
 | `reminders.py` | the evening message |
-| `views.py`, `picture.py`, `cabinet.py` | the cards and the two pictures |
+| `views.py` | the cards |
+| `look.py` | what the pictures share |
+| `board.py`, `picture.py`, `cabinet.py` | the approach picture, the scorecard, the cabinet |
 | `handlers/world_tour.py` | the command and the buttons |
 | `models_world_tour.py` | five tables of its own, made at start |
 

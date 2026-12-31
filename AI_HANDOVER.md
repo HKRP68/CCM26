@@ -41,6 +41,27 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 
 **Next step**: ask the user whether to open the pull request.
 
+## 2026-12-31 (3) — World Tour: new scorecard and an approach picture (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "I didn't like scorecard. Also have Approach card - Image". Read as: the World Tour scorecard, and a picture on its match card like CIPL, ISPL and Season 7 have.
+
+**Completed**
+- The scorecard is redrawn in the flat Season 7 style the owner settled on, with World Tour's own gold and badges, no season mark. The stadium card is gone from World Tour.
+- The match card leads with an approach picture in every mode and format. The words fold under it; the HTML fallback is unchanged. Picking a bowler or a pace does not change the picture, so those taps upload nothing.
+- "Your chance" stays between 1 and 99 until the match is over.
+
+**Files**
+- `services/world_tour/look.py` (new, shared pieces), `board.py` (new, the approach picture; bump `VERSION` when the drawing changes), `picture.py` (rewritten).
+- `views.py` (`MatchCard.lead`), `game.py` (`my_chance`), `handlers/world_tour.py` (the match card is built in a thread), `services/ispl_card_image.py` (`jpeg_for` hands `"m": "wt"` over).
+- `services/test_summary_card.py`: back to what `main` has; nothing uses the extra arguments now.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_telegram` 26, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_ispl_card_image` 28, `test_cipl_card_image` 39, `test_threetc_card_image` 22, `test_s7_graphics` 62, `test_button_access` 32, `test_scorecard_themes` 61, `test_sim_long` 46, `test_rewind_telegram` 12, `test_tournament_only_guard` 34 pass. `test_bot_menu_commands` 1 failed, 16 passed: the same old failure as in the baseline.
+- 133 whole matches in all modes, a picture link checked at every step and 307 pictures drawn: no error; the longest link is 824 of 1,800 characters. Drawing takes under 0.1 s, about 300 KB.
+
+**Known limits:** not tried in a real Telegram chat. Playing one ball at a time uploads a picture for each ball. A team name in a script the fonts lack shows as "My XI". The trophy cabinet keeps its own look.
+
+**Next step:** ask the owner what they think of the pictures, then the pull request and the deploy.
+
 ## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
 
 The user likes `/clubtour` of another bot (iccprime/prime-pitch) and wants something better here. That repository has **no licence**, so only the idea is used: every side, text, number and line of code here is our own.

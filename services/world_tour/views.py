@@ -4,9 +4,10 @@ from telegram import InlineKeyboardButton as Button
 from engine.approach_modifiers import BATTING_APPROACHES, BOWLING_APPROACHES
 from services import bot_captain, cipl_match as cm
 from services import fiveday_match as fd, fiveday_rules as D, fiveday_story as story
-from services import mtest_forecast, mtest_match as M
+from services import mtest_forecast, mtest_match as M, rich_message as R
+from services.event_rich import photo
 from services.rewind.views import Card, _rows
-from services.world_tour import badges, boss, daily, duels, game as G, moments, rewards as W, teams as T
+from services.world_tour import badges, board, boss, daily, duels, game as G, moments, rewards as W, teams as T
 
 PACE_LABELS = {"b": "1 ball", "1": "1 over", "5": "5 overs", "w": "Next wicket"}
 TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
@@ -142,6 +143,27 @@ def preview(tg, stage, level, progress):
 # A match
 # ════════════════════════════════════════════════════════════════════
 
+class MatchCard(Card):
+    """A card a picture can lead. What is not said to be kept folds under it."""
+
+    def __init__(self, title):
+        super().__init__(title)
+        self.kept = [self.blocks[0]]
+
+    def line(self, text, strong=False, keep=False):
+        super().line(text, strong)
+        if keep:
+            self.kept.append(self.blocks[-1])
+
+    def lead(self, url):
+        """Only the native card changes: its HTML twin has no picture and says everything."""
+        kept = [id(b) for b in self.kept]
+        folds = [b for b in self.blocks if b["type"] == "details"]
+        words = [b for b in self.blocks if id(b) not in kept and b["type"] != "details"]
+        self.blocks = [self.kept[0], photo(url), *self.kept[1:],
+                       R.details("📋 The figures in words", words), *folds]
+
+
 def _head(g):
     """The title of a match card, and the button that leads out of it."""
     kind = g["kind"]
@@ -166,15 +188,18 @@ def match(tg, view, note=""):
         c.keys.append([key(tg, *back)])
         return c
     stage = T.BY_ID[g["stage"]] if g["kind"] == "tour" else None
-    c = Card(title)
+    c = MatchCard(title)
     if note:
-        c.line(f"ℹ️ {note}")
+        c.line(f"ℹ️ {note}", keep=True)
 
     def move(text, what):
         return key(tg, text, "m", view["slot"], view["revision"], what)
 
     asked = G.turn(g)
     {"toss": _toss, "choose": _choose, "done": _done}.get(asked, _live)(c, g, asked, move, stage, tg)
+    picture = board.url(g, view["uid"])
+    if picture:
+        c.lead(picture)
     if asked != "done":
         last = [key(tg, "🌏 Save and leave", "home")]
         if g["kind"] in ("tour", "moment", "boss"):
@@ -203,7 +228,7 @@ def _toss_line(g):
 
 def _live(c, g, asked, move, stage, tg):
     if not g["last"] and not g["innings"] and g["kind"] == "tour":
-        c.line(_toss_line(g))
+        c.line(_toss_line(g), keep=True)
     (_test if g["fmt"] == "test" else _overs)(c, g, asked, move)
     if stage:
         seen = G.facts_now(g)
@@ -249,12 +274,12 @@ def _overs(c, g, asked, move):
     bowler = s["current_bowler"]
     going = bool(s.get("over_in_progress"))
     if asked == "bat":
-        c.line(f"🎾 {'Bowling' if going else 'Next over'}: {_bowler(s, bowler)}")
-        c.line("🔔 How do you bat?", True)
+        c.line(f"🎾 {'Bowling' if going else 'Next over'}: {_bowler(s, bowler)}", keep=True)
+        c.line("🔔 How do you bat?", True, keep=True)
         names, verb = BATTING_APPROACHES, "bat"
     else:
-        c.line(f"🎾 Your bowler: {_bowler(s, bowler)}")
-        c.line("🔔 Pick a plan" if going else "🔔 Pick a bowler and a plan", True)
+        c.line(f"🎾 Your bowler: {_bowler(s, bowler)}", keep=True)
+        c.line("🔔 Pick a plan" if going else "🔔 Pick a bowler and a plan", True, keep=True)
         rid = str(bowler["roster_id"])
         if not going:
             c.keys.extend(_rows([
@@ -294,9 +319,9 @@ def _figures(s, p):
 
 def _told(c, g):
     for text in g["shouts"]:
-        c.line(text)
+        c.line(text, keep=True)
     if g.get("read") and g["fmt"] != "test":
-        c.line(f"🧠 {g['read']}")
+        c.line(f"🧠 {g['read']}", keep=True)
 
 
 def _test(c, g, asked, move):
@@ -317,7 +342,7 @@ def _test(c, g, asked, move):
     c.line(f"Day {s['clock']['day']} · {fd.session_name(s)} · {fd.next_break(s)} in "
            f"{story.count(fd.spell_left(s), 'over')} · {story.sky_line(s['weather'])}")
     if asked == "follow_on":
-        c.line(f"You lead by {M.lead(s, g['me'])}. Send them in again?", True)
+        c.line(f"You lead by {M.lead(s, g['me'])}. Send them in again?", True, keep=True)
         c.keys.append([move("🔁 Enforce the follow-on", "follow.yes"), move("🏏 Bat again", "follow.no")])
         _told(c, g)
         return
@@ -339,12 +364,12 @@ def _test(c, g, asked, move):
     if asked == "bat":
         pair = v["field"]["bowlers"]
         names = {str(p["roster_id"]): p for p in v["bowl_xi"]}
-        c.line("🎾 Bowling next: " + " & ".join(names[str(r)]["name"] for r in pair))
-        c.line("🔔 How do you bat?", True)
+        c.line("🎾 Bowling next: " + " & ".join(names[str(r)]["name"] for r in pair), keep=True)
+        c.line("🔔 How do you bat?", True, keep=True)
         plans, verb = D.TEMPOS, "bat"
     else:
         pair = [str(r) for r in G.suggested_pair(g)]
-        c.line("🔔 Pick two bowlers and a plan", True)
+        c.line("🔔 Pick two bowlers and a plan", True, keep=True)
         c.keys.extend(_rows([
             move(("✅ " if str(p["roster_id"]) in pair else "") + _figures(v, p), f"bowler.{i}")
             for i, p in enumerate(G.bowlers(g))]))

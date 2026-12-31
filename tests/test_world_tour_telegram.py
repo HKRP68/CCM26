@@ -294,10 +294,83 @@ def test_the_picture_is_drawn(world, fmt):  # noqa: F811
         g["reward"] = dict(coins=7500, gems=20)
     plain = Image.open(BytesIO(picture.render(g, 1)))
     g["reward"]["title"] = True
-    assert plain.width == 1675 and plain.height > 1000
+    assert plain.width == 1280 and plain.height > 800
     if fmt in T.FORMATS:
         gold = Image.open(BytesIO(picture.render(g, 1)))
-        assert gold.width > plain.width and gold.getpixel((3, 3)) == picture.GOLD
+        assert gold.width > plain.width
+        assert all(abs(x - y) < 6 for x, y in zip(gold.getpixel((3, 3)), picture.GOLD))   # a JPEG
+
+
+def _photo_of(card):
+    """The approach picture of a card, from its signed link to its bytes."""
+    from services import ispl_card_image
+    media = [b["photo"]["media"] for b in card.blocks if b["type"] == "photo"]
+    assert len(media) == 1
+    return ispl_card_image.jpeg_for(media[0].rsplit("/", 1)[1].removesuffix(".jpg"))
+
+
+@pytest.mark.parametrize("fmt", list(T.FORMATS))
+def test_the_approach_card_leads_with_a_picture(chat, monkeypatch, fmt):
+    monkeypatch.setenv("BOT_TOKEN", "1:test")
+    chat.send(fmt).tap(T.ladder(fmt)[0].name).tap("Go to the toss")
+    assert not [b for b in chat.card.blocks if b["type"] == "photo"]     # nothing to draw at the toss
+    chat.tap("Heads")
+    if "🏏 Bat first" in chat.buttons:
+        chat.tap("Bat first")
+    for _ in range(4):
+        assert _photo_of(chat.card).startswith(b"\xff\xd8")
+        assert "🔔" in chat.check() and "Stars:" in chat.card.html       # the words are still all there
+        folded = next(b for b in chat.card.blocks if b["type"] == "details")
+        assert "The figures in words" in str(folded)
+        chat.tap("Ask the coach")
+
+
+def test_a_bowler_or_a_pace_does_not_change_the_picture():
+    """Those taps should be quick, and the button already shows the choice."""
+    from services.world_tour import board
+    from tests.test_world_tour_game import begin
+    g = begin("t20-ned09")
+    while G.turn(g) != "bowl":
+        G.play(g, "coach")
+    G.play(g, "coach")
+    before = board.view(g, 1)
+    G.play(g, "pace.5")
+    G.play(g, "bowler.2")
+    assert board.view(g, 1) == before
+
+
+def test_the_approach_picture_is_uploaded_once(monkeypatch):
+    from services import ispl_card_sender as sender
+    from tests.test_world_tour_game import begin
+    monkeypatch.setenv("BOT_TOKEN", "1:test")
+    sender._file_ids.clear()
+    card = V.match(100, dict(game=begin("t20-ned09"), slot="t20", revision=1, uid=1))
+    sent = []
+
+    async def send(endpoint, body, **kw):
+        sent.append(body)
+        return {"rich_message": {"blocks": [{"type": "photo", "photo": [{"file_id": "kept"}]}]}}
+    payload = {"chat_id": 5, "rich_message": {"blocks": card.blocks}}
+    for _ in range(2):
+        asyncio.run(sender.post(object, send, "sendRichMessage", payload))
+    assert sender.ATTACHMENT in sent[0] and sender.ATTACHMENT not in sent[1]
+    assert sent[1]["rich_message"]["blocks"][1]["photo"]["media"] == "kept"
+
+
+def test_a_team_name_the_fonts_lack_is_not_left_blank():
+    from services.world_tour import look
+    hindi, plain = look.sides("मुंबई के शेर", "India 2024")[0], look.sides("Riders", "India 2024")[0]
+    assert (look.called(hindi), hindi.code) == ("My XI", "XI") and look.called(plain) == "Riders"
+
+
+def test_without_a_picture_the_card_is_in_words(monkeypatch):
+    from services.world_tour import board
+    from tests.test_world_tour_game import begin
+    monkeypatch.setenv("BOT_TOKEN", "1:test")
+    monkeypatch.setattr(board, "view", lambda *a: 1 / 0)
+    card = V.match(100, dict(game=begin("t20-ned09"), slot="t20", revision=1, uid=1))
+    kinds = {b["type"] for b in card.blocks}
+    assert "photo" not in kinds and "table" in kinds
 
 
 def test_a_locked_account_can_look_but_not_play():

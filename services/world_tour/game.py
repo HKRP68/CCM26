@@ -378,6 +378,7 @@ def my_chance(s):
     chance = _chase(s)
     if chance is None:
         return None
+    chance = max(1, min(99, round(chance)))     # nothing is certain while there are balls left
     return chance if s["bat_team_id"] == ME else 100 - chance
 
 

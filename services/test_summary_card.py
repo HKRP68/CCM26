@@ -62,7 +62,7 @@ def _draw_rain(draw, cx, cy, r=9):
                   fill=(66, 150, 220, 255), width=s(2))
 
 
-def _draw_timeline(img, draw, y, days, tab=("DAY BY", "DAY")):
+def _draw_timeline(img, draw, y, days):
     """The day-by-day rail.
 
     ``days`` is ``[{"label": "DAY 1", "line": "ALP 338/5", "rain": bool,
@@ -78,9 +78,9 @@ def _draw_timeline(img, draw, y, days, tab=("DAY BY", "DAY")):
     draw.polygon([(s(tab_r - 18), s(y0)), (s(tab_r + 22), s(y0)),
                   (s(tab_r - 6), s(y1)), (s(tab_r - 18), s(y1))], fill=(*INK, 255))
     f_tab = msc._font(20, family="display")
-    msc._draw_text(draw, (PAD_L + TIMELINE_LABEL_W / 2 + 2, (y0 + y1) / 2 - 12), tab[0],
+    msc._draw_text(draw, (PAD_L + TIMELINE_LABEL_W / 2 + 2, (y0 + y1) / 2 - 12), "DAY BY",
                    f_tab, GOLD_PALE, tracking=2.2, anchor="mm")
-    msc._draw_text(draw, (PAD_L + TIMELINE_LABEL_W / 2 + 2, (y0 + y1) / 2 + 14), tab[1],
+    msc._draw_text(draw, (PAD_L + TIMELINE_LABEL_W / 2 + 2, (y0 + y1) / 2 + 14), "DAY",
                    f_tab, WHITE, tracking=2.2, anchor="mm")
 
     days = list(days or [])[:6]
@@ -123,9 +123,7 @@ def generate_test_summary(*, innings, winner_name, win_margin_text, result_headl
                           inn1_color=None, inn2_color=None,
                           inn1_logo_png=None, inn2_logo_png=None,
                           stadium=None, match_date=None, text_settings=None,
-                          match_no=None, theme=NORMAL, header_left="TEST",
-                          tagline="FIVE DAYS|ONE RESULT|TEST CRICKET",
-                          timeline_tab=("DAY BY", "DAY"), **_ignored) -> bytes | None:
+                          match_no=None, theme=NORMAL, **_ignored) -> bytes | None:
     """Render a Test summary card. Returns PNG bytes or ``None`` on failure.
 
     ``innings`` is a list (1-4) of dicts: ``team``, ``runs``, ``wickets``,
@@ -155,8 +153,8 @@ def generate_test_summary(*, innings, winner_name, win_margin_text, result_headl
         venue = stadium or (match_date.strftime("%d %b %Y")
                             if isinstance(match_date, datetime) else "")
         msc._draw_header(img, draw, ts, match_no=match_no, stadium=venue,
-                         header_left=header_left, header_right="SUMMARY",
-                         tagline=tagline, theme=theme)
+                         header_left="TEST", header_right="SUMMARY",
+                         tagline="FIVE DAYS|ONE RESULT|TEST CRICKET", theme=theme)
         if conditions:
             msc._draw_conditions_strip(img, draw, ts, HEADER_H + STRIP_GAP, conditions)
 
@@ -172,7 +170,7 @@ def generate_test_summary(*, innings, winner_name, win_margin_text, result_headl
                 potm_name=potm_name,
                 score_text=inn.get("score_text"), meta_text=inn.get("meta_text"), theme=theme)
 
-        _draw_timeline(img, draw, timeline_y, days, timeline_tab)
+        _draw_timeline(img, draw, timeline_y, days)
 
         msc._draw_result(img, draw, ts, winner_name, win_margin_text, RESULT_ACCENT,
                          y=result_y, headline=result_headline, theme=theme)

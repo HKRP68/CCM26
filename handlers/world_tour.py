@@ -197,7 +197,7 @@ async def handle(update, context):
                 # A double tap or an old card: show where the match really is.
                 note = str(exc)
                 view = await _db(S.resume, tg, args[0])
-            card = V.match(tg, view)
+            card = await asyncio.to_thread(V.match, tg, view)
         elif route == "cab":
             cabinet = await _db(S.mine, tg)
             card = V.mine(tg, cabinet)
