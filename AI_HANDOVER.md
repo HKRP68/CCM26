@@ -39,7 +39,7 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 
 **Pending**: a pull request, when the user asks for one; then a deploy of the main bot (it makes the five new tables itself). Not tried on a live Telegram chat.
 
-**Next step**: ask the user whether to open the pull request.
+**Next step**: see the entry above.
 
 ## 2026-12-31 (3) — World Tour: new scorecard and an approach picture (COMPLETE on the branch, not on `main`)
 
@@ -61,7 +61,9 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 
 **Known limits:** not tried in a real Telegram chat. A team name in a script the fonts lack shows as "My XI". The trophy cabinet keeps its own look.
 
-**Next step:** ask the owner what they think of the pictures, then the pull request and the deploy.
+**Pull request:** #733, opened when the owner said yes.
+
+**Next step:** the owner merges #733 and deploys the main bot, then plays one T20 in a private chat, one over and ball by ball, to see how fast the pictures arrive.
 
 ## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
 
@@ -93,7 +95,7 @@ The user likes `/clubtour` of another bot (iccprime/prime-pitch) and wants somet
 
 **Pending**: a pull request, when the user asks for one; then a deploy of the main bot. Not tried on a live Telegram chat.
 
-**Next step**: ask the user whether to open the pull request.
+**Next step**: see the entry above.
 
 ## 30 Dec 2026 (2): players in their team's jersey
 
