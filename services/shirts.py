@@ -92,7 +92,7 @@ def on(session, tour):
 
 def board(session, tour, team):
     """Everything the page needs, or None where there are no jerseys."""
-    from services import player_art, xi_rules as R
+    from services import own_pictures, player_art, xi_rules as R
     from services.captain_broadcast_branding import read_branding
     from services.s7 import brand
     from services.team_captain import _squad
@@ -102,9 +102,10 @@ def board(session, tour, team):
     if not squad:
         return None
     given, chosen, art = numbers(side, squad), _given(read_branding(side), squad), player_art.index(session)
+    own = own_pictures.states(session, side.id, squad)
     return dict(team=team.id, least=LEAST, most=MOST, players=sorted(
         (dict(id=p.id, name=p.name, role=R.challenge_player_category(p), number=given.get(p.id), chosen=p.id in chosen,
-              pid=p.source_player_id, face=art.find(p.source_player_id, p.name) is not None) for p in squad), key=lambda p: p["number"] or 0))
+              pid=p.source_player_id, face=art.find(p.source_player_id, p.name) is not None or p.source_player_id in art.own_ids, own=own.get(p.id)) for p in squad), key=lambda p: p["number"] or 0))
 
 
 def choose(session, tour, team, player_id, wanted, *, only=None):

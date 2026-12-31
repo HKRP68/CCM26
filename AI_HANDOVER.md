@@ -1,3 +1,29 @@
+## 31 Dec 2026 (3): owners use their own picture for a player
+
+The user asked that each team owner can add an own photo by replying to a PNG with a command and the player's name, and said "Ok do" to:
+preview first, admin approval before it goes live, a button in Stats HQ too, and the picture belongs to that team only.
+
+**Decisions to keep**
+- A drawing gets the team's jersey; a real photo is shown as it is and **never** gets a jersey. The owner says which it is, the admin can correct it ("It is a real photo: approve without jersey").
+- Nothing is on a card before an admin approves it. No credit line for an owner's picture.
+
+**Completed**
+- Stats HQ bot: `/playerphoto <name>` (reply to a PNG file, or as its caption), `... remove`; Mini App: My club > Shirts and pictures.
+- Main bot: a job sends new pictures to the approval reviewers (same people as for team logos); buttons Approve, Approve without jersey, Reject with a reason. Website: Players and jerseys > Pictures from team owners. Stats HQ tells the owner.
+- `kit.measure_any` finds the neck of a drawing of any make and cuts off shoulders.
+
+**Modified files**
+- New: `services/own_pictures.py`, `handlers/stats_pictures.py`, `handlers/own_pictures.py`, `tests/test_own_pictures.py`. New table `team_player_pictures` (`models.py`, made by `create_all`; Stats HQ works without it until the main bot has started once).
+- `services/player_art.py` (the index knows the live pictures), `services/s7/kit.py`, `link.py`, `players.py` (preview card), `services/shirts.py`, `services/stats_hub/media.py`, `graphics.py`, `web.py`; `bot.py`, `stats_bot.py`, `handlers/stats_bot.py`, `services/button_access.py`; `admin.py`, `templates/admin_tournament_players.html`; Stats HQ `shirts.js`, `app.js`, `club.js`, `style.css`.
+
+**Known bugs**: none new. Old failures seen in this run, same as in earlier entries: `test_admin_fixture_delete_and_reset` 1, `test_bot_menu_commands` 1 (commands of the main bot, none of ours), `test_card_identity` 1, `test_franchise_command_migration` 1, `test_match_summary_delivery` 4, `test_stats_fairness` 1.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_own_pictures` 19 (new), `test_player_jerseys` 17 (its Node screen test now covers the picture too), 63 files in all with only the old failures. The Mini App page (390 and 340 px) and the website section were used in a browser on a local copy; the Telegram side was tested with stand-ins, not with a live bot.
+
+**Pending**: a pull request, when the user asks for one. Deploy the main bot and website first (it makes the table), then Stats HQ.
+
+**Next step**: ask the user whether to open and merge the pull request.
+
 ## 31 Dec 2026 (2): World Tour, the 13 improvements
 
 The user asked for ideas to make `/worldtour` better, then for all 13 of them. Order: the picture (1 to 4), the match screen (5 to 7), scenarios, weekly boss and daily streak (8, 10, 11), challenge a friend (9), trophy cabinet and badges (12, 13).
@@ -124,9 +150,9 @@ confirmed that CREX's permission covers the bot, website and channel, and adding
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_player_jerseys` 17 (new, runs the number screen in Node too); 184 files in all, only the old failures above. The real ZIP was tried on a local copy of the 15 squads: 299 of 299 saved in a second, every kind of card and page looked at.
 
-**Pending**: a pull request, when the user asks for one; then the owner deploys (main bot and website, then Stats HQ) and uploads the ZIP.
+**Pending**: pull request #732 is merged into `main`; the owner deploys (main bot and website, then Stats HQ) and uploads the ZIP.
 
-**Next step**: ask the user whether to open and merge the pull request.
+**Next step**: nothing is open. After the deploy the owner uploads the ZIP on Players and jerseys.
 
 ## 30 Dec 2026: the next day opens as soon as the day before is finished
 

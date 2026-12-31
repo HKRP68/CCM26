@@ -6702,6 +6702,38 @@ class TournamentChannelPost(Base):
     __table_args__ = (UniqueConstraint('tournament_id', 'event_key', 'chat_id', name='uq_tournament_channel_event'),)
 
 
+class TeamPlayerPicture(Base):
+    """A picture a team's owner chose for a player of the squad (services/own_pictures.py).
+
+    It is on the cards only while its status is ``live``, which an admin decides.
+    It belongs to the franchise, so it stays behind when the player moves.
+    """
+    __tablename__ = 'team_player_pictures'
+    # An old button must never mean a newer picture, so numbers are not used again.
+    __table_args__ = {'sqlite_autoincrement': True}
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    challenge_team_id = Column(Integer, nullable=False, index=True)
+    tournament_id = Column(Integer, nullable=False, index=True)
+    tournament_team_id = Column(Integer, nullable=False)
+    # The squad row and the card. No foreign keys: this is also the record of a decision.
+    roster_id = Column(Integer, nullable=False)
+    player_id = Column(Integer, nullable=True)
+    player_name = Column(String(120), nullable=False)
+    kind = Column(String(10), nullable=True)                    # drawing | photo
+    status = Column(String(10), nullable=False, index=True)     # draft | waiting | live | refused | ended
+    data = Column(LargeBinary, nullable=True)                   # WebP; empty once it is not used any more
+    digest = Column(String(64), nullable=False)
+    sent_by = Column(BigInteger, nullable=False, index=True)
+    sent_name = Column(String(80), nullable=True)
+    decided_by = Column(String(80), nullable=True)
+    reason = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    sent_at = Column(DateTime, nullable=True)
+    asked_at = Column(DateTime, nullable=True)                  # the admins have it
+    decided_at = Column(DateTime, nullable=True)
+    told_at = Column(DateTime, nullable=True)                   # the owner knows the decision
+
+
 class StatsHubNote(Base):
     """What the main bot and Stats HQ tell each other: that Stats HQ is running,
     and which of them answers a command (services/stats_hub/shared_commands.py)."""

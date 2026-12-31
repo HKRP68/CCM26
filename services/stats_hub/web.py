@@ -7,6 +7,7 @@ of a team they run and ``/api/me/ground/T/TEAM`` looks after its pitches and
 website, so a shared link opens in any browser. Telegram's signed ``initData``
 is only used to say which teams are yours.
 """
+import base64
 from collections import OrderedDict
 from functools import lru_cache
 import gzip
@@ -371,6 +372,49 @@ def create_app(token=None, health=None, bot=None):
         """The shirt numbers of a team the viewer runs."""
         from services import shirts
         return owned(tid, team_id, lambda session, tour, team, asked, user: shirts.choose(session, tour, team, asked.get("player"), asked.get("number"), only=user), shirts.board)
+
+    @app.post("/api/me/picture/<int:tid>/<int:team_id>/<int:player>/<kind>")
+    def my_picture(tid, team_id, player, kind):
+        """An owner's own picture for a player, as the file's bytes. Answers with the card it would make."""
+        from services import own_pictures as P
+        from services.stats_hub import book, club, room
+        user = viewer()
+        if user is None:
+            return private(signed_out, 403)
+        if not 0 < (request.content_length or 0) <= P.MOST_BYTES:
+            return private(dict(error="refused", message=f"Choose a PNG of up to {P.MOST_BYTES // 1024 // 1024} MB."), 400)
+
+        def run(session):
+            tour = book.visible(session, tid)
+            team = next((t for t in club.run_by(session, tour, user) if t.id == team_id), None) if tour else None
+            if team is None:
+                return dict(error="not_yours", message="Only the owner and co-owners of a team can set it."), 403
+            try:
+                from models import User
+                named = session.query(User.first_name).filter_by(telegram_id=user).scalar()
+                with room.heavy:
+                    kept = P.start(session, tour, team, player, request.get_data(), by=user, name=named, kind=kind)
+                    session.expire_all()
+                    card = P.preview(session, kept)
+            except P.Refused as no:
+                return dict(error="refused", message=str(no)), 400
+            return dict(id=kept, kind=kind, card="data:image/jpeg;base64," + base64.b64encode(card).decode()), 200
+        return private(*database(run))
+
+    @app.post("/api/me/picture/<int:tid>/<int:team_id>")
+    def my_picture_done(tid, team_id):
+        """Use the picture just shown, or take a player's own picture off."""
+        from services import own_pictures as P, shirts
+
+        def change(session, tour, team, asked, user):
+            number = lambda key: asked[key] if type(asked.get(key)) is int else 0
+            if asked.get("do") == "send":
+                P.send(number("id"), by=user)
+            elif asked.get("do") == "remove":
+                P.take_off(session, tour, team, number("player"), by=user)
+            else:
+                raise P.Refused("That could not be read. Open the page again.")
+        return owned(tid, team_id, change, shirts.board)
 
     @app.route("/api/me/ground/<int:tid>/<int:team_id>", methods=["GET", "POST"])
     def my_ground(tid, team_id):

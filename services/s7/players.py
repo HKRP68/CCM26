@@ -9,7 +9,8 @@ from services.s7 import brand as B, flat as F, kit, link
 logger = logging.getLogger(__name__)
 W, H = 1280, 800
 HEAD, TILE, NAME, GAP, FOOT = 190, 268, 72, 12, 66
-KINDS = {"captain": ("CAPTAIN", "👑", "{name} is the captain"), "signing": ("NEW SIGNING", "✍️", "{name} joins")}
+KINDS = {"captain": ("CAPTAIN", "👑", "{name} is the captain"), "signing": ("NEW SIGNING", "✍️", "{name} joins"),
+         "preview": ("PREVIEW", "🖼", "{name},")}
 
 
 def one(view):
@@ -69,14 +70,14 @@ def many(view):
 
 # ── From the tournament ──────────────────────────────────────────────
 
-def _player(session, tour, who, p, captain=None):
+def _player(session, tour, who, p, captain=None, face=None):
     from services import shirts, xi_rules as R
     number = shirts.number(session, tour.id, who.name, p.source_player_id, p.name)
     role, rating = R.challenge_player_category(p), R.challenge_rating_or_none(p)
     lead = captain is not None and captain.id == p.id
     return dict(who=who, name=B.latin(p.name, "Player").upper(), role=role, rating=rating, number=number, captain=lead,
                 line="  ·  ".join(filter(None, ("CAPTAIN" if lead else "", role.upper(), str(rating or "")))),
-                face=link.portrait(session, name=p.name, player_id=p.source_player_id, who=who, tournament_id=tour.id))
+                face=face if face is not None else link.portrait(session, name=p.name, player_id=p.source_player_id, who=who, tournament_id=tour.id))
 
 
 def _teams(session, tour):
@@ -128,13 +129,13 @@ def captains(session, tour):
     return _made(lambda: many(view())), "\n".join(words)
 
 
-def card(session, tour, team, player, kind):
-    """One player's card as ``(JPEG, words)``, or None where the season's design isn't worn."""
+def card(session, tour, team, player, kind, face=None):
+    """One player's card as ``(JPEG, words)``, or None where the season's design isn't worn. ``face``: a picture not chosen yet."""
     who = B.franchise(team.name)
     if not link.enabled(tour) or who is None:
         return None
     tag, mark, said = KINDS[kind]
-    view = lambda: dict(_player(session, tour, who, player), tag=tag, foot=_where(tour))
+    view = lambda: dict(_player(session, tour, who, player, face=face), tag=tag, foot=_where(tour))
     words = said.format(name=f"<b>{escape(player.name)}</b>") + (f" of {escape(team.name)}" if kind == "captain" else f" {escape(team.name)}")
     return _made(lambda: one(view())), f"{mark} {words}\n{escape(tour.name)}"
 

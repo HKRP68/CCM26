@@ -348,6 +348,8 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     # authorises each press with is_reviewer() instead, and the owner's own
     # withdraw button checks the request's telegram_id.
     "tlogo:",
+    # The same for the pictures owners choose for players; handlers/own_pictures.py checks is_reviewer().
+    "ownpic:",
     # CMU News review cards go to every bot admin; handlers/news.py checks
     # is_reviewer() on each press.
     "news:",
