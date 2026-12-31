@@ -444,6 +444,18 @@ def ladder(fmt):
     return [s for s in STAGES if s.fmt == fmt]
 
 
+#: The shirt of each country: the badge and the bar of the drawn scorecard.
+COLOURS = {"NED": "#E8641B", "AFG": "#0B4EA2", "PAK": "#0B6B3A", "SL": "#1B3F94", "IND": "#1666C8",
+           "AUS": "#C99A06", "WI": "#7A1331", "ENG": "#C2182B", "KEN": "#146B3A", "SA": "#0A7A52",
+           "ZIM": "#B3231D", "ALL": "#3B2A6B"}
+
+
+def badge(stage):
+    """``("IND", "'21")``, or ``("ALL", "TIME")``."""
+    year = stage.name.rsplit(" ", 1)[-1]
+    return stage.code, f"'{year[-2:]}" if year.isdigit() else "TIME"
+
+
 def strength(stage, level=0):
     """The level a side plays at, after ``level`` title defences."""
     return min(99, stage.level + LEVEL_STEP * level)
@@ -510,3 +522,25 @@ def goal_met(goal, facts):
             "sixes": facts["sixes"] >= (n or 0), "allout": facts["bowled_out"],
             "restrict": facts["theirs"] <= (n or 0), "wkts_lost": facts["wickets_lost"] <= (n or 0),
             "day": facts["days"] <= (n or 0)}[kind]
+
+
+def goal_now(goal, facts):
+    """A goal while the match is on: ``(mark, text)``. A cross means it is out of reach."""
+    kind, n = goal
+    who = lambda key: f" ({facts[key].split()[-1]})" if facts[key] else ""
+    if kind == "batter":
+        return "★" if facts["top_runs"] >= n else "☆", f"Batter {facts['top_runs']}/{n}{who('top_name')}"
+    if kind == "bowler":
+        return ("★" if facts["top_wickets"] >= n else "☆",
+                f"Bowler {facts['top_wickets']}/{n} wickets{who('best_name')}")
+    if kind == "sixes":
+        return "★" if facts["sixes"] >= n else "☆", f"Sixes {facts['sixes']}/{n}"
+    if kind == "restrict":
+        return "✖" if facts["theirs"] > n else "☆", f"Runs given {facts['theirs']}, limit {n}"
+    if kind == "wkts_lost":
+        return "✖" if facts["wickets_lost"] > n else "☆", f"Wickets lost {facts['wickets_lost']}, limit {n}"
+    if kind == "allout":
+        return "☆", f"Bowl them out {facts['taken']}/{facts['to_take']}"
+    if kind == "day":
+        return "✖" if facts["days"] > n else "☆", f"Win inside {n} days, now day {facts['days']}"
+    return "☆", goal_text(goal)

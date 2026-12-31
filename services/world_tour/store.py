@@ -73,7 +73,7 @@ def _saved(db, uid, slot):
 
 
 def _view(row, g=None):
-    return dict(slot=row.slot, revision=row.revision, status=row.status,
+    return dict(slot=row.slot, revision=row.revision, status=row.status, uid=row.user_id,
                 game=g or json.loads(row.state_json))
 
 

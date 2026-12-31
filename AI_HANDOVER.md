@@ -1,3 +1,24 @@
+## 31 Dec 2026 (2): World Tour, the 13 improvements
+
+The user asked for ideas to make `/worldtour` better, then for all 13 of them. Order: the picture (1 to 4), the match screen (5 to 7), scenarios, weekly boss and daily streak (8, 10, 11), challenge a friend (9), trophy cabinet and badges (12, 13).
+
+**Completed: the picture and the match screen**
+- Picture: a badge for each historic side (country and year) in its own colours; the captain's crest, colours and the player's portrait; a band with stars, coins, side number and the Super Over; gold for a cup; the daily chase has a picture too.
+- Match screen: score and target first, then batters, the last over, stars so far; older overs fold away; ball by ball as a fourth speed; partnership, projected score, needed rate; the turning point after the match.
+
+**Decisions to keep**
+- `game._chase` gives the chance of a chase with an *average* bowler. The model of the engine reads the bowler in hand as the one for every over left, so the number jumped from 97% to 16% between two overs.
+- `_so_far` skips the open innings of a Test while the follow-on is asked: there is none then, and the screen crashed.
+- `test_summary_card.generate_test_summary` takes `header_left`, `tagline` and `timeline_tab`; the old values are the defaults, so a `/test` card is unchanged.
+
+**Modified files**: `services/world_tour/game.py`, `teams.py`, `views.py`, `picture.py`, `store.py` (`uid`), `handlers/world_tour.py`, `services/test_summary_card.py`, two test files.
+
+**Known bugs**: none new. One more old failure: `test_match_streak_stats` 3 (the same in a clean copy of `1ce17b9`).
+
+**Tests**: `test_world_tour_game` 34, `test_world_tour_store` 11, `test_world_tour_telegram` 13, `test_scorecard_themes` 61, `test_sim_long` 46, all pass. 140 whole Tests played by a script without an error.
+
+**Pending and next step**: scenarios, weekly boss and daily streak: a new `services/world_tour/moments.py` and `boss.py`, new slots in `store.SLOTS`.
+
 ## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
 
 The user likes `/clubtour` of another bot (iccprime/prime-pitch) and wants something better here. That repository has **no licence**, so only the idea is used: every side, text, number and line of code here is our own.

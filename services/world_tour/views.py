@@ -8,7 +8,7 @@ from services import mtest_forecast, mtest_match as M
 from services.rewind.views import Card, _rows
 from services.world_tour import daily, game as G, rewards as W, teams as T
 
-PACE_LABELS = {"1": "1 over", "5": "5 overs", "w": "To next wicket"}
+PACE_LABELS = {"b": "1 ball", "1": "1 over", "5": "5 overs", "w": "Next wicket"}
 TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
 SHORT = {"Rotate Strike": "Rotate", "Ultra Attack": "Ultra"}
 COINS = "🪙"
@@ -182,52 +182,63 @@ def _live(c, g, asked, move, stage, tg):
         c.line(_toss_line(g))
     (_test if g["fmt"] == "test" else _overs)(c, g, asked, move)
     if stage:
-        c.line("☆ " + " · ".join(T.goal_text(goal) for goal in stage.stars))
+        seen = G.facts_now(g)
+        c.line("Stars: " + " · ".join(" ".join(T.goal_now(goal, seen)) for goal in stage.stars))
+    _pace_row(c, g, move)
+    _scorecard(c, g)
+
+
+def _pace_row(c, g, move):
+    labels = TEST_PACE_LABELS if g["fmt"] == "test" else PACE_LABELS
+    c.keys.append([move(("• " if g["pace"] == k else "") + t, f"pace.{k}") for k, t in labels.items()])
 
 
 def _overs(c, g, asked, move):
+    """Score, target, batters, the over: what decides the next tap comes first."""
     s = g["live"]
-    s_score = f"{s['bat_team_name']}  {cm.format_score(s)}  ({s['current_over'] - 1}.{s['current_ball']}/{s['overs']})"
     if g["super"]:
         c.line("⚡ Super Over", True)
-    c.line(s_score, True)
+    balls = cm.balls_bowled(s)
+    c.line(f"{s['bat_team_name']}  {cm.format_score(s)}  ({balls // 6}.{balls % 6}/{s['overs']})", True)
+    left = cm.total_balls(s) - balls
     if s["target"]:
         need = s["target"] - s["total_runs"]
-        left = cm.total_balls(s) - cm.balls_bowled(s)
-        text = f"Need {need} from {left} balls"
-        chance = None if g["super"] else cm.chase_chance_now(s)
-        if chance:
-            mine = chance["chasing_chance"] if asked == "bat" else 100 - chance["chasing_chance"]
-            text += f" · Your chance {round(mine)}%"
-        c.line(text)
-    else:
-        c.line(f"Run rate {cm.current_run_rate(s):.2f}")
+        c.line(f"🎯 Need {need} from {story.count(left, 'ball')}", True)
+        chance = None if g["super"] else G.my_chance(s)
+        c.line(f"Rate {cm.current_run_rate(s):.1f}, needed {6 * need / max(1, left):.1f}"
+               + (f" · Your chance {round(chance)}%" if chance is not None else ""))
+    elif balls:
+        rate = cm.current_run_rate(s)
+        c.line(f"Rate {rate:.1f}" + (f" · On course for {round(s['total_runs'] + rate * left / 6)}"
+                                     if balls >= 12 else ""))
     _batters(c, s)
     if g["last"]:
-        c.table(["Over", "Bowler", "Balls", "Runs"], [
-            [o["over"], o["bowler"].split()[-1], " ".join(o["balls"]),
-             f"{o['runs']}" + (f"/{o['wickets']}" if o["wickets"] else "")] for o in g["last"]])
+        o = g["last"][-1]
+        c.line(f"{'This over' if o.get('going') else 'Last over'}: {' '.join(o['balls'])}  =  "
+               f"{o['runs']}" + (f", {story.count(o['wickets'], 'wicket')}" if o["wickets"] else "")
+               + f" ({o['bowler'].split()[-1]})")
     _told(c, g)
+    if len(g["last"]) > 1:
+        c.details("The overs before", [
+            f"{o['over']}. {o['bowler']}: {' '.join(o['balls'])}  =  {o['runs']}"
+            + (f"/{o['wickets']}" if o["wickets"] else "") for o in reversed(g["last"][:-1])])
     bowler = s["current_bowler"]
+    going = bool(s.get("over_in_progress"))
     if asked == "bat":
-        c.line(f"🎾 Next over: {_bowler(s, bowler)}")
+        c.line(f"🎾 {'Bowling' if going else 'Next over'}: {_bowler(s, bowler)}")
         c.line("🔔 How do you bat?", True)
-        c.keys.extend(_rows([move(f"{e} {SHORT.get(t, t)}", f"bat.{k}")
-                             for k, e, t in BATTING_APPROACHES]
-                            + [move("🧢 Ask the coach", "coach")], 3))
+        names, verb = BATTING_APPROACHES, "bat"
     else:
         c.line(f"🎾 Your bowler: {_bowler(s, bowler)}")
-        c.line("🔔 Pick a bowler and a plan", True)
+        c.line("🔔 Pick a plan" if going else "🔔 Pick a bowler and a plan", True)
         rid = str(bowler["roster_id"])
-        c.keys.extend(_rows([
-            move(("✅ " if str(p["roster_id"]) == rid else "") + _figures(s, p), f"bowler.{i}")
-            for i, p in enumerate(G.bowlers(g))]))
-        c.keys.extend(_rows([move(f"{e} {SHORT.get(t, t)}", f"bowl.{k}")
-                             for k, e, t in BOWLING_APPROACHES]
-                            + [move("🧢 Ask the coach", "coach")], 3))
-    c.keys.append([move(("• " if g["pace"] == k else "") + t, f"pace.{k}")
-                   for k, t in PACE_LABELS.items()])
-    _scorecard(c, g)
+        if not going:
+            c.keys.extend(_rows([
+                move(("✅ " if str(p["roster_id"]) == rid else "") + _figures(s, p), f"bowler.{i}")
+                for i, p in enumerate(G.bowlers(g))]))
+        names, verb = BOWLING_APPROACHES, "bowl"
+    c.keys.extend(_rows([move(f"{e} {SHORT.get(t, t)}", f"{verb}.{k}") for k, e, t in names]
+                        + [move("🧢 Ask the coach", "coach")], 3))
 
 
 def _batters(c, s):
@@ -239,6 +250,8 @@ def _batters(c, s):
         b = s["bat_stats"][str(p["roster_id"])]
         rows.append([p["name"] + (" *" if n == 0 else ""), b["runs"], b["balls"], b["fours"], b["sixes"]])
     c.table(["Batter", "R", "B", "4s", "6s"], rows)
+    if s.get("partnership_balls"):
+        c.line(f"Together: {s['partnership_runs']} runs off {s['partnership_balls']}")
 
 
 def _spell(w):
@@ -265,9 +278,18 @@ def _told(c, g):
 def _test(c, g, asked, move):
     s = g["live"]
     v = s["view"]
-    for inn in s["archive"]:
-        score = f"{inn['runs']}" if inn["wickets"] >= 10 else f"{inn['runs']}/{inn['wickets']}"
-        c.line(f"{M.team(s, inn['bat'])['name']}  {score}")
+    done = [f"{M.team(s, inn['bat'])['name']} {inn['runs']}"
+            + ("" if inn["wickets"] >= 10 else f"/{inn['wickets']}") for inn in s["archive"]]
+    if asked != "follow_on":
+        c.line(f"{M.team(s, M.batting_idx(s))['name']}  {cm.format_score(v)}  "
+               f"({cm.balls_bowled(v) // 6} overs)", True)
+        if v["target"]:
+            c.line(f"🎯 Need {v['target'] - v['total_runs']} more · {fd.overs_left(s)} overs left", True)
+        elif s["innings_no"] > 1:
+            lead = M.lead(s, g["me"])
+            c.line("Scores level" if not lead else f"You {'lead' if lead > 0 else 'trail'} by {abs(lead)}", True)
+    if done:
+        c.line("Before: " + " · ".join(done))
     c.line(f"Day {s['clock']['day']} · {fd.session_name(s)} · {fd.next_break(s)} in "
            f"{story.count(fd.spell_left(s), 'over')} · {story.sky_line(s['weather'])}")
     if asked == "follow_on":
@@ -275,13 +297,6 @@ def _test(c, g, asked, move):
         c.keys.append([move("🔁 Enforce the follow-on", "follow.yes"), move("🏏 Bat again", "follow.no")])
         _told(c, g)
         return
-    bat = M.batting_idx(s)
-    c.line(f"{M.team(s, bat)['name']}  {cm.format_score(v)}  ({cm.balls_bowled(v) // 6} overs)", True)
-    if v["target"]:
-        c.line(f"Need {v['target'] - v['total_runs']} more to win · {fd.overs_left(s)} overs left in the match")
-    elif s["innings_no"] > 1:
-        lead = M.lead(s, g["me"])
-        c.line("Scores level" if not lead else f"You {'lead' if lead > 0 else 'trail'} by {abs(lead)}")
     odds = mtest_forecast.forecast(s)
     if odds:
         win, loss = (odds["bat"], odds["bowl"]) if asked == "bat" else (odds["bowl"], odds["bat"])
@@ -289,10 +304,14 @@ def _test(c, g, asked, move):
     _batters(c, v)
     c.line(f"{fd.pitch_label(s)} pitch · {fd.ball_label(v)}")
     if g["last"]:
-        c.table(["Spell", "Overs", "Score", "Bowlers"], [
-            [f"D{o['day']} {o['session']}", o["overs"], f"{o['runs']}/{o['wickets']}",
-             " & ".join(b.split()[-1] for b in o["bowlers"])] for o in g["last"]])
+        o = g["last"][-1]
+        c.line(f"Last spell: {o['runs']}/{o['wickets']} in {story.count(o['overs'], 'over')} ("
+               + " & ".join(b.split()[-1] for b in o["bowlers"]) + ")")
     _told(c, g)
+    if len(g["last"]) > 1:
+        c.details("The spells before", [
+            f"Day {o['day']} {o['session'].lower()}: {o['runs']}/{o['wickets']} in {o['overs']} ("
+            + " & ".join(b.split()[-1] for b in o["bowlers"]) + ")" for o in reversed(g["last"][:-1])])
     if asked == "bat":
         pair = v["field"]["bowlers"]
         names = {str(p["roster_id"]): p for p in v["bowl_xi"]}
@@ -308,8 +327,6 @@ def _test(c, g, asked, move):
         plans, verb = D.PLANS, "bowl"
     c.keys.extend(_rows([move(f"{x['emoji']} {x['label']}", f"{verb}.{k}") for k, x in plans.items()]
                         + [move("🧢 Ask the coach", "coach")], 3))
-    c.keys.append([move(("• " if g["pace"] == k else "") + t, f"pace.{k}")
-                   for k, t in TEST_PACE_LABELS.items()])
     extra = []
     if asked == "bat" and fd.can_declare(s):
         extra.append(move("✋ Declare", "declare"))
@@ -346,6 +363,9 @@ def _done(c, g, asked, move, stage, tg):
         for i in g["innings"]])
     if res["potm"]:
         c.line(f"🏅 Player of the match: {res['potm']}")
+    if g.get("swing"):
+        w = g["swing"]
+        c.line(f"🔀 Turning point: {w['what']}. Your chance went from {w['was']}% to {w['now']}%.")
     if stage:
         for got, text in zip(G.stars(g), ["Win the match"] + [T.goal_text(x) for x in stage.stars]):
             c.line(f"{'★' if got else '☆'} {text}")

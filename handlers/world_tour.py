@@ -115,11 +115,11 @@ async def _show(update, card, fresh=False):
     await R.reply_rich(update.effective_message, card.blocks, card.html, reply_markup=card.markup)
 
 
-async def _picture(update, g):
+async def _picture(update, g, uid):
     """The drawn scorecard of a finished match. The card above already has the result."""
     from services.world_tour.picture import render
     try:
-        png = await asyncio.to_thread(render, g)
+        png = await asyncio.to_thread(render, g, uid)
         if png:
             await update.effective_message.reply_photo(png, caption=g["result"]["text"],
                                                        parse_mode=None)
@@ -138,7 +138,7 @@ async def handle(update, context):
             try:
                 view = await asyncio.to_thread(S.act, tg, *args)
                 if view["status"] == "done":
-                    finished = view["game"]
+                    finished = view["game"], view["uid"]
             except S.Moved as exc:
                 # A double tap or an old card: show where the match really is.
                 note = str(exc)
@@ -159,7 +159,7 @@ async def handle(update, context):
                 pass                    # an expired spinner must not hide a saved move
         await _show(update, card)
         if finished:
-            await _picture(update, finished)
+            await _picture(update, *finished)
         return
     if query:
         try:

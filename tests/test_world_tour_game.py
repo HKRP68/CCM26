@@ -81,6 +81,51 @@ def test_five_overs_a_tap_stops_at_two_wickets():
             assert sum(o["wickets"] for o in g["last"]) >= 2
 
 
+def test_ball_by_ball_is_one_over_and_keeps_its_bowler():
+    g = next(g for g in (begin("t20-ned09", s, choice="bowl") for s in range(20))
+             if G.turn(g) == "bowl")
+    G.play(g, "pace.b")
+    name = g["live"]["current_bowler"]["name"]
+    for n in range(1, 4):
+        G.play(g, "bowl.balanced")
+        assert len(g["last"][0]["balls"]) == n and g["last"][0]["going"]
+        g = json.loads(json.dumps(g))
+    with pytest.raises(RuleError, match="finish"):
+        G.play(g, "bowler.1")
+    G.play(g, "pace.1")                     # and the rest of it in one go
+    G.play(g, "bowl.balanced")
+    assert g["last"][0]["bowler"] == name and not g["last"][0]["going"]
+    assert g["live"]["current_over"] == 2 or G.turn(g) == "bat"
+
+
+@pytest.mark.parametrize("stage", ["t20-ind07", "test-ind21"])
+def test_the_star_tracker_follows_the_match(stage):
+    g = begin(stage)
+    while G.turn(g) != "done":
+        seen = G.facts_now(g)
+        marks = [T.goal_now(goal, seen) for goal in T.BY_ID[stage].stars]
+        assert all(mark in "★☆✖" and text for mark, text in marks)
+        G.play(g, "follow.yes" if G.turn(g) == "follow_on" else "coach")
+    end = G.facts(g)
+    assert end["sixes"] >= seen["sixes"] and end["mine"] >= seen["mine"]
+    for goal, (mark, _) in zip(T.BY_ID[stage].stars, marks):
+        if mark == "✖":                     # out of reach is never won after all
+            assert not T.goal_met(goal, end)
+
+
+def test_the_chance_in_a_chase_does_not_hang_on_who_holds_the_ball():
+    g = begin("t20-ind07", 7)
+    while g["live"]["innings"] == 1:
+        G.play(g, "coach")
+    s = g["live"]
+    s["target"] = 170
+    seen = set()
+    for bowler in G.bowlers(g):
+        s["current_bowler"] = bowler
+        seen.add(G.my_chance(s))
+    assert max(seen) - min(seen) <= 3
+
+
 def test_a_wrong_button_changes_nothing():
     g = begin("t20-ned09")
     was = json.dumps(g)
@@ -203,3 +248,18 @@ def test_a_defence_pays_half_and_the_last_one_is_the_last():
     for level in range(2, T.MAX_LEVEL + 1):
         win_all(p, "t20", level)
     assert W.top_level(p, "t20") == T.MAX_LEVEL and W.titles(p) == 1 + T.MAX_LEVEL
+
+
+def test_the_follow_on_question_has_a_screen():
+    """No innings is open then, so nothing on the card may ask for one."""
+    from services.world_tour import views
+    for seed in range(40):
+        g = begin(T.ladder("test")[0].id, seed)
+        while G.turn(g) not in ("follow_on", "done"):
+            G.play(g, "coach")
+        if G.turn(g) == "follow_on":
+            break
+    assert G.turn(g) == "follow_on"
+    assert G.facts_now(g)["days"] >= 1
+    card = views.match(100, dict(slot="test", revision=1, status="live", uid=1, game=g))
+    assert "Send them in again?" in str(card.html)

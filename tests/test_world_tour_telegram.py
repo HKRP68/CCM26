@@ -67,7 +67,7 @@ class Chat:
 @pytest.fixture()
 def chat(world, monkeypatch):  # noqa: F811
     from services.world_tour import picture
-    monkeypatch.setattr(picture, "render", lambda g: b"png")
+    monkeypatch.setattr(picture, "render", lambda g, uid: b"png")
     return Chat(monkeypatch)
 
 
@@ -79,7 +79,7 @@ def test_from_the_command_to_a_result(chat):
     chat.tap("Heads").check()
     if "🏏 Bat first" in chat.buttons:
         chat.tap("Bat first").check()
-    chat.tap("To next wicket").check()
+    chat.tap("Next wicket").check()
     for _ in range(90):
         if "↻ Play them again" in chat.buttons:
             break
@@ -94,7 +94,7 @@ def test_a_long_match_shows_every_moment(chat, fmt):
     chat.send(fmt).tap(side).tap("Go to the toss").tap("Heads")
     if "🏏 Bat first" in chat.buttons:
         chat.tap("Bat first")
-    chat.tap("To next wicket" if fmt == "odi" else "To stumps")
+    chat.tap("Next wicket" if fmt == "odi" else "To stumps")
     for _ in range(120):
         chat.check()
         if chat.photos:
@@ -170,19 +170,32 @@ def test_only_the_owner_may_tap_and_nonsense_is_refused(chat):
 
 def test_a_picture_that_fails_does_not_hide_the_result(chat, monkeypatch):
     from services.world_tour import picture
-    monkeypatch.setattr(picture, "render", lambda g: 1 / 0)
+    monkeypatch.setattr(picture, "render", lambda g, uid: 1 / 0)
     chat.send("t20").tap("Netherlands").tap("Go to the toss")
     end_it(monkeypatch)
     chat.tap("Heads")
     assert "Riders win" in chat.check() and not chat.photos
 
 
-@pytest.mark.parametrize("fmt", list(T.FORMATS))
-def test_the_picture_is_drawn(fmt):
-    from services.world_tour.picture import render
+@pytest.mark.parametrize("fmt", [*T.FORMATS, "daily"])
+def test_the_picture_is_drawn(world, fmt):  # noqa: F811
+    """With a crest of the captain's own, for every kind of match, a cup included."""
+    from io import BytesIO
+    from PIL import Image
+    from services.world_tour import picture
     from tests.test_world_tour_game import begin, finish
-    png = render(finish(begin(T.ladder(fmt)[0].id), "d" if fmt == "test" else "w"))
-    assert png and png[:4] == b"\x89PNG"
+    if fmt == "daily":
+        g = finish(G.new_chase(daily.chase(2), "tour-2"), "1")
+        g.update(day=2, reward=dict(coins=2000, gems=0))
+    else:
+        g = finish(begin(T.ladder(fmt)[0].id), "d" if fmt == "test" else "5")
+        g["reward"] = dict(coins=7500, gems=20)
+    plain = Image.open(BytesIO(picture.render(g, 1)))
+    g["reward"]["title"] = True
+    assert plain.width == 1675 and plain.height > 1000
+    if fmt != "daily":
+        gold = Image.open(BytesIO(picture.render(g, 1)))
+        assert gold.width > plain.width and gold.getpixel((3, 3)) == picture.GOLD
 
 
 def test_a_locked_account_can_look_but_not_play():

@@ -24,8 +24,8 @@ from services import fiveday_captain, fiveday_match as fd, fiveday_rules as D, m
 from services.world_tour import teams as T
 
 ME, FOE = 1, 2
-#: Overs one tap can bowl: one, a block, or until a wicket falls.
-PACES = {"1": 1, "5": 5, "w": 50}
+#: Overs one tap can bowl: a single ball, one, a block, or until a wicket falls.
+PACES = {"b": 1, "1": 1, "5": 5, "w": 50}
 TEST_PACES = ("1", "d")                 # a spell, or to the close of play
 SUPER_WICKETS = 2
 SHOUTS = 6
@@ -235,6 +235,8 @@ def _prepare(g):
 def _over_move(g, asked, kind, arg):
     s = g["live"]
     if kind == "bowler" and asked == "bowl":
+        if s.get("over_in_progress"):
+            raise RuleError("He has to finish this over.")
         options = bowlers(g)
         if not arg.isdecimal() or int(arg) >= len(options):
             _wrong()
@@ -255,7 +257,7 @@ def _over_move(g, asked, kind, arg):
         s = g.get("live")
         if s is None or (s["bat_team_id"], (g["super"], s["innings"])) != (side, number):
             break
-        if g["pace"] != "1" and _look_up(g, s, lost):
+        if g["pace"] in "5w" and _look_up(g, s, lost):
             break
 
 
@@ -269,9 +271,12 @@ def _look_up(g, s, lost):
 
 def _one_over(g, asked, pick):
     s = g["live"]
-    before = _figures(s)
+    before, odds = _figures(s), my_chance(s)
+    # In the middle of an over the other captain stays with the plan of the over.
+    theirs = s.get("over_in_progress") and s[
+        "bowling_approach" if asked == "bat" else "batting_approach"]
     if asked == "bat":
-        s["bowling_approach"] = bot.pick_bowling_approach(s)
+        s["bowling_approach"] = theirs or bot.pick_bowling_approach(s)
         with _coach(s):
             s["batting_approach"] = pick or bot.pick_batting_approach(s)
     else:
@@ -280,18 +285,25 @@ def _one_over(g, asked, pick):
             mine = pick or bot.pick_bowling_approach(s)
         # The other captain answers the bowler, never the plan you locked in.
         s["bowling_approach"] = None
-        s["batting_approach"] = bot.pick_batting_approach(s)
+        s["batting_approach"] = theirs or bot.pick_batting_approach(s)
         s["bowling_approach"] = mine
     bowler = s["current_bowler"]["name"]
-    summary = cm.simulate_over(s)
-    bot.observe_over(s, summary)
-    with _coach(s):
+    summary = cm.simulate_over(s, pause_after_delivery=g["pace"] == "b")
+    going = bool(summary.get("delivery_paused"))
+    if not going:
         bot.observe_over(s, summary)
+        with _coach(s):
+            bot.observe_over(s, summary)
     g["last"] = (g["last"] + [dict(
         over=summary["over_no"], bowler=bowler, runs=summary["over_runs"],
         wickets=summary["over_wickets"], balls=[re.sub(r"[\[\]]| (?=🅽)", "", str(b)).strip() for b in summary["over_timeline"]],
-        bat=summary["batting_approach"], bowl=summary["bowling_approach"])])[-5:]
+        bat=summary.get("batting_approach"), bowl=summary.get("bowling_approach"), going=going)])[-5:]
     _shout(g, before, s)
+    if going:
+        return summary["over_wickets"]
+    _swing(g, odds, s, f"over {summary['over_no']}, {summary['over_runs']} runs"
+           + (f" and {_count(summary['over_wickets'], 'wicket')}" if summary["over_wickets"] else "")
+           + f" off {bowler}")
     note = bot.take_read_note(s)
     if note:
         g["read"] = note
@@ -304,6 +316,57 @@ def _one_over(g, asked, pick):
     else:
         _prepare(g)
     return summary["over_wickets"]
+
+
+def _count(n, thing):
+    return f"{n} {thing}{'' if n == 1 else 's'}"
+
+
+def my_chance(s):
+    """Your chance in a chase, 0 to 100, or ``None`` before there is a target."""
+    if s.get("innings") != 2 or not s.get("target"):
+        return None
+    if s["total_runs"] >= s["target"] or cm.is_innings_over(s):
+        won = (s["total_runs"] >= s["target"]) == (s["bat_team_id"] == ME)
+        return 100 if won else 0
+    chance = _chase(s)
+    if chance is None:
+        return None
+    return chance if s["bat_team_id"] == ME else 100 - chance
+
+
+def _chase(s):
+    """The batting side's chance. The model reads the bowler in hand as the one who
+    bowls every over that is left, so until the last over it is given their average."""
+    from engine import chase_model
+    left = cm.total_balls(s) - cm.balls_bowled(s)
+    known = cm.chase_chance_now(s)
+    if not known or left <= 6 or known.get("source") != "chase_model":
+        return known and known["chasing_chance"]
+    best = sorted((p["bowl_rating"] for p in s["bowl_xi"]), reverse=True)[:5]
+    inputs = dict(cm._chase_inputs(dict(s, current_bowler={})), bowler_rating=round(sum(best) / 5), bowler_traits=None,
+                  bowler_spell_unit=1, part_time_bowler=False)
+    return max(1, min(99, round(chase_model.target_probabilities(**inputs)["win"])))
+
+
+def _swing(g, was, s, what):
+    """Remember the moment that moved the match most."""
+    now = my_chance(s) if g["fmt"] != "test" else my_odds(g)
+    if was is None or now is None or g["super"]:
+        return
+    if abs(now - was) > (g.get("swing") or {"by": 9})["by"]:
+        g["swing"] = {"by": abs(now - was), "what": what, "was": round(was), "now": round(now)}
+
+
+def my_odds(g):
+    """Your chance to win a Test, 0 to 100."""
+    from services import mtest_forecast
+    s = g["live"]
+    if M.is_completed(s):
+        winner = s["result"]["winner"]
+        return 100 if winner == g["me"] else 0
+    odds = mtest_forecast.forecast(s) if s.get("view") else None
+    return odds and odds["bat" if M.batting_idx(s) == g["me"] else "bowl"]
 
 
 def _innings_over(g):
@@ -400,6 +463,7 @@ def _test_move(g, asked, kind, arg):
 
 def _spell(g, asked, pick):
     s = g["live"]
+    odds = my_odds(g)
     if asked == "bowl":
         pair = suggested_pair(g)
         fd.set_field(s, pair, pick or fiveday_captain.bowling_plan(s, pair),
@@ -410,6 +474,9 @@ def _spell(g, asked, pick):
     else:
         report = fd.play_spell(s, pick or fiveday_captain.tempo(s))
     _told(g, report)
+    _swing(g, odds, s, f"day {report['day']}, {report['session'].lower()}: {report['runs']} runs"
+           + (f" and {_count(report['wickets'], 'wicket')}" if report["wickets"] else "")
+           + f" in {_count(len(report['overs']), 'over')}")
     return report["wickets"]
 
 
@@ -484,6 +551,22 @@ def _shout(g, before, s):
     g["shouts"] = (g["shouts"] + lines)[-SHOUTS:]
 
 
+def _books(s):
+    """Batting and bowling, from the state of an innings of either engine."""
+    return {
+        "batting": [
+            {"name": p["name"], "runs": b["runs"], "balls": b["balls"], "fours": b["fours"],
+             "sixes": b["sixes"], "position": i + 1,
+             "out": (b.get("how_out") or b.get("dismissal") or "out") if b["out"] else None}
+            for i, p in enumerate(s["batting_order"]) for b in [s["bat_stats"][str(p["roster_id"])]]],
+        "bowling": [
+            {"name": p["name"], "balls": w["balls"], "runs": w["runs"], "wkts": w["wickets"],
+             "maidens": w["maidens"], "dots": w["dots"],
+             "overs": f"{w['balls'] // 6}.{w['balls'] % 6}",
+             "kind": "spin" if "Spin" in p["bowl_style"] or "Slow" in p["bowl_style"] else "pace"}
+            for p in s["bowl_xi"] for w in [s["bowl_stats"][str(p["roster_id"])]] if w["balls"]]}
+
+
 def _file(g, s):
     """A finished innings in the shape of ``engine.sim.report``."""
     overs = lambda balls: f"{balls // 6}.{balls % 6}"
@@ -495,17 +578,7 @@ def _file(g, s):
         "overs": overs(balls), "legal_balls": balls, "extras": s["extras_total"],
         "declared": False, "all_out": s["total_wickets"] >= s["wicket_limit"],
         "target": s["target"], "max_overs": s["overs"],
-        "batting": [
-            {"name": p["name"], "runs": b["runs"], "balls": b["balls"], "fours": b["fours"],
-             "sixes": b["sixes"], "out": (b["how_out"] or "out") if b["out"] else None,
-             "position": i + 1}
-            for i, p in enumerate(s["batting_order"]) for b in [s["bat_stats"][str(p["roster_id"])]]],
-        "bowling": [
-            {"name": p["name"], "balls": w["balls"], "runs": w["runs"], "wkts": w["wickets"],
-             "maidens": w["maidens"], "dots": w["dots"], "overs": overs(w["balls"]),
-             "kind": "spin" if "Spin" in p["bowl_style"] or "Slow" in p["bowl_style"] else "pace"}
-            for p in s["bowl_xi"] for w in [s["bowl_stats"][str(p["roster_id"])]] if w["balls"]],
-        "over_runs": s["over_runs"], "over_wkts": s["over_wkts"],
+        **_books(s), "over_runs": s["over_runs"], "over_wkts": s["over_wkts"],
     }
 
 
@@ -570,6 +643,30 @@ def result_card(g, outcome=None, text=None):
         "potm": (g.get("result") or {}).get("potm"),
         "potm_team": (g.get("result") or {}).get("potm_team"),
     }
+
+
+def _so_far(g):
+    """Every innings of a match in progress, the one being played included."""
+    s = g["live"]
+    if g["fmt"] != "test":
+        return g["innings"] + [_file(g, s)]
+    out = []
+    view = s["view"]                    # nobody is batting while the follow-on is asked
+    for inn in s["archive"] + ([view] if view and view.get("batting_order") else []):
+        out.append(dict(_books(inn), mine=inn.get("bat", M.batting_idx(s)) == g["me"], super=False,
+                        runs=inn["total_runs"], wickets=inn["total_wickets"],
+                        legal_balls=inn.get("balls") if isinstance(inn.get("balls"), int)
+                        else cm.balls_bowled(inn), all_out=inn["total_wickets"] >= 10))
+    return out
+
+
+def facts_now(g):
+    """:func:`facts` of a match in progress, and how many wickets are still to take."""
+    out = facts(dict(g, innings=_so_far(g),
+                     days=g["live"]["clock"]["day"] if g["fmt"] == "test" else 1))
+    each = 2 if g["fmt"] == "test" else 1
+    out.update(taken=sum(w["wickets"] for w in out["bowl"]), to_take=10 * each)
+    return out
 
 
 def facts(g):
