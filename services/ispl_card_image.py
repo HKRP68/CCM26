@@ -526,6 +526,9 @@ def jpeg_for(token):
     if view.get("m") == "s7":           # nor Season 7 tournaments
         from services.s7 import board
         return board.jpeg(view)
+    if view.get("m") == "wt":           # nor the World Tour
+        from services.world_tour import board
+        return board.jpeg(view)
     return jpeg(view) if view.get("v") == VERSION else None
 
 

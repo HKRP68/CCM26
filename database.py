@@ -218,6 +218,7 @@ def init_db():
     import models_events  # noqa: F401 — register additive Events Studio tables
     import models_cmu_emoji  # noqa: F401 — register per-bot custom emoji registry
     import models_rewind  # noqa: F401 — isolated 2026 year-end event
+    import models_world_tour  # noqa: F401 — the solo World Tour
     from models import (  # noqa: F401
         User, UserWarning, Player, UserRoster, UserStats, Trade, ActivityLog,
         PlayerGameStats, Match, AdminLog,

@@ -93,6 +93,7 @@ COMMAND_CATEGORIES = (
         '/handover /transfermatch @manager - Offer live tournament control to your team’s owner/co-owner; receiver accepts within 60 seconds',
     )),
     ('🎮 Mini & sim games', (
+        '/worldtour /wtour /clubtour - World Tour: your XI against 25 great sides (T20, ODI, Test), daily chase, weekly boss, challenges',
         '/hitfest /batbattle - HitFest: live batting battle (group)',
         '/hitsix - HitSix: your daily batting career (group)',
         '/hitleague - HitSix tournament (group)',
