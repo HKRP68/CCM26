@@ -81,3 +81,25 @@ class WorldTourReminder(Base):
     __tablename__ = "world_tour_reminders"
     tg = Column(BigInteger, primary_key=True, autoincrement=False)
     sent = Column(Integer, nullable=False, default=0)
+
+
+class WorldTourDuel(Base):
+    """Two captains, the same ten overs, one attempt each. The bigger result wins."""
+    __tablename__ = "world_tour_duels"
+    id = Column(Integer, primary_key=True)
+    token = Column(String(16), nullable=False, unique=True)     # in links, so not to be guessed
+    stage = Column(String(16), nullable=False)
+    lent = Column(Boolean, nullable=False, default=False)       # both play the same given side
+    host_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    guest_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    at = Column(DateTime, nullable=False)                       # made, then accepted
+    status = Column(String(8), nullable=False, default="open")  # open, won, tied or over
+    winner_id = Column(Integer, nullable=True)
+    host_started = Column(Boolean, nullable=False, default=False)
+    guest_started = Column(Boolean, nullable=False, default=False)
+    host_metric = Column(Integer, nullable=True)
+    guest_metric = Column(Integer, nullable=True)
+    host_detail = Column(String(120), nullable=True)
+    guest_detail = Column(String(120), nullable=True)
+    revision = Column(Integer, nullable=False)
+    __mapper_args__ = {"version_id_col": revision}

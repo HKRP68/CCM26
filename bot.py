@@ -929,6 +929,10 @@ async def start_handler(update, context):
         from handlers.rewind import private_link
         return await private_link(update, context)
 
+    if re.fullmatch(r"wtd_[a-f0-9]{12}", payload):
+        from handlers.world_tour import accept
+        return await accept(update, context, payload.removeprefix("wtd_"))
+
     if re.fullmatch(r"eventlobby_[a-f0-9]{24}", payload):
         from handlers.event_competitions import deep_link
         await deep_link(update, context, payload.removeprefix("eventlobby_"))

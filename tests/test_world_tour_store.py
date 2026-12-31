@@ -6,9 +6,9 @@ import pytest
 from sqlalchemy import select
 
 from models import ActivityLog, Pack, UnopenedPack, User
-from models_world_tour import (WorldTourCaptain as Captain, WorldTourGame as Game,
-                               WorldTourResult as Result)
-from services.world_tour import (boss, daily, game as G, moments, reminders, rewards as W,
+from models_world_tour import (WorldTourCaptain as Captain, WorldTourDuel as Duel,
+                               WorldTourGame as Game, WorldTourResult as Result)
+from services.world_tour import (boss, daily, duels, game as G, moments, reminders, rewards as W,
                                  store as S, teams as T)
 from tests._world_tour_world import template, world  # noqa: F401
 
@@ -331,3 +331,79 @@ def test_moments_are_on_the_list_as_they_start():
         assert (s["total_runs"], s["total_wickets"], s["target"]) == (m.score, m.wickets, m.target)
         assert G.cm.total_balls(s) - G.cm.balls_bowled(s) == m.balls
         assert sum(s["over_runs"]) == m.score and len(s["batting_order"]) == 11
+
+
+def duel_over(monkeypatch, tg, token, outcome="won", runs=10):
+    view = S.run(duels.start, tg, token)
+    end_it(monkeypatch, outcome, by_runs=runs, mine=100, theirs=100 - runs)
+    real = G.play
+    monkeypatch.setattr(G, "play", lambda g, move, rng=None: (
+        real(g, move), g.update(innings=[{"legal_balls": 52}])))
+    return S.act(tg, "duel", view["revision"], "coach")["game"]["reward"]
+
+
+def test_a_challenge_from_the_invitation_to_the_winner(world, monkeypatch):
+    d = S.run(duels.make, 100, "t20-ind07", 1)
+    token = d["token"]
+    assert S.run(duels.accept, 100, token)[1] is None and S.run(S.home, 100)["duels"] == 0
+    first = duel_over(monkeypatch, 100, token)["duel"]      # before anybody took it
+    assert first["status"] == "open" and first["tell"] is None
+    guest, host = S.run(duels.accept, 300, token)           # lent sides: no squad needed
+    assert host == 100 and guest["them"] == dict(played=True, started=True, detail=None)
+    with pytest.raises(G.RuleError, match="Another captain"):
+        S.run(duels.accept, 200, token)
+    with pytest.raises(G.RuleError, match="two other"):
+        S.run(duels.show, 200, token)
+    assert S.run(S.home, 300)["duels"] == 1
+    last = duel_over(monkeypatch, 300, token, runs=11)
+    assert last["coins"] == 0 and last["duel"]["won"] and last["duel"]["tell"] == 100
+    mine = S.run(duels.show, 100, token)
+    assert not mine["won"] and mine["them"]["detail"].startswith("Won by 11")
+    assert [S.run(duels.mine, tg)[k] for tg in (100, 300) for k in ("won", "lost")] == [0, 1, 1, 0]
+    for tg in (100, 300):
+        with pytest.raises(G.RuleError):
+            S.run(duels.start, tg, token)
+
+
+def test_both_captains_get_the_same_match(world):
+    token = S.run(duels.make, 100, "t20-ind24", 1)["token"]
+    S.run(duels.accept, 200, token)
+    a, b = (S.run(duels.start, tg, token)["game"] for tg in (100, 200))
+    assert a["xis"] == b["xis"] and a["conditions"] == b["conditions"]
+    assert a["live"]["current_bowler"] == b["live"]["current_bowler"]
+    assert a["live"]["innings_variance"] == 1.0 and a["live"]["conditions"]["timeline"] == []
+    assert a["live"]["rng_seed"] != b["live"]["rng_seed"]
+    assert S.run(duels.start, 100, token)["game"]["duel"] == token      # back to the same one
+
+
+def test_a_challenge_closes_after_a_week(world, monkeypatch):
+    one, two = (S.run(duels.make, 100, "t20-ind07", 0)["token"] for _ in range(2))
+    S.run(duels.accept, 200, one)
+    duel_over(monkeypatch, 100, one)
+    late = S._utc() + timedelta(days=8)
+    unfinished = S.run(duels.start, 200, one)
+    monkeypatch.setattr(S, "_utc", lambda: late)
+    assert S.run(duels.show, 100, one)["won"]               # the other one never finished
+    out = S.act(200, "duel", unfinished["revision"], "coach")["game"]["reward"]["duel"]
+    assert out["status"] == "won" and not out["won"]
+    with pytest.raises(G.RuleError, match="over"):
+        S.run(duels.accept, 200, two)
+
+
+def test_a_challenge_survives_a_reset_and_has_a_limit(world, monkeypatch):
+    from services.user_reset_service import reset_user
+    with pytest.raises(G.RuleError, match="XI"):
+        S.run(duels.make, 300, "t20-ind07", 0)
+    token = S.run(duels.make, 100, "t20-ind07", 0)["token"]
+    S.run(duels.accept, 200, token)
+    view = S.run(duels.start, 200, token)
+    with world.begin() as db:
+        reset_user(db, db.get(User, 1))
+        assert db.query(Duel).count() == 0
+    end_it(monkeypatch)
+    monkeypatch.setattr(S, "short_score", lambda g: (1, "x"))
+    assert S.act(200, "duel", view["revision"], "coach")["status"] == "done"
+    for _ in range(duels.OPEN_LIMIT):
+        S.run(duels.make, 200, "t20-ind07", 0)
+    with pytest.raises(G.RuleError, match="nobody has taken"):
+        S.run(duels.make, 200, "t20-ind07", 0)

@@ -20,7 +20,7 @@ from services.world_tour import boss, daily, game as G, moments, rewards as W, t
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
-SLOTS = ("t20", "odi", "test", "daily", "moment", "boss")
+SLOTS = ("t20", "odi", "test", "daily", "moment", "boss", "duel")
 PAGE = 10
 
 
@@ -174,7 +174,7 @@ def act(tg, slot, revision, move):
 def give_up(db, tg, slot, revision):
     """Leave a match for good. It counts as a defeat, and nothing is paid."""
     row = _saved(db, user(db, tg).id, slot)
-    if row is None or row.revision != revision or row.status != "live" or slot == "daily":
+    if row is None or row.revision != revision or row.status != "live" or slot in ("daily", "duel"):
         raise Moved("That button is from an earlier moment. Here is your match now.")
     g = json.loads(row.state_json)
     left = {k: g.get(k) for k in ("kind", "fmt", "stage", "level", "moment", "week")}
@@ -318,8 +318,13 @@ def _settle_boss(db, u, cap, p, g, seen):
     return prize
 
 
+def _settle_duel(db, u, cap, p, g, seen):
+    from services.world_tour import duels
+    return dict(W.prize(), duel=duels.settle(db, u, g))
+
+
 _SETTLE = {"tour": _settle_tour, "daily": _settle_daily, "moment": _settle_moment,
-           "boss": _settle_boss}
+           "boss": _settle_boss, "duel": _settle_duel}
 
 
 def _hand_over(db, u, p):
@@ -343,6 +348,7 @@ def _hand_over(db, u, p):
 
 def home(db, tg, now=None):
     from services.economy_transactions import lock_user_for_update
+    from services.world_tour import duels
     u = user(db, tg)
     p = progress(db, u.id)
     if p["owed"]:
@@ -360,7 +366,7 @@ def home(db, tg, now=None):
     return dict(progress=p, live=live, rank=rank(db, u.id), day=day,
                 daily=None if today is None else today.outcome or "playing",
                 streak=W.streak_now(p, day), remind=db.get(Reminder, tg) is not None,
-                week=week, tries=boss.TRIES - (line.tries if line else 0),
+                duels=duels.to_play(db, u.id), week=week, tries=boss.TRIES - (line.tries if line else 0),
                 boss=line.detail if line and line.outcome else None,
                 beaten=bool(line and line.outcome == "won"))
 

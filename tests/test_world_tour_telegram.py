@@ -21,7 +21,16 @@ class Chat:
 
         async def show(update, card, fresh=False):
             self.card = card
+
+        async def post(update, card):
+            self.posts.append(card)
+
+        async def send_message(chat_id, text, **kw):
+            self.sent.append((chat_id, text))
+        self.posts, self.sent, self.kind = [], [], "private"
+        self.bot = SimpleNamespace(username="CricBot", send_message=send_message)
         monkeypatch.setattr(H, "_show", show)
+        monkeypatch.setattr(H, "_post", post)
         self.message = SimpleNamespace(reply_text=self._text, reply_photo=self._photo)
 
     async def _text(self, text, **kw):
@@ -33,17 +42,24 @@ class Chat:
     def _update(self, query=None):
         return SimpleNamespace(effective_user=SimpleNamespace(id=self.tg, is_bot=False),
                                effective_message=self.message, callback_query=query,
-                               effective_chat=SimpleNamespace(id=self.tg))
+                               effective_chat=SimpleNamespace(id=self.tg, type=self.kind))
 
     def send(self, *args):
-        asyncio.run(H.handle(self._update(), SimpleNamespace(args=list(args))))
+        asyncio.run(H.handle(self._update(), SimpleNamespace(args=list(args), bot=self.bot)))
         return self
 
     def data(self, data):
         async def answer(text=None, show_alert=False):
             self.alerts.append(text)
         asyncio.run(H.handle(self._update(SimpleNamespace(data=data, answer=answer)),
-                             SimpleNamespace(args=[])))
+                             SimpleNamespace(args=[], bot=self.bot)))
+        return self
+
+    def accept(self, data=None, token=None):
+        async def answer(text=None, show_alert=False):
+            self.alerts.append(text)
+        query = SimpleNamespace(data=data, answer=answer) if data else None
+        asyncio.run(H.accept(self._update(query), SimpleNamespace(args=[], bot=self.bot), token))
         return self
 
     @property
@@ -58,6 +74,9 @@ class Chat:
         for row in self.card.keys:
             assert 1 <= len(row) <= 4
             for b in row:
+                if b.url:
+                    assert b.url.startswith("https://t.me/") and " " not in b.url
+                    continue
                 assert len(b.callback_data.encode()) <= 64 and H.parse(b.callback_data, self.tg)
         plain = re.sub(r"<[^>]+>", "", self.card.html)
         assert len(self.card.html) < 12_000
@@ -149,6 +168,42 @@ def test_the_boss_from_start_to_board(chat):
     assert "You: 1." in chat.tap("Board").check()
     chat.send("boss").tap("Face the boss").tap("Give up").tap("Yes, give up")
     assert "1 attempt left" in chat.check()
+
+
+def test_a_challenge_in_a_group(chat, monkeypatch):
+    chat.kind = "supergroup"
+    chat.send("duel").check()
+    chat.tap("New challenge").check()
+    chat.tap("India 2007").check()
+    chat.tap("Same XI").check()
+    assert "Send to a friend" in " ".join(t for t in chat.buttons) and len(chat.posts) == 1
+    invite = chat.posts.pop().keys[0][0].callback_data
+    from services.button_access import is_shared_callback_data
+    assert is_shared_callback_data(invite)
+    chat.accept(invite)                                     # one's own
+    assert "own challenge" in chat.alerts[-1] and not chat.posts
+    chat.tap("Play my ten overs").check()
+    chat.tap("5 overs")
+
+    def play():
+        for _ in range(60):
+            if chat.photos:
+                return chat.photos.clear()
+            chat.tap("Ask the coach").check()
+    play()
+    assert "Nobody has taken" in chat.check()
+    host, chat.tg = chat.card, 300
+    chat.accept(invite)
+    assert "has taken the challenge" in chat.card.html and chat.sent[-1][0] == 100
+    chat.card = chat.posts.pop()
+    assert "has played" in chat.check()
+    chat.tap("Play my ten overs").tap("5 overs")
+    play()
+    assert chat.sent[-1][0] == 100 and "is over" in chat.sent[-1][1] and "None" not in chat.sent[-1][1]
+    chat.tap("The challenge").check()
+    chat.tap("Challenges").check()
+    chat.accept(token="0" * 12)                             # a link from nowhere
+    assert "does not exist" in chat.texts[-1]
 
 
 def test_the_reminder_button(chat):

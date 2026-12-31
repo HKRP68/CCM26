@@ -24,7 +24,14 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 - `store._settle` calls one function for each kind of match (`_SETTLE`). New: `boss.py`, `moments.py`, `reminders.py`, table `world_tour_reminders`, columns `week` and `tries` in `world_tour_results`.
 - Measured with `tools/calibrate_world_tour.py --moments` and `--boss --own 88`: moments 10 to 70% (the grade on the card), bosses 21 to 46% an attempt.
 
-**Pending and next step**: challenge a friend: table `WorldTourDuel`, slot `duel`, `game.new_short(kind="duel")`, a shared button `wtd:` in the group and a `/start` link. Then badges and the trophy cabinet picture. Then docs (`docs/world-tour.md`, `BOT_COMMANDS.md`).
+**Completed: challenge a friend** (`/worldtour duel`)
+- Both captains play the same ten overs (`game.new_short`, same seed for the conditions, no luck roll) against one of the ten T20 sides, with their own XI or with the same lent XI. `services/world_tour/duels.py`, table `world_tour_duels`, slot `duel`.
+- In a group the bot posts an invitation with a shared button `wtd:<token>` (`SHARED_CALLBACK_PREFIXES`); elsewhere a share link, `/start wtd_<token>` (`bot.py`). The token is random, so nobody can take a challenge by guessing.
+- **No coins on purpose**: a second account would farm them.
+- The first to finish is told nothing about the other, and the other only that they have played. Closed lazily after 7 days (`duels._judge`); no job.
+- A reset deletes the challenges of the account; a friend who is still playing one can finish it (tested).
+
+**Pending and next step**: badges (`services/world_tour/badges.py`, checked in `store._settle`) and the trophy cabinet picture (`cabinet.py`). Then docs (`docs/world-tour.md`, `BOT_COMMANDS.md`).
 
 ## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
 

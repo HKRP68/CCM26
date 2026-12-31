@@ -44,7 +44,7 @@ def _looks(g, uid, first, second, potm):
     """Crests, colours and portrait, with the historic side in its own shirt."""
     from services import card_identity as I, scorecard_delivery
     mine = g["names"][0]
-    lent = g["kind"] in ("daily", "moment")
+    lent = g["kind"] in ("daily", "moment") or g.get("lent")
     looks = {}
     session = None
     try:
@@ -82,6 +82,8 @@ def _ribbon(g):
     if g["kind"] == "moment":
         m = moments.BY_ID[g["moment"]]
         return "GREAT MOMENTS" + (f" · {m.year}" if m.year else ""), m.title
+    if g["kind"] == "duel":
+        return "CHALLENGE A FRIEND", f"10 overs v {T.BY_ID[g['stage']].name}"
     if g["kind"] == "boss":
         name = boss.of(g["week"]).name
         return f"BOSS OF THE WEEK · WEEK {g['week']}", {
@@ -220,7 +222,7 @@ def render(g, uid=None):
     else:
         kwargs = L.summary_image_kwargs(dict(card, format="ODI"))
         kwargs.update(overs_total=g.get("overs") or T.FORMATS[g["fmt"]]["overs"], pitch_type=g["pitch"],
-                      header_left="WEEKLY BOSS" if g["kind"] == "boss"
-                      else f"{T.FORMATS[g['fmt']]['short']} TOUR")
+                      header_left={"boss": "WEEKLY BOSS", "duel": "CHALLENGE"}.get(g["kind"])
+                      or f"{T.FORMATS[g['fmt']]['short']} TOUR")
         png = C.generate_match_summary(**{**looks, **kwargs, **words})
     return png and _finish(png, g)

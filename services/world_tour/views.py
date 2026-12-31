@@ -6,7 +6,7 @@ from services import bot_captain, cipl_match as cm
 from services import fiveday_match as fd, fiveday_rules as D, fiveday_story as story
 from services import mtest_forecast, mtest_match as M
 from services.rewind.views import Card, _rows
-from services.world_tour import boss, daily, game as G, moments, rewards as W, teams as T
+from services.world_tour import boss, daily, duels, game as G, moments, rewards as W, teams as T
 
 PACE_LABELS = {"b": "1 ball", "1": "1 over", "5": "5 overs", "w": "Next wicket"}
 TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
@@ -61,7 +61,8 @@ def home(tg, data):
         c.keys.append([key(tg, f"{mark} Daily chase", "day"),
                        key(tg, f"{'▶️' if 'boss' in data['live'] else '✅' if data['beaten'] else '👹'} "
                                "Weekly boss", "boss")])
-        c.keys.append([key(tg, f"{'▶️' if 'moment' in data['live'] else '🎬'} Great moments", "mom")])
+        c.keys.append([key(tg, f"{'▶️' if 'moment' in data['live'] else '🎬'} Great moments", "mom"),
+                       key(tg, "⚔️ Challenges" + (f" ({data['duels']})" if data["duels"] else ""), "du")])
         if data["streak"]:
             c.line(f"🔥 {_days(data['streak'])} in a row on the daily chase"
                    + ("" if data["daily"] not in (None, "playing") else ". Play today to keep it."))
@@ -152,6 +153,8 @@ def _head(g):
         return f"🎬 {m.title}" + (f" · {m.year}" if m.year else ""), ("‹ Great moments", "mom")
     if kind == "boss":
         return f"👹 Boss of the week · {boss.of(g['week']).name}", ("‹ Weekly boss", "boss")
+    if kind == "duel":
+        return f"⚔️ Challenge · {T.BY_ID[g['stage']].name}", ("‹ The challenge", "d", g["duel"])
     return f"🎯 Daily chase · Day {g['day']} · {g['chase']['title']}", ("‹ Daily chase", "day")
 
 
@@ -403,7 +406,7 @@ def _done(c, g, asked, move, stage, tg):
         c.table(["Reward", ""], prize["lines"])
     elif g["kind"] == "moment" and res["outcome"] == "won":
         c.line("You have won this one before, so there are no coins for it.")
-    elif res["outcome"] == "lost" and g["kind"] != "boss":
+    elif res["outcome"] == "lost" and g["kind"] not in ("boss", "duel"):
         c.line("No coins for a defeat. Try them again whenever you like.")
     elif stage:
         c.line(f"You have had your {W.REPEATS_A_DAY} repeat rewards for today.")
@@ -415,6 +418,11 @@ def _done(c, g, asked, move, stage, tg):
     if g["kind"] == "moment":
         c.keys.append([key(tg, "↻ Try it again", "ms", g["moment"]),
                        key(tg, "‹ Great moments", "mom")])
+        return
+    if g["kind"] == "duel":
+        d = prize["duel"]
+        _duel_state(c, d)
+        c.keys.append([key(tg, "⚔️ The challenge", "d", d["token"]), key(tg, "🌏 World Tour", "home")])
         return
     if g["kind"] == "boss":
         c.line(f"Your best this week: {prize['best']}. "
@@ -573,6 +581,115 @@ def moment_page(tg, m):
     c.line(f"Odds: {moments.GRADES[m.grade].lower()}")
     c.keys.append([key(tg, "🏏 Take over", "ms", m.id)])
     c.keys.append([key(tg, "‹ Great moments", "mom")])
+    return c
+
+
+# ════════════════════════════════════════════════════════════════════
+# Challenge a friend
+# ════════════════════════════════════════════════════════════════════
+
+def duel_link(bot, token):
+    return f"https://t.me/{bot}?start=wtd_{token}"
+
+
+def _result_word(d):
+    if d["status"] == "won":
+        return "You won!" if d["won"] else f"{d['them_name']} won"
+    return {"tied": "A tie", "over": "Nobody played in time"}.get(d["status"], "")
+
+
+def _duel_state(c, d):
+    if d["status"] != "open":
+        c.line(("🏆 " if d["won"] else "") + _result_word(d), True)
+    elif d["them_name"] is None:
+        c.line("Nobody has taken this challenge yet. Send it to a friend.")
+    elif d["me"]["played"]:
+        c.line(f"{d['them_name']} has not finished yet. Your score stays secret until then.")
+    elif d["them"]["played"]:
+        c.line(f"{d['them_name']} has played. You see the score when you have finished.")
+
+
+def duel_page(tg, d, bot):
+    foe = T.BY_ID[d["stage"]]
+    c = Card(f"⚔️ {d['me_name']} v {d['them_name'] or '?'}")
+    c.line(f"{duels.OVERS} overs each against {foe.name}, and you bat first. The same ground, "
+           "pitch and weather for both. The better result wins.")
+    c.line(f"Both of you play as {duels.lent_side(foe).name}." if d["lent"]
+           else "Each of you brings your own XI.")
+
+    def state(x):
+        return x["detail"] or ("has played" if x["played"] else "at the crease" if x["started"]
+                               else "to play")
+    c.table(["Captain", "Result"], [[d["me_name"], state(d["me"])],
+                                    [d["them_name"] or "Waiting for a friend", state(d["them"])
+                                     if d["them_name"] else "–"]])
+    _duel_state(c, d)
+    if d["status"] == "open":
+        c.line("Closes today." if not d["days"] else f"{_days(d['days'])} left. One attempt each.")
+        if d["me"]["started"] and not d["me"]["played"]:
+            c.keys.append([key(tg, "▶️ Continue", "g", "duel")])
+        elif not d["me"]["played"]:
+            c.keys.append([key(tg, "🏏 Play my ten overs", "ds", d["token"])])
+        if d["them_name"] is None:
+            from urllib.parse import quote
+            text = f"{duels.OVERS} overs against {foe.name}. Can you do better than me?"
+            c.keys.append([Button("📤 Send to a friend", url="https://t.me/share/url?url="
+                                  + quote(duel_link(bot, d["token"]), safe="") + "&text=" + quote(text))])
+    c.keys.append([key(tg, "‹ Challenges", "du"), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def duel_invite(d):
+    """The message a group sees. Everybody may press its button."""
+    foe = T.BY_ID[d["stage"]]
+    c = Card("⚔️ A World Tour challenge")
+    c.line(f"{d['me_name']} plays {duels.OVERS} overs against {foe.name}. Who does better?", True)
+    c.line(f"Both captains play as {duels.lent_side(foe).name}, so you need no squad." if d["lent"]
+           else "Bring your own XI. One attempt each, and a week to play it.")
+    c.keys.append([Button("⚔️ I take it", callback_data=f"wtd:{d['token']}")])
+    return c
+
+
+def duel_taken(d):
+    c = Card("⚔️ A World Tour challenge")
+    c.line(f"{d['me_name']} has taken the challenge of {d['them_name']}: {duels.OVERS} overs against "
+           f"{T.BY_ID[d['stage']].name}.", True)
+    return c
+
+
+def duels_page(tg, data):
+    c = Card("⚔️ Challenges")
+    c.line("Play ten overs against a great side, then send the same match to a friend. "
+           "The better result wins.")
+    c.line(f"Won {data['won']} · Tied {data['tied']} · Lost {data['lost']}", True)
+    if data["rows"]:
+        c.table(["Friend", "Against", ""], [
+            [d["them_name"] or "Not taken yet", T.BY_ID[d["stage"]].name,
+             _result_word(d) or ("your turn" if not d["me"]["played"] else "waiting")]
+            for d in data["rows"]])
+    c.keys.append([key(tg, "➕ New challenge", "dn")])
+    c.keys.extend(_rows([key(tg, f"⚔️ {d['them_name'] or T.BY_ID[d['stage']].name}"[:30], "d", d["token"])
+                         for d in data["rows"] if d["status"] == "open"]))
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def duel_new(tg):
+    c = Card("⚔️ New challenge")
+    c.line("Which side do you both play against?", True)
+    c.keys.extend(_rows([key(tg, f"{s.name} · {s.level}", "dx", s.id) for s in T.ladder("t20")]))
+    c.keys.append([key(tg, "‹ Challenges", "du")])
+    return c
+
+
+def duel_xi(tg, stage):
+    c = Card(f"⚔️ Against {stage.name}")
+    c.line("Which eleven do you both use?", True)
+    c.line("Own XI: each captain brings their own team.")
+    c.line(f"Same XI: you both play as {duels.lent_side(stage).name}, at the same strength as "
+           f"{stage.name}. Only the captain makes the difference.")
+    c.keys.append([key(tg, "👤 Own XI", "dc", stage.id, 0), key(tg, "⚖️ Same XI", "dc", stage.id, 1)])
+    c.keys.append([key(tg, "‹ Back", "dn")])
     return c
 
 

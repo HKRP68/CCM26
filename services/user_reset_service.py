@@ -58,7 +58,7 @@ def reset_user(session, user):
     Returns ``{"before": {...}, "deleted": {table: rows}}`` for the audit log.
     """
     from sqlalchemy import or_
-    from models_world_tour import WorldTourCaptain, WorldTourGame, WorldTourResult
+    from models_world_tour import WorldTourCaptain, WorldTourDuel, WorldTourGame, WorldTourResult
     from models import (
         ActivityLog, PendingUndo, Player, PlayerFormHistory, PlayerMarket,
         PlayerTrait, RankedRating, RosterOverflowClaim, Trade, TraitDaily,
@@ -108,6 +108,9 @@ def reset_user(session, user):
                   RankedRating, ActivityLog, UserStats, UserRoster,
                   WorldTourGame, WorldTourResult, WorldTourCaptain):
         deleted[model.__tablename__] = _delete(session, model, model.user_id == uid)
+
+    deleted["world_tour_duels"] = _delete(
+        session, WorldTourDuel, or_(WorldTourDuel.host_id == uid, WorldTourDuel.guest_id == uid))
 
     for field in _ZERO_FIELDS:
         if hasattr(user, field):

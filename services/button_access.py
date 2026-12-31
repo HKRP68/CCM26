@@ -38,6 +38,7 @@ _current_button_owner: contextvars.ContextVar[Optional[int]] = contextvars.Conte
 SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "cl_talk_",  # Team talk: one message for both captains; the handler refuses everybody else.
     "rw26:g:", "rw26:mine",  # Game checks chat, controller and revision. Mine posts a new personal view.
+    "wtd:",  # World Tour challenge: any captain may take it; the handler checks who did.
     "hf:",  # HitFest validates active batter/creator and revision in its own handler.
     "wu:",  # Warm-up matches: both owners press; the handler checks who owns which team.
     "hxt:",  # HitSix validates chat, sequence, role and invite recipient.

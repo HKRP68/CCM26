@@ -1,17 +1,20 @@
 """/worldtour: one captain, three ladders, one card that edits itself."""
 import asyncio
 import logging
+import re
 
+from telegram import InlineKeyboardMarkup
 from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from services import rich_message as R
-from services.world_tour import (boss, daily, moments, rewards as W, store as S, teams as T,
+from services.world_tour import (boss, daily, duels, moments, rewards as W, store as S, teams as T,
                                  views as V)
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
 COMMANDS = ("worldtour", "wtour", "clubtour")
+_TOKEN = re.compile(r"[a-f0-9]{12}")
 OLD = "That button is too old. Send /worldtour."
 
 
@@ -31,7 +34,8 @@ def parse(data, tg):
     if len(parts) < 3 or parts[1] != str(tg):
         raise RuleError("This is another captain's tour. Send /worldtour for your own.")
     route, args = parts[2], parts[3:]
-    if route in ("home", "day", "gd", "rec", "me", "how", "boss", "bs", "mom", "rem") and not args:
+    if route in ("home", "day", "gd", "rec", "me", "how", "boss", "bs", "mom", "rem", "du",
+                 "dn") and not args:
         return route, ()
     if route == "lad" and len(args) == 2 and args[0] in T.FORMATS:
         return route, (args[0], _number(args[1], T.MAX_LEVEL))
@@ -43,6 +47,10 @@ def parse(data, tg):
         return route, (args[0], _number(args[1], 10**9))
     if route == "m" and len(args) == 3 and args[0] in S.SLOTS:
         return route, (args[0], _number(args[1], 10**9), args[2])
+    if route in ("d", "ds") and len(args) == 1 and _TOKEN.fullmatch(args[0]):
+        return route, tuple(args)
+    if (route, len(args)) in (("dx", 1), ("dc", 2)) and args[0] in {s.id for s in T.ladder("t20")}:
+        return route, (args[0], *(_number(n, 1) for n in args[1:]))
     if route in ("mo", "ms") and len(args) == 1 and args[0] in moments.BY_ID:
         return route, tuple(args)
     if route in ("top", "his", "dt", "bt") and len(args) == 1:
@@ -56,14 +64,15 @@ def _command(args):
         return "lad", (word, 0)
     routes = {"": ("home", ()), "daily": ("day", ()), "top": ("top", (0,)),
               "records": ("rec", ()), "me": ("me", ()), "rewards": ("how", ()),
-              "history": ("his", (0,)), "boss": ("boss", ()), "moments": ("mom", ())}
+              "history": ("his", (0,)), "boss": ("boss", ()), "moments": ("mom", ()),
+              "duel": ("du", ()), "duels": ("du", ()), "challenge": ("du", ())}
     if word not in routes:
         raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, boss, "
-                        "moments, top, records, me, history or rewards.")
+                        "moments, duel, top, records, me, history or rewards.")
     return routes[word]
 
 
-def screen(db, tg, route, args):
+def screen(db, tg, route, args, bot=""):
     """Every page that needs one transaction."""
     if route == "lad":
         progress, live = S.ladder(db, tg, args[0])
@@ -98,6 +107,18 @@ def screen(db, tg, route, args):
         if data["day"] < 1:
             raise RuleError("The daily chase has not started yet.")
         return {"day": V.day, "boss": V.boss_page, "mom": V.moments_page}[route](tg, data)
+    if route == "du":
+        return V.duels_page(tg, duels.mine(db, tg))
+    if route == "dn":
+        return V.duel_new(tg)
+    if route == "dx":
+        return V.duel_xi(tg, T.BY_ID[args[0]])
+    if route == "d":
+        return V.duel_page(tg, duels.show(db, tg, args[0]), bot)
+    if route == "ds":
+        view = duels.start(db, tg, args[0])
+        other = view["game"]["duel"] != args[0]
+        return V.match(tg, view, "You are still in this one. Finish it first." if other else "")
     if route == "mo":
         return V.moment_page(tg, moments.BY_ID[args[0]])
     if route == "ms":
@@ -150,7 +171,7 @@ async def handle(update, context):
     user, query = update.effective_user, update.callback_query
     if not user or user.is_bot or not update.effective_message or not update.effective_chat:
         return
-    tg, finished, note = user.id, None, ""
+    tg, finished, made, note = user.id, None, None, ""
     try:
         route, args = parse(query.data, tg) if query else _command(context.args)
         if route == "m":
@@ -163,8 +184,11 @@ async def handle(update, context):
                 note = str(exc)
                 view = await _db(S.resume, tg, args[0])
             card = V.match(tg, view)
+        elif route == "dc":
+            made = await _db(duels.make, tg, *args)
+            card = V.duel_page(tg, made, context.bot.username)
         else:
-            card = await _db(screen, tg, route, args)
+            card = await _db(screen, tg, route, args, context.bot.username)
     except RuleError as exc:
         error = str(exc)
     except Exception:
@@ -177,8 +201,13 @@ async def handle(update, context):
             except TelegramError:
                 pass                    # an expired spinner must not hide a saved move
         await _show(update, card)
+        if made and update.effective_chat.type in ("group", "supergroup"):
+            await _post(update, V.duel_invite(made))
         if finished:
             await _picture(update, *finished)
+            duel = (finished[0].get("reward") or {}).get("duel")
+            if duel and duel["tell"]:
+                await _tell(context, duel["tell"], duel["token"])
         return
     if query:
         try:
@@ -189,7 +218,55 @@ async def handle(update, context):
         await update.effective_message.reply_text(error, do_quote=False)
 
 
+async def _post(update, card):
+    await R.reply_rich(update.effective_message, card.blocks, card.html, reply_markup=card.markup)
+
+
+async def _tell(context, tg, token, text=None):
+    """A private message to the other captain. That it can not arrive is no error here."""
+    try:
+        if text is None:
+            d = await _db(duels.show, tg, token)
+            text = (f"⚔️ {d['them_name']} has played the ten overs of your challenge. Your turn!"
+                    if d["status"] == "open" else
+                    f"⚔️ Your challenge with {d['them_name']} is over. {V._result_word(d)}!".replace("!!", "!")
+                    + f"\nYou: {d['me']['detail'] or 'not finished'}"
+                    + f"\n{d['them_name']}: {d['them']['detail'] or 'not finished'}")
+        await context.bot.send_message(chat_id=tg, text=text, parse_mode=None, reply_markup=(
+            InlineKeyboardMarkup([[V.key(tg, "⚔️ Open the challenge", "d", token)]])))
+    except (TelegramError, RuleError) as exc:
+        logger.debug("Challenge message (%s)", type(exc).__name__)
+
+
+async def accept(update, context, token=None):
+    """``wtd:<token>`` under a group message, or ``/start wtd_<token>``."""
+    user, query = update.effective_user, update.callback_query
+    token = token or (query.data.split(":", 1)[1] if query else "")
+    try:
+        if not _TOKEN.fullmatch(token):
+            raise RuleError("This challenge does not exist any more.")
+        duel, host = await _db(duels.accept, user.id, token)
+    except RuleError as exc:
+        if query:
+            await query.answer(str(exc)[:200], show_alert=True)
+        else:
+            await update.effective_message.reply_text(str(exc))
+        return
+    if query:
+        await query.answer("This is your own challenge. Wait for a friend."
+                           if duel["host"] and duel["them_name"] is None else None)
+        if duel["host"]:
+            return
+        if host:
+            await _show(update, V.duel_taken(duel))
+    await _post(update, V.duel_page(user.id, duel, context.bot.username))
+    if host:
+        await _tell(context, host, token, f"⚔️ {duel['me_name']} has taken your challenge against "
+                                          f"{T.BY_ID[duel['stage']].name}.")
+
+
 def register(app):
+    app.add_handler(CallbackQueryHandler(accept, pattern=r"^wtd:"))
     from services.world_tour import reminders
     if app.job_queue:
         app.job_queue.run_repeating(reminders.tick, interval=reminders.INTERVAL, first=90,
