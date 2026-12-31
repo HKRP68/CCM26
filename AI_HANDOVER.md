@@ -31,7 +31,15 @@ The user asked for ideas to make `/worldtour` better, then for all 13 of them. O
 - The first to finish is told nothing about the other, and the other only that they have played. Closed lazily after 7 days (`duels._judge`); no job.
 - A reset deletes the challenges of the account; a friend who is still playing one can finish it (tested).
 
-**Pending and next step**: badges (`services/world_tour/badges.py`, checked in `store._settle`) and the trophy cabinet picture (`cabinet.py`). Then docs (`docs/world-tour.md`, `BOT_COMMANDS.md`).
+**Completed: badges and trophy cabinet**
+- 21 badges (`badges.py`), looked at in `store._settle`, kept in `progress["badges"]`; they pay nothing. `/worldtour cabinet` sends a 1080 x 1350 picture (`cabinet.py`).
+- Docs: `docs/world-tour.md`, `BOT_COMMANDS.md`, `services/command_catalog.py`. The private bot menu has 99 of 100 lines, so no new menu line.
+
+**Tests of all 13 together**: `test_world_tour_game` 34, `test_world_tour_store` 24, `test_world_tour_telegram` 19. The last two also pass on a real PostgreSQL 16 (a temporary server). 66 related files: only old failures, the ones listed here and below plus `test_card_identity` 1 (the same in a clean copy of `1ce17b9`).
+
+**Pending**: a pull request, when the user asks for one; then a deploy of the main bot (it makes the five new tables itself). Not tried on a live Telegram chat.
+
+**Next step**: ask the user whether to open the pull request.
 
 ## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
 

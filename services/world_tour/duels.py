@@ -161,12 +161,21 @@ def mine(db, tg):
     both = or_(Duel.host_id == u.id, Duel.guest_id == u.id)
     for d in db.scalars(select(Duel).where(both, Duel.status == "open")):
         _judge(db, d)
-    count = lambda *where: db.scalar(select(func.count()).select_from(Duel).where(both, *where))
-    won = count(Duel.status == "won", Duel.winner_id == u.id)
     rows = db.scalars(select(Duel).where(both).order_by(
         (Duel.status == "open").desc(), Duel.at.desc(), Duel.id.desc()).limit(SHOWN))
-    return dict(rows=[view(db, d, u) for d in rows], won=won, tied=count(Duel.status == "tied"),
-                lost=count(Duel.status == "won") - won)
+    return dict(record(db, u.id), rows=[view(db, d, u) for d in rows])
+
+
+def won(db, uid):
+    return db.scalar(select(func.count()).select_from(Duel).where(
+        or_(Duel.host_id == uid, Duel.guest_id == uid), Duel.status == "won", Duel.winner_id == uid))
+
+
+def record(db, uid):
+    ended = dict(db.execute(select(Duel.status, func.count()).where(
+        or_(Duel.host_id == uid, Duel.guest_id == uid)).group_by(Duel.status)).all())
+    n = won(db, uid)
+    return dict(won=n, tied=ended.get("tied", 0), lost=ended.get("won", 0) - n)
 
 
 def to_play(db, uid):

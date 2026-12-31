@@ -35,7 +35,7 @@ def parse(data, tg):
         raise RuleError("This is another captain's tour. Send /worldtour for your own.")
     route, args = parts[2], parts[3:]
     if route in ("home", "day", "gd", "rec", "me", "how", "boss", "bs", "mom", "rem", "du",
-                 "dn") and not args:
+                 "dn", "cab", "bad") and not args:
         return route, ()
     if route == "lad" and len(args) == 2 and args[0] in T.FORMATS:
         return route, (args[0], _number(args[1], T.MAX_LEVEL))
@@ -65,10 +65,12 @@ def _command(args):
     routes = {"": ("home", ()), "daily": ("day", ()), "top": ("top", (0,)),
               "records": ("rec", ()), "me": ("me", ()), "rewards": ("how", ()),
               "history": ("his", (0,)), "boss": ("boss", ()), "moments": ("mom", ()),
-              "duel": ("du", ()), "duels": ("du", ()), "challenge": ("du", ())}
+              "duel": ("du", ()), "duels": ("du", ()), "challenge": ("du", ()),
+              "cabinet": ("cab", ()), "badges": ("bad", ())}
     if word not in routes:
         raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, boss, "
-                        "moments, duel, top, records, me, history or rewards.")
+                        "moments, duel, top, records, me, cabinet, badges, history or "
+                        "rewards.")
     return routes[word]
 
 
@@ -139,6 +141,8 @@ def screen(db, tg, route, args, bot=""):
         return V.table(tg, args[0], S.table(db, args[0]))
     if route == "rec":
         return V.records(tg, S.records(db))
+    if route == "bad":
+        return V.badge_page(tg, S.progress(db, S.user(db, tg).id))
     if route == "me":
         return V.mine(tg, S.mine(db, tg))
     if route == "his":
@@ -167,11 +171,21 @@ async def _picture(update, g, uid):
         logger.warning("World Tour picture not sent (%s)", type(exc).__name__)
 
 
+async def _cabinet(update, data):
+    from services.world_tour.cabinet import render
+    try:
+        png = await asyncio.to_thread(render, data, data["uid"])
+        await update.effective_message.reply_photo(
+            png, caption=f"🏆 {data['name']} on World Tour", parse_mode=None)
+    except Exception as exc:
+        logger.warning("World Tour cabinet not sent (%s)", type(exc).__name__)
+
+
 async def handle(update, context):
     user, query = update.effective_user, update.callback_query
     if not user or user.is_bot or not update.effective_message or not update.effective_chat:
         return
-    tg, finished, made, note = user.id, None, None, ""
+    tg, finished, made, cabinet, note = user.id, None, None, None, ""
     try:
         route, args = parse(query.data, tg) if query else _command(context.args)
         if route == "m":
@@ -184,6 +198,9 @@ async def handle(update, context):
                 note = str(exc)
                 view = await _db(S.resume, tg, args[0])
             card = V.match(tg, view)
+        elif route == "cab":
+            cabinet = await _db(S.mine, tg)
+            card = V.mine(tg, cabinet)
         elif route == "dc":
             made = await _db(duels.make, tg, *args)
             card = V.duel_page(tg, made, context.bot.username)
@@ -203,6 +220,8 @@ async def handle(update, context):
         await _show(update, card)
         if made and update.effective_chat.type in ("group", "supergroup"):
             await _post(update, V.duel_invite(made))
+        if cabinet:
+            await _cabinet(update, cabinet)
         if finished:
             await _picture(update, *finished)
             duel = (finished[0].get("reward") or {}).get("duel")

@@ -86,8 +86,9 @@ class Chat:
 
 @pytest.fixture()
 def chat(world, monkeypatch):  # noqa: F811
-    from services.world_tour import picture
+    from services.world_tour import cabinet, picture
     monkeypatch.setattr(picture, "render", lambda g, uid: b"png")
+    monkeypatch.setattr(cabinet, "render", lambda data, uid: b"cabinet")
     return Chat(monkeypatch)
 
 
@@ -213,7 +214,7 @@ def test_the_reminder_button(chat):
 
 
 def test_every_other_page(chat, monkeypatch):
-    for page in ("top", "records", "me", "history", "rewards"):
+    for page in ("top", "records", "me", "history", "rewards", "badges", "cabinet"):
         chat.send(page).check()
     end_it(monkeypatch)
     for fmt in T.FORMATS:
@@ -223,7 +224,7 @@ def test_every_other_page(chat, monkeypatch):
             S.act(100, fmt, view["revision"], "coach")
     text = chat.data("wtr:100:g:test").check()
     assert "TRIPLE CROWN" in text
-    for page in ("top", "records", "me", "history", "rewards"):
+    for page in ("top", "records", "me", "history", "rewards", "badges", "cabinet"):
         chat.send(page).check()
     assert "Next ›" in chat.send("history").buttons
     chat.tap("Next ›").check()
@@ -262,7 +263,7 @@ def test_only_the_owner_may_tap_and_nonsense_is_refused(chat):
 
 
 def test_a_picture_that_fails_does_not_hide_the_result(chat, monkeypatch):
-    from services.world_tour import picture
+    from services.world_tour import cabinet, picture
     monkeypatch.setattr(picture, "render", lambda g, uid: 1 / 0)
     chat.send("t20").tap("Netherlands").tap("Go to the toss")
     end_it(monkeypatch)

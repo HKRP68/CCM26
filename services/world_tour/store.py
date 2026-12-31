@@ -16,7 +16,7 @@ from database import get_session
 from models import Pack, User
 from models_world_tour import (WorldTourCaptain as Captain, WorldTourGame as Game,
                                WorldTourReminder as Reminder, WorldTourResult as Result)
-from services.world_tour import boss, daily, game as G, moments, rewards as W, teams as T
+from services.world_tour import badges, boss, daily, game as G, moments, rewards as W, teams as T
 from services.world_tour.game import RuleError
 
 logger = logging.getLogger(__name__)
@@ -221,12 +221,16 @@ def _settle(db, u, g):
     """Close a finished match: its line, the progress and the coins, in one transaction."""
     from services.economy_transactions import lock_user_for_update
     from services.match_rewards import record_active_day
+    from services.world_tour import duels
     # The wallet first: it is the lock that puts two finishing matches in a row.
     u = lock_user_for_update(db, u)
     cap = _captain(db, u.id)
     db.refresh(cap)
     p = json.loads(cap.progress_json)
-    prize = _SETTLE[g["kind"]](db, u, cap, p, g, G.facts(g))
+    seen = G.facts(g)
+    prize = _SETTLE[g["kind"]](db, u, cap, p, g, seen)
+    g["stars_won"] = G.stars(g)
+    prize["badges"] = badges.give(p, badges.earned(p, g, seen, duels.won(db, u.id)), _today())
     record_active_day(u)
     if prize["coins"] or prize["gems"]:
         from services.activity_service import log_activity
@@ -460,13 +464,22 @@ def records(db):
 
 
 def mine(db, tg):
+    from services.world_tour import duels
     u = user(db, tg)
+    best = lambda what, some, *order: (lambda r: r and tuple(r))(db.execute(
+        select(*what).where(Result.user_id == u.id, Result.fmt.in_(T.FORMATS), some)
+        .order_by(*order, Result.at.asc()).limit(1)).first())
     cap = db.get(Captain, u.id)
     days = db.execute(select(func.count(), func.sum(case((Result.outcome == "won", 1), else_=0))).where(
         Result.user_id == u.id, Result.day.isnot(None), Result.outcome.isnot(None))).first()
     coins = db.scalar(select(func.sum(Result.coins)).where(Result.user_id == u.id))
     return dict(name=label(u), progress=progress(db, u.id), rank=rank(db, u.id),
-                crown=bool(cap and cap.crown), days=(days[0], int(days[1] or 0)),
+                crown=bool(cap and cap.crown), uid=u.id, duels=duels.record(db, u.id),
+                best_bat=best((Result.top_name, Result.top_runs, Result.top_balls),
+                              Result.top_runs > 0, Result.top_runs.desc(), Result.top_balls.asc()),
+                best_bowl=best((Result.best_name, Result.best_wickets, Result.best_runs),
+                               Result.best_wickets > 0, Result.best_wickets.desc(),
+                               Result.best_runs.asc()), days=(days[0], int(days[1] or 0)),
                 coins=int(coins or 0))
 
 

@@ -400,6 +400,7 @@ def _swing(g, was, s, what):
     now = my_chance(s) if g["fmt"] != "test" else my_odds(g)
     if was is None or now is None or g["super"]:
         return
+    g["low"] = min(g.get("low", 100), was, now)
     if abs(now - was) > (g.get("swing") or {"by": 9})["by"]:
         g["swing"] = {"by": abs(now - was), "what": what, "was": round(was), "now": round(now)}
 

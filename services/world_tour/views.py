@@ -6,7 +6,7 @@ from services import bot_captain, cipl_match as cm
 from services import fiveday_match as fd, fiveday_rules as D, fiveday_story as story
 from services import mtest_forecast, mtest_match as M
 from services.rewind.views import Card, _rows
-from services.world_tour import boss, daily, duels, game as G, moments, rewards as W, teams as T
+from services.world_tour import badges, boss, daily, duels, game as G, moments, rewards as W, teams as T
 
 PACE_LABELS = {"b": "1 ball", "1": "1 over", "5": "5 overs", "w": "Next wicket"}
 TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
@@ -402,6 +402,8 @@ def _done(c, g, asked, move, stage, tg):
                   else f"You won the {T.FORMATS[g['fmt']]['cup']}!"), True)
     if g["kind"] == "moment" and moments.BY_ID[g["moment"]].after:
         c.line("📼 What really happened: " + moments.BY_ID[g["moment"]].after)
+    for bid in prize.get("badges") or ():
+        c.line(f"🎖 New badge: {badges.BY_ID[bid].name}. {badges.BY_ID[bid].how}.", True)
     if prize.get("lines"):
         c.table(["Reward", ""], prize["lines"])
     elif g["kind"] == "moment" and res["outcome"] == "won":
@@ -755,7 +757,23 @@ def mine(tg, data):
         c.line(f"🎾 Most wickets: {bowl[0]}, {bowl[1][1]}")
     c.line(f"🎯 Daily chases: {data['days'][1]} won of {data['days'][0]}")
     c.line(f"{COINS} Earned on tour: {data['coins']:,} coins")
+    d = data["duels"]
+    c.line(f"👹 Bosses beaten: {p.get('bosses', 0)} · 🎬 Great moments: "
+           f"{len(p.get('moments') or {})} of {len(moments.MOMENTS)}")
+    c.line(f"⚔️ Challenges: {d['won']} won, {d['tied']} tied, {d['lost']} lost")
+    have = p.get("badges") or {}
+    c.line(f"🎖 Badges: {len(have)} of {len(badges.BADGES)}")
+    c.keys.append([key(tg, "🏆 Trophy cabinet", "cab"), key(tg, "🎖 Badges", "bad")])
     c.keys.append([key(tg, "📜 My matches", "his", 0), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def badge_page(tg, p):
+    have = p.get("badges") or {}
+    c = Card(f"🎖 Badges · {len(have)} of {len(badges.BADGES)}")
+    c.table(["", "Badge", "How"], [["✅" if b.id in have else b.icon, b.name, b.how]
+                                   for b in badges.BADGES])
+    c.keys.append([key(tg, "🏆 Trophy cabinet", "cab"), key(tg, "‹ My tour", "me")])
     return c
 
 

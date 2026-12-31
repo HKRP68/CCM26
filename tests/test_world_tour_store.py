@@ -8,7 +8,7 @@ from sqlalchemy import select
 from models import ActivityLog, Pack, UnopenedPack, User
 from models_world_tour import (WorldTourCaptain as Captain, WorldTourDuel as Duel,
                                WorldTourGame as Game, WorldTourResult as Result)
-from services.world_tour import (boss, daily, duels, game as G, moments, reminders, rewards as W,
+from services.world_tour import (badges, boss, daily, duels, game as G, moments, reminders, rewards as W,
                                  store as S, teams as T)
 from tests._world_tour_world import template, world  # noqa: F401
 
@@ -407,3 +407,48 @@ def test_a_challenge_survives_a_reset_and_has_a_limit(world, monkeypatch):
         S.run(duels.make, 200, "t20-ind07", 0)
     with pytest.raises(G.RuleError, match="nobody has taken"):
         S.run(duels.make, 200, "t20-ind07", 0)
+
+
+def test_badges_come_once_and_in_the_match_that_earned_them(world, monkeypatch):
+    end_it(monkeypatch, top_runs=151, top_wickets=5, sixes=15, by_runs=1)
+    first = win(100, "t20-ned09")["game"]["reward"]["badges"]
+    assert first == ["first", "perfect", "daddy", "five", "sixes", "close"]
+    assert win(100, "t20-ned09")["game"]["reward"]["badges"] == []
+    end_it(monkeypatch, top_wickets=10, by_innings=True, by_runs=0)
+    assert win(100, "test-zim98")["game"]["reward"]["badges"] == ["ten", "innings"]
+    end_it(monkeypatch, by_runs=9)
+    assert win(100, "odi-ken03")["game"]["reward"]["badges"] == ["formats"]
+    p = S.run(S.mine, 100)["progress"]
+    assert len(p["badges"]) == 9 and wallet(world)[1] == 0
+
+
+def test_every_badge_can_be_won(world):
+    full = W.blank()
+    for f in T.FORMATS:
+        full["won"][f] = {"0": len(T.ladder(f)), "1": len(T.ladder(f))}
+        full["book"][f] = dict(won=1, hundreds=1)
+    full.update(stars={s.id: [True] * 3 for s in T.STAGES}, streak=dict(n=1, last=1, best=30), bosses=5,
+                moments={m.id: 1 for m in moments.MOMENTS})
+    seen = dict(top_runs=150, top_wickets=10, sixes=15, by_innings=True, by_runs=1, by_wickets=0)
+    got = set()
+    for fmt in T.FORMATS:
+        g = dict(result=dict(outcome="won"), kind="tour", fmt=fmt, stars_won=[True] * 3, low=10)
+        got |= badges.earned(full, g, seen, 5)
+    assert got == set(badges.BY_ID)
+    lost = dict(g, result=dict(outcome="lost"), stars_won=[False] * 3)
+    nothing = dict(seen, top_runs=0, top_wickets=0, sixes=0, by_innings=False, by_runs=0)
+    assert badges.earned(W.blank(), lost, nothing, 0) == set()
+
+
+def test_the_cabinet_is_drawn_empty_and_full(world, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from services.world_tour import cabinet
+    size = lambda data: Image.open(BytesIO(cabinet.render(data, data["uid"]))).size
+    assert size(S.run(S.mine, 300)) == (1080, 1350)
+    end_it(monkeypatch)
+    for stage in T.ladder("t20"):
+        win(100, stage.id)
+    data = S.run(S.mine, 100)
+    assert data["best_bat"] == ("Player 1", 88, 50) and data["best_bowl"] == ("Player 9", 4, 21)
+    assert size(dict(data, name="A very long name for a team indeed", crown=True)) == (1080, 1350)

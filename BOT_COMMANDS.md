@@ -19,8 +19,10 @@ the exact ones the bot answers to.
 Send `/worldtour` (or `/wtour`, `/clubtour`) to take your own XI through 25
 historic sides on a T20, an ODI and a Test ladder. Every side has three stars,
 every match is saved, and there is a **daily chase** that is the same for
-everybody. Straight to a page: `/worldtour t20`, `odi`, `test`, `daily`, `top`,
-`records`, `me`, `history` or `rewards`.
+everybody, a **weekly boss**, the last overs of **great matches**, and a
+**challenge** you can send to a friend. Straight to a page: `/worldtour t20`,
+`odi`, `test`, `daily`, `boss`, `moments`, `duel`, `top`, `records`, `me`,
+`cabinet`, `badges`, `history` or `rewards`.
 See [how it plays and what it pays](docs/world-tour.md).
 
 ## CMU Rewind 2026
