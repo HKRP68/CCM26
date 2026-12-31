@@ -1,3 +1,21 @@
+## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
+
+Pull request #735 is merged. The owner then asked: "Make world tour little hard. Increase Opponent Team / Players Rating".
+
+**Completed**: every one of the 25 sides is 2 to 5 levels stronger, which lifts all its players. More at the start of a ladder than at its end. T20 77, 80, 82, 84, 86, 87, 89, 91, 92, 95; ODI 78, 81, 85, 87, 90, 92, 94, 96; Test 75, 79, 84, 88, 91, 93, 95.
+
+**Modified files**: `services/world_tour/teams.py` (only `Stage.level`), `docs/world-tour.md`.
+
+**Measured** (coach with an XI of 88, old against new levels, same seeds): T20 61% to 52% (103 matches each), ODI 54% to 44% (480 each), Test 46% to 34% (420 each). A first try with two more levels at the top of the T20 ladder gave 40% and was too much for "a little".
+
+**Left alone on purpose**: weekly bosses (a change in the middle of a week would make that week's board unfair, and they are won 21 to 46% of the time), the daily chase, great moments, and the CMU champions, whose ratings are those of the real finals.
+
+**Known limit**: a challenge between friends (`duels.py`) uses the same 25 sides. If one of the two played before the deploy and the other plays after it, the second one meets the stronger side. It is over after seven days at most.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_champions` 16, `test_world_tour_game` 34, `test_world_tour_heritage`, `_store` and `test_tournament_only_guard` 71, `test_world_tour_telegram` and `test_button_access` 59, all pass. Not tried on a live Telegram chat.
+
+**Next step**: a pull request when the owner says yes, then deploy the main bot.
+
 ## 2026-12-31 (6): approach boards, one way to count overs (COMPLETE, not merged)
 
 The owner found the overs on the approach pictures confusing: the header said `OVER 17/20` (the over about to start) while the table under it said `16.0/20`, and "LAST OVER" could mean the previous over or the final one.
