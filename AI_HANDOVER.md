@@ -16,7 +16,9 @@ preview first, admin approval before it goes live, a button in Stats HQ too, and
 - New: `services/own_pictures.py`, `handlers/stats_pictures.py`, `handlers/own_pictures.py`, `tests/test_own_pictures.py`. New table `team_player_pictures` (`models.py`, made by `create_all`; Stats HQ works without it until the main bot has started once).
 - `services/player_art.py` (the index knows the live pictures), `services/s7/kit.py`, `link.py`, `players.py` (preview card), `services/shirts.py`, `services/stats_hub/media.py`, `graphics.py`, `web.py`; `bot.py`, `stats_bot.py`, `handlers/stats_bot.py`, `services/button_access.py`; `admin.py`, `templates/admin_tournament_players.html`; Stats HQ `shirts.js`, `app.js`, `club.js`, `style.css`.
 
-**Known bugs**: none new; TESTLINE
+**Known bugs**: none new. Old failures seen in this run, same as in earlier entries: `test_admin_fixture_delete_and_reset` 1, `test_bot_menu_commands` 1 (commands of the main bot, none of ours), `test_card_identity` 1, `test_franchise_command_migration` 1, `test_match_summary_delivery` 4, `test_stats_fairness` 1.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_own_pictures` 19 (new), `test_player_jerseys` 17 (its Node screen test now covers the picture too), 63 files in all with only the old failures. The Mini App page (390 and 340 px) and the website section were used in a browser on a local copy; the Telegram side was tested with stand-ins, not with a live bot.
 
 **Pending**: a pull request, when the user asks for one. Deploy the main bot and website first (it makes the table), then Stats HQ.
 

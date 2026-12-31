@@ -174,7 +174,13 @@ def say(own, text, *, document=None, photo=None, reply=None, person=None, chat="
     message = N(text=None if caption else text, caption=text if caption else None, document=document, photo=photo or (), reply_to_message=reply, reply_text=said)
     bot = N(get_file=AsyncMock(return_value=N(download_as_bytearray=AsyncMock(return_value=bytearray(png())))))
     update = N(effective_message=message, effective_chat=N(type=chat, id=5), effective_user=N(id=person or own.owner, full_name="Ann"))
-    asyncio.run(H.playerphoto(update, N(chat_data={}, bot=bot)))
+    how = AsyncMock()
+    with patch.object(H.S, "_send", how), patch.object(H.S, "patiently", lambda _u: H.S.nullcontext()):
+        asyncio.run(H.playerphoto(update, N(chat_data={}, bot=bot)))
+    if how.await_count:
+        card = how.await_args.args[2]
+        assert card.path == f"/t/{own.tour.id}/shirts/{own.team.id}" or not A.index(own.db)
+        return card.html(), []
     return said.await_args.args[0], [b.callback_data for row in getattr(said.await_args.kwargs.get("reply_markup"), "inline_keyboard", ()) for b in row]
 
 
@@ -186,6 +192,7 @@ def press(own, data, person=None, photo=False):
 
 
 def test_the_command_from_file_to_admin(own):
+    own.upload()
     file = N(file_id="f", file_size=5000)
     sent = N(document=file, photo=())
     for text, more, words in (("/playerphoto", {}, "Your own picture"), ("/playerphoto Bat 1", {}, "Your own picture"), ("/playerphoto Bat 1", dict(reply=N(document=None, photo=("x",))), "as a <b>File</b>"),

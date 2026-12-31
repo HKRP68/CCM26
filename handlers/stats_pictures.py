@@ -18,12 +18,11 @@ NAME = "playerphoto"
 PRESSED = r"^pp:[dpux]:\d{1,9}$"
 EVERY = 20
 
-HOW = ("🖼 <b>Your own picture for a player</b>\n\n"
-       "1. Get a PNG with no background: only the head, or the player down to the waist.\n"
-       "2. Send it here as a <b>File</b>, not as a photo.\n"
-       "3. Reply to it with <code>/playerphoto Aiden Markram</code>.\n\n"
-       "You see it on a card first. An admin checks it, then it is on every card of your team.\n"
-       "<code>/playerphoto Aiden Markram remove</code> brings the old picture back.")
+HOW = ("1. Get a PNG with no background: only the head, or the player down to the waist.\n"
+       "2. Send it here as a File, not as a photo.\n"
+       "3. Reply to it with the command and the name: /playerphoto Aiden Markram",
+       "You see it on a card first. An admin checks it, then it is on every card of your team.",
+       "To bring the usual picture back: /playerphoto Aiden Markram remove")
 AS_PHOTO = ("That was sent as a photo, and Telegram removes its clear background. Send the same picture as a <b>File</b> "
             "(📎 → File, on iPhone Document), then reply to it with the command again.")
 ASK = ("<b>{name}</b>: what is this picture?\n\n🎨 <b>Drawing</b>: a drawn head. The bot puts your team's jersey on it.\n"
@@ -66,19 +65,35 @@ def _place(session, person, name, held):
     raise Refused(f"Nobody in your squad is called {name[:40]}.")
 
 
+async def _how(update, context):
+    person = update.effective_user.id
+
+    def build(session):
+        from services import shirts
+        from services.stats_hub import club
+        here = next(((tour, team) for tour, team in club.mine(session, person) if tour.status != "completed" and shirts.on(session, tour)), None)
+        card = S.Card("Your own picture for a player", f"/t/{here[0].id}/shirts/{here[1].id}" if here else "/", button="Choose it in Stats HQ" if here else "Open Stats HQ")
+        for words in HOW:
+            card.text(words)
+        return card, ()
+    await S._answer(update, context, build)
+
+
 async def playerphoto(update, context):
     message, user = update.effective_message, update.effective_user
     if message is None or user is None:
         return
     if update.effective_chat.type != "private":
         return await message.reply_text("Send me the picture in a private chat. The group sees it when it is on the cards.")
-    words = (message.text or message.caption or "").split()[1:]
+    words = (message.text or message.caption).split()[1:]
     away = len(words) > 1 and words[-1].lower() == "remove"
     name, held = " ".join(words[:-1] if away else words)[:80], context.chat_data.get("tournament")
-    given = message if message.document or message.photo else message.reply_to_message
+    if not name:
+        return await _how(update, context)
+    given = message.reply_to_message if message.text else message       # the command can also be the text under the file
     file = given.document if given is not None else None
-    if not name or not away and file is None and not (given is not None and given.photo):
-        return await message.reply_text(HOW, parse_mode="HTML")
+    if not away and file is None and not (given is not None and given.photo):
+        return await _how(update, context)
     if not away and file is None:
         return await message.reply_text(AS_PHOTO, parse_mode="HTML")
     from services import own_pictures as P
