@@ -16,7 +16,7 @@ A solo campaign: a captain takes their own XI through three ladders of historic 
 - The card shows the score and target first, then the batters, their stand, the last over and how far you are with each star. In a chase it shows the needed rate and your chance, before that where the innings is heading. After the match it names the **turning point**.
 - **Ask the coach** plays the sensible move for you.
 - A tie in T20 or ODI goes to a Super Over.
-- One match can be saved in each format, plus one each of the daily chase, a great moment, the weekly boss, a challenge and a champion XI. Nothing expires. Giving up counts as a defeat.
+- One match can be saved in each format, plus one each of the daily chase, a great moment, the weekly boss, a challenge, a CMU champion and a champion XI. Nothing expires. Giving up counts as a defeat.
 
 ## Stars, cups and defences
 
@@ -44,6 +44,15 @@ A very strong side for everybody, a new one every Monday (IST), six in turn. Ten
 
 Two captains play the same ten overs against the same side, with their own XIs or with one given XI. In a group the bot posts an invitation; elsewhere there is a link to send. Each has one attempt and a week. The first to finish sees only their own score, and both get a message at the end. If only one of them plays in time, they win. **It pays no coins**, because a second account could farm them.
 
+## CMU Heritage (`/worldtour heritage`)
+
+The champions of our own CMU Cup, seasons 1 to 6, one after the other: 20 overs, your own XI, three stars each. They have the eleven that started the real final and the ratings of that day; these are never moved. Each chapter tells the season, the final, its star and the winning manager.
+
+- The first win over each pays 5,000 coins and each star 1,000. Repeat wins share the three a day of the ladders. All six: Silver Pack and 20 gems, once.
+- Heritage stars and wins are counted apart: the world table and the Triple Crown are about the three tours.
+- The data is from the owner's archive of the finals. Three things are not in it and were chosen: how each side captains, the one trait of the star of the final, and the two extra star goals. The archive does not have the pitch of home matches either, so it is Even, like all six finals. An Impact Player is told in the story and does not play.
+- **A new champion** (Season 7): one more entry at the end of `heritage.CHAPTERS`. It opens for everybody who has beaten the ones before it.
+
 ## Champion XIs: become the boss (`/worldtour champions`)
 
 A captain who has won any cup can put their XI on a **throne** (`/worldtour throne`). Others take it on while they are away: ten overs, the challenger brings their own XI and bats first, **one attempt a day against each champion**. A tie, or giving up, counts as a defence. The list sorts by matches unbeaten.
@@ -55,7 +64,7 @@ A captain who has won any cup can put their XI on a **throne** (`/worldtour thro
 
 ## Badges, cabinet and the scorecard picture
 
-24 badges, in `badges.py`; they pay nothing. `/worldtour cabinet` draws one picture to share: cups, best performances, badges.
+27 badges, in `badges.py`; they pay nothing. `/worldtour cabinet` draws one picture to share: cups, best performances, badges.
 
 While you play, the card is led by an **approach picture**: score, what is needed, your chance, the batters and bowlers, the last over, your stars and the runs of each over (for a Test: the lead, win/draw/lose, the day). The same figures in words fold under it. Ball by ball there is one picture an over: during the over the card is in words, so each ball is quick. If a picture can't be sent, the card is all words, as before.
 
@@ -77,6 +86,7 @@ All numbers are in `services/world_tour/rewards.py`.
 - Triple Crown: Star Pack, once.
 - Daily chase: 2,000 coins for a win, 500 for playing.
 - A champion XI: 1,500 coins, for one win a day.
+- CMU Heritage: 5,000 coins for each champion, 1,000 for each star, a Silver Pack and 20 gems for all six.
 
 A pack is given only if the shop has **exactly one active pack with that name**. Otherwise it stays owed, the home screen says so, and it comes the next time the captain opens the tour after the pack is back.
 
@@ -98,6 +108,7 @@ A pack is given only if the shop has **exactly one active pack with that name**.
 | `rewards.py` | progress and prizes; no database |
 | `store.py` | saved matches, settlement, boards |
 | `duels.py` | challenges |
+| `heritage.py` | the CMU champions |
 | `champions.py`, `habits.py` | champion XIs, and how a captain plays |
 | `badges.py` | the badges and when they are won |
 | `reminders.py` | the evening message |

@@ -1,3 +1,24 @@
+## 2026-12-31 (5): World Tour, CMU Heritage (COMPLETE on the branch, not on `main`)
+
+The owner sent a file with the champions of CMU Cup seasons 1 to 6 (elevens of the finals, ratings, results, stars, managers). They are now six sides to beat: `/worldtour heritage`. Guide: `docs/world-tour.md`, "CMU Heritage".
+
+**Completed**: chapters that open one after the other, 20 overs, three stars each, coins, a pack and 20 gems for all six, three badges (27 now), pages, both pictures with season badges, history and My tour.
+
+**Decisions to keep**
+- Every name, result, figure and rating is from the owner's file; a script compared them all. Never add a "fact" that is not in it. `Stage.heritage` stops `build_xi` from moving the ratings.
+- Not in the file, so chosen here: each side's captaincy style, one trait for the star of the final, the star goals, the colour of Pir Panchal (pine green), an Even pitch (as in all six finals), and batting/bowling details of Shafali Verma, Renuka Singh and Shamar Joseph, who are not in `data/players.json`. An all-rounder's overall is a point above their better skill, as on the bot's cards.
+- The Impact Players of seasons 5 and 6 are in the story and do not play.
+- Heritage stars are not world table stars.
+
+**Modified files**: new `services/world_tour/heritage.py`, `tests/test_world_tour_heritage.py`; `teams.py` (`Stage.heritage`, colours, badge), `game.py` (`stage_of`), `rewards.py` (`settle_heritage`), `store.py` (slot `heritage`), `views.py`, `handlers/world_tour.py`, `badges.py`, `cabinet.py` (nine badges a row), `look.py`, `board.py`, `picture.py`, `tools/calibrate_world_tour.py` (`--heritage`), docs. No new table.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_heritage` 13, `test_world_tour_champions` 13, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_world_tour_telegram` 27, `test_button_access` 32, `test_tournament_only_guard` 34 pass.
+- Balance, coach with an XI of 88, 39 matches each: S1 53%, S2 58%, S3 46%, S4 33%, S5 38%, S6 35% won. One S4 star goal was made easier after this run.
+
+**Known bugs**: none new; the old failures are listed below. Not tried on a live Telegram chat.
+
+**Next step**: open a pull request when the owner says yes (entries 4 and 5 together), then a deploy of the main bot. Next idea: International Tours. Season 7's champion is one more entry in `heritage.CHAPTERS`.
+
 ## 2026-12-31 (4): World Tour, champion XIs ("Become the Boss") (COMPLETE on the branch, not on `main`)
 
 Pull request #733 (World Tour itself) is **merged** into `main` as `67297a5`. The owner then sent a list of ten ideas for "World Tour 2.0". The first one, Become the Boss, is built. Guide: `docs/world-tour.md`, "Champion XIs".
@@ -21,9 +42,9 @@ Pull request #733 (World Tour itself) is **merged** into `main` as `67297a5`. Th
 
 **Known bugs**: none new. `test_admin_fixture_delete_and_reset` 1 and `test_bot_menu_commands` 1 fail as before (see the entries below). Not tried on a live Telegram chat.
 
-**Pending ideas from the list**: Heritage Tour (old CMU champions as opponents), International Tours, Rewrite your history, a rival that adapts, tour events, exclusive cards, a tour story, a community World Cup, a map.
+**Pending ideas from the list**: International Tours, Rewrite your history, a rival that adapts, tour events, exclusive cards, a tour story, a community World Cup, a map.
 
-**Next step**: Heritage Tour. The repository has no squads of old seasons; they can only come from the live database (`LeagueSeason.honours_json` for the champion, then `StatsSeasonPlayer` or the league squad for the players). First find out which seasons are there, on the server or from the owner.
+**Next step**: see the entry above.
 
 ## 31 Dec 2026 (2): World Tour, the 13 improvements
 

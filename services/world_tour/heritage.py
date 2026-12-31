@@ -89,7 +89,7 @@ CHAPTERS = (
              final="Beat Delhi Demons in a Super Over (1/0 to 0/2)", venue="M.A. Chidambaram Stadium",
              star="Sanju Samson, 82* (55) in the final and 562 runs that season", manager="Rhythm"),
     _chapter(4, "The Rise of Vindhya", "Vindhya Imperials", "VIM", "Rawalpindi Cricket Stadium", "tactician",
-             (("batter", 94), ("big_win", (30, 8))), """
+             (("batter", 94), ("restrict", 170)), """
              Shikhar Dhawan*; b; 91; 33; O;
              Faf du Plessis; b; 91; 35; L;
              Ben Stokes*; a; 94; 88; M; bat_clutch
