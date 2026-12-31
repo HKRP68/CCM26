@@ -1,3 +1,102 @@
+## 31 Dec 2026 (2): World Tour, the 13 improvements
+
+The user asked for ideas to make `/worldtour` better, then for all 13 of them. Order: the picture (1 to 4), the match screen (5 to 7), scenarios, weekly boss and daily streak (8, 10, 11), challenge a friend (9), trophy cabinet and badges (12, 13).
+
+**Completed: the picture and the match screen**
+- Picture: a badge for each historic side (country and year) in its own colours; the captain's crest, colours and the player's portrait; a band with stars, coins, side number and the Super Over; gold for a cup; the daily chase has a picture too.
+- Match screen: score and target first, then batters, the last over, stars so far; older overs fold away; ball by ball as a fourth speed; partnership, projected score, needed rate; the turning point after the match.
+
+**Decisions to keep**
+- `game._chase` gives the chance of a chase with an *average* bowler. The model of the engine reads the bowler in hand as the one for every over left, so the number jumped from 97% to 16% between two overs.
+- `_so_far` skips the open innings of a Test while the follow-on is asked: there is none then, and the screen crashed.
+- `test_summary_card.generate_test_summary` takes `header_left`, `tagline` and `timeline_tab`; the old values are the defaults, so a `/test` card is unchanged.
+
+**Modified files**: `services/world_tour/game.py`, `teams.py`, `views.py`, `picture.py`, `store.py` (`uid`), `handlers/world_tour.py`, `services/test_summary_card.py`, two test files.
+
+**Known bugs**: none new. One more old failure: `test_match_streak_stats` 3 (the same in a clean copy of `1ce17b9`).
+
+**Tests**: `test_world_tour_game` 34, `test_world_tour_store` 11, `test_world_tour_telegram` 13, `test_scorecard_themes` 61, `test_sim_long` 46, all pass. 140 whole Tests played by a script without an error.
+
+**Completed: great moments, weekly boss, daily streak**
+- `/worldtour moments`: ten last-overs scenarios (six from real matches), both sides lent, 1,000 coins for the first win of each. `/worldtour boss`: six sides in turn, a new one every Monday (India time), ten overs, own XI bats first, three attempts, best one on the board, 3,000 coins for the first win of the week. Streak: day 3 1,000 coins, every 7th day 3,000, every 30th a Silver Pack. Evening message for captains who ask for it (19:00 to 23:00 India time, `CMU_WORLD_TOUR_REMINDERS_ENABLED=0` stops it).
+- The score and target of a real moment are the real ones; the other side is the nearest one on the tour and the card says so. Keep it honest.
+- The boss (`fair=True`) has no hidden luck roll and no weather change, in both innings. An attempt is used before the first ball.
+- `store._settle` calls one function for each kind of match (`_SETTLE`). New: `boss.py`, `moments.py`, `reminders.py`, table `world_tour_reminders`, columns `week` and `tries` in `world_tour_results`.
+- Measured with `tools/calibrate_world_tour.py --moments` and `--boss --own 88`: moments 10 to 70% (the grade on the card), bosses 21 to 46% an attempt.
+
+**Completed: challenge a friend** (`/worldtour duel`)
+- Both captains play the same ten overs (`game.new_short`, same seed for the conditions, no luck roll) against one of the ten T20 sides, with their own XI or with the same lent XI. `services/world_tour/duels.py`, table `world_tour_duels`, slot `duel`.
+- In a group the bot posts an invitation with a shared button `wtd:<token>` (`SHARED_CALLBACK_PREFIXES`); elsewhere a share link, `/start wtd_<token>` (`bot.py`). The token is random, so nobody can take a challenge by guessing.
+- **No coins on purpose**: a second account would farm them.
+- The first to finish is told nothing about the other, and the other only that they have played. Closed lazily after 7 days (`duels._judge`); no job.
+- A reset deletes the challenges of the account; a friend who is still playing one can finish it (tested).
+
+**Completed: badges and trophy cabinet**
+- 21 badges (`badges.py`), looked at in `store._settle`, kept in `progress["badges"]`; they pay nothing. `/worldtour cabinet` sends a 1080 x 1350 picture (`cabinet.py`).
+- Docs: `docs/world-tour.md`, `BOT_COMMANDS.md`, `services/command_catalog.py`. The private bot menu has 99 of 100 lines, so no new menu line.
+
+**Tests of all 13 together**: `test_world_tour_game` 34, `test_world_tour_store` 24, `test_world_tour_telegram` 19. The last two also pass on a real PostgreSQL 16 (a temporary server). 66 related files: only old failures, the ones listed here and below plus `test_card_identity` 1 (the same in a clean copy of `1ce17b9`).
+
+**Pending**: a pull request, when the user asks for one; then a deploy of the main bot (it makes the five new tables itself). Not tried on a live Telegram chat.
+
+**Next step**: see the entry above.
+
+## 2026-12-31 (3) — World Tour: new scorecard and an approach picture (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "I didn't like scorecard. Also have Approach card - Image". Read as: the World Tour scorecard, and a picture on its match card like CIPL, ISPL and Season 7 have.
+
+**Completed**
+- The scorecard is redrawn in the flat Season 7 style the owner settled on, with World Tour's own gold and badges, no season mark. The stadium card is gone from World Tour.
+- The match card leads with an approach picture in every mode and format. The words fold under it; the HTML fallback is unchanged. Picking a bowler or a pace does not change the picture, so those taps upload nothing.
+- One picture an over, never one a ball (asked for after a look at how prime-pitch does it: its smallest step is an over, one picture a tap, choices change only the words). During an over the card is in words. The picture is saved lighter (`brand.jpeg(light=True)`).
+- "Your chance" stays between 1 and 99 until the match is over.
+
+**Files**
+- `services/world_tour/look.py` (new, shared pieces), `board.py` (new, the approach picture; bump `VERSION` when the drawing changes), `picture.py` (rewritten).
+- `views.py` (`MatchCard.lead`), `game.py` (`my_chance`), `handlers/world_tour.py` (the match card is built in a thread), `services/ispl_card_image.py` (`jpeg_for` hands `"m": "wt"` over).
+- `services/test_summary_card.py`: back to what `main` has; nothing uses the extra arguments now.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_telegram` 27, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_ispl_card_image` 28, `test_cipl_card_image` 39, `test_threetc_card_image` 22, `test_s7_graphics` 62, `test_button_access` 32, `test_scorecard_themes` 61, `test_sim_long` 46, `test_rewind_telegram` 12, `test_tournament_only_guard` 34 pass. `test_bot_menu_commands` 1 failed, 16 passed: the same old failure as in the baseline.
+- 133 whole matches in all modes, a picture link checked at every step and 307 pictures drawn: no error; the longest link is 824 of 1,800 characters. Drawing takes under 0.1 s, about 130 to 190 KB.
+
+**Known limits:** not tried in a real Telegram chat. A team name in a script the fonts lack shows as "My XI". The trophy cabinet keeps its own look.
+
+**Pull request:** #733, opened when the owner said yes.
+
+**Next step:** the owner merges #733 and deploys the main bot, then plays one T20 in a private chat, one over and ball by ball, to see how fast the pictures arrive.
+
+## 31 Dec 2026: World Tour, a solo campaign (`/worldtour`)
+
+The user likes `/clubtour` of another bot (iccprime/prime-pitch) and wants something better here. That repository has **no licence**, so only the idea is used: every side, text, number and line of code here is our own.
+
+**Completed** (guide: `docs/world-tour.md`)
+- `/worldtour` (also `/wtour`, `/clubtour`): 25 historic sides on a T20, an ODI and a Test ladder, three stars each, cups, five title defences, Triple Crown, one saved match in each format, a daily chase with a board, world table, records, own stats, match history, a drawn scorecard at the end.
+- Tables `world_tour_captains`, `world_tour_games`, `world_tour_results` (new only; `init_db` makes them). An admin reset empties them.
+- In the slash menu and `/commands`; a tournament-only account can look but not play.
+
+**Decisions to keep**
+- A match uses the engines of `/letsplay`, `/odi` and `/test`; nothing about the cricket is decided in `services/world_tour`. World Tour never writes a `Match`.
+- `store.act` reads, plays with no database open, then saves only if the revision is the same. The coins are paid in that last transaction, after the user row is locked.
+- `new_chase` sets `innings_variance` to 1 and removes weather changes: the engine's hidden luck roll would make the daily board unfair. The luck of the balls stays a captain's own, so taps can not be copied.
+- The daily attempt is a row written before the first ball, so leaving can not buy a second one.
+- `game._one_over` empties `record_deliveries` and `highlight_log` of the saved state. Checked: the same seed gives the same scorecard with and without this.
+- Difficulty is `Stage.level` only. At equal strength the coach wins a T20 or ODI about 40 to 60% of the time (`tools/calibrate_world_tour.py`).
+- A pack is given only when exactly one active pack has the name; otherwise it waits in `progress["owed"]`.
+
+**Modified files**
+- New: `services/world_tour/` (7 files), `models_world_tour.py`, `handlers/world_tour.py`, `tools/calibrate_world_tour.py`, `docs/world-tour.md`, `tests/test_world_tour_game.py`, `test_world_tour_store.py`, `test_world_tour_telegram.py`, `_world_tour_world.py`.
+- `database.py` (registers the tables), `bot.py` (menu line, `register`), `services/command_catalog.py`, `services/tournament_only_guard.py` (`wtr:`), `services/user_reset_service.py`, `BOT_COMMANDS.md`; the two reset tests register the new tables, the two menu tests know the command.
+
+**Known bugs**: none new. Old failures, the same without this work (checked in a clean copy of `1ce17b9`, or in a run before the first change): `test_admin_fixture_delete_and_reset` 1, `test_auction_focus` 1, `test_bot_menu_commands` 1, `test_concussion_substitute` 2, `test_franchise_command_migration` 1, `test_live_event_gameplay_registration` 1, `test_night_outage_fixes` 2.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): new: `test_world_tour_game` 29, `test_world_tour_store` 11, `test_world_tour_telegram` 12. All 59 files that read the bot menu, command list, database start, guard, reset or Rewind: only the old failures above.
+
+**Balance** (the coach plays both sides): T20 30 to 60% at +1 strength; daily chases 40 to 70%; Tests are even in a mirror match (40 won, 40 lost, 20 drawn), and strength counts for less there: +8 is about 50% won.
+
+**Pending**: a pull request, when the user asks for one; then a deploy of the main bot. Not tried on a live Telegram chat.
+
+**Next step**: see the entry above.
+
 ## 30 Dec 2026 (2): players in their team's jersey
 
 The user asked for jerseys on the players, then sent a ZIP with 299 drawn heads by CREX (transparent background, all 15 squads) and

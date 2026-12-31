@@ -47,7 +47,7 @@ SAFE_CALLBACK_PREFIXES = (
 )
 SAFE_CALLBACKS = frozenset(("cric_cancel_lobby", "svm_list"))
 GAME_CALLBACK_PREFIXES = (
-    "rw26:g:", "rw26:invite:", "rw26:play:",
+    "rw26:g:", "rw26:invite:", "rw26:play:", "wtr:", "wtd:",
     "lp_", "lpm_", "cl_", "cipl_", "cm_", "so_", "sop_", "sos_",
     "svm_", "ho_", "cric_", "cric_traits:", "cric_coin:", "cric_decision:",
     "matchacc_", "oversset_", "overscustom_", "toss_", "op1_", "op2_",
@@ -170,6 +170,9 @@ def _callback_action(data, context, chat_id):
         return Action()
     if not data.startswith(GAME_CALLBACK_PREFIXES):
         return None
+    if data.startswith("wtr:"):
+        # World Tour: starting a match and playing it. Looking around is free.
+        return Action() if data.split(":", 3)[2:3] in (["go"], ["gd"], ["m"], ["ms"], ["bs"], ["ds"], ["dc"]) else None
     # A Rewind gameplay tap (join, move or idle cover) must check both the host
     # and the guest, not only the tapping user. Carry the game id; the DB load
     # happens on the worker thread in _check_action. rw26:invite:/rw26:play: act

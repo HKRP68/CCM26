@@ -311,6 +311,7 @@ def test_menu_entries_all_have_a_handler():
     league = {"cmulti", "cispl"}
     # These register themselves from their own handler module.
     modules = {"rcpl": "auction_league", "rewind": "rewind",
+               "worldtour": "world_tour",
                "hitfest": "hitfest", "hitsix": "hitsix"}
     for command, module in modules.items():
         source = (BOT_PY.parent / "handlers" / f"{module}.py").read_text()
