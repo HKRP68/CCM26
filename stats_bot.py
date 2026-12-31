@@ -327,6 +327,9 @@ async def _post_init(application):
         application.job_queue.run_repeating(ready_news.ReadyDesk().look, interval=ready_news.EVERY, first=25, name="match_ready",
                                             job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
         logger.info("Team owners get a private message before their matches and after each one.")
+    from handlers import stats_pictures
+    application.job_queue.run_repeating(stats_pictures.tell, interval=stats_pictures.EVERY, first=12, name="own_pictures",
+                                        job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=30))
     from services.stats_hub import coach_desk
     # The coach draft and the pitch draft themselves are in the Draft-auction bot (franchise_bot.py).
     application.job_queue.run_repeating(coach_desk.ClubDesk(data.get("stats_post_chats") or (), private=bool(data.get("stats_owner_news"))).look, interval=coach_desk.CLUBS_EVERY, first=5, name="clubs",

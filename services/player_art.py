@@ -38,12 +38,15 @@ def plain(name):
 class Index:
     """Who has a drawn head: ``ids`` maps a player to the picture's own mark."""
 
-    def __init__(self, rows=(), credit=CREDIT):
+    def __init__(self, rows=(), credit=CREDIT, own=None):
         self.ids, names, self.credit = {}, defaultdict(set), credit
+        #: ``{(tournament id, plain team name): {player id or plain name: picture}}``, chosen by the owners.
+        self.own = own or {}
+        self.own_ids = {key for side in self.own.values() for key in side}
         for pid, digest, name in rows:
             self.ids[pid] = digest
             names[plain(name)].add(pid)
-        self.mark = hash(frozenset(self.ids.items()))
+        self.mark = hash((frozenset(self.ids.items()), frozenset((side, key, p.id, p.kind) for side, kept in self.own.items() for key, p in kept.items())))
         # Two people of one name: nobody can say whose picture it is.
         self.names = {name: next(iter(pids)) for name, pids in names.items() if name and len(pids) == 1}
 
@@ -53,6 +56,11 @@ class Index:
     def find(self, player_id=None, name=None):
         """The id the picture is kept under. Another card of the same person counts too."""
         return player_id if player_id in self.ids else self.names.get(plain(name)) if name else None
+
+    def own_of(self, tournament_id, team, player_id=None, name=None):
+        """The picture this team's owner chose for the player: ``id``, ``kind`` and ``digest``, or None."""
+        kept = self.own.get((tournament_id, plain(team)))
+        return (kept.get(player_id) or kept.get(plain(name))) if kept else None
 
 
 def forget():
@@ -75,7 +83,8 @@ def index(session):
         for i in range(0, len(ids), 400):
             rows += [(pid, found[pid], name) for pid, name in session.query(Player.id, Player.name).filter(Player.id.in_(ids[i:i + 400]))]
     said = session.query(A.data).filter(A.key == CREDIT_KEY).scalar()
-    made = Index(rows, CREDIT if said is None else said.decode("utf-8").strip())
+    from services import own_pictures
+    made = Index(rows, CREDIT if said is None else said.decode("utf-8").strip(), own_pictures.on_cards(session))
     with _lock:
         if len(_held) > 8:
             _held.clear()
@@ -84,9 +93,9 @@ def index(session):
 
 
 def with_face(session):
-    """A test for "is there a picture of this player": a drawn head, or a photo of their own."""
+    """A test for "is there a picture of this player": a drawn head, a photo, or one their team's owner chose."""
     art = index(session)
-    return lambda player_id, name, photo=None: bool((photo or "").strip()) or art.find(player_id, name) is not None
+    return lambda player_id, name, photo=None: bool((photo or "").strip()) or art.find(player_id, name) is not None or player_id in art.own_ids
 
 
 def head(session, player_id):

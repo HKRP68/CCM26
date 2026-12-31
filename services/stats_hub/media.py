@@ -142,11 +142,18 @@ def face(session, player_id, team_id=None):
         return None
     art = player_art.index(session)
     drawn = art.find(player.id, player.name)
-    if drawn:
+    if drawn or player.id in art.own_ids:
         team = session.get(TournamentTeam, team_id) if team_id else None
         tour = B.visible(session, team.tournament_id) if team is not None else None
         who = brand.franchise(team.name) if tour is not None and link.enabled(tour) else None
         number = shirts.number(session, tour.id, team.name, player.id, player.name) if who else None
+        mine = art.own_of(tour.id, who.name, player.id, player.name) if who else None
+        if mine:
+            def chosen():
+                made = kit.own(session, name=player.name, player_id=player.id, who=who, tournament_id=tour.id, close=True)
+                return made and _webp(made, (240, 240))
+            return _cached(("own", mine.id, mine.kind, who.key, number), chosen)
+    if drawn:
 
         def dressed():
             head = player_art.head(session, drawn)

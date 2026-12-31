@@ -283,7 +283,7 @@ class Cast:
                     self.faces.setdefault(norm(player["name"]), player["pid"])
 
         # The same names, colours and faces draw the same picture; a new crest shows within half an hour.
-        self.mark = repr((self.teams, self.faces, int(self.made // 1800)))
+        self.mark = repr((self.teams, self.faces, drawn.mark, int(self.made // 1800)))
 
     def team(self, *texts):
         """The team these words are about, if they name one."""
