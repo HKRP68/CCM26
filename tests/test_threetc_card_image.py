@@ -80,7 +80,9 @@ def test_the_board_carries_all_three_sides_and_the_bowling_rotation():
     assert [(r[0], r[5]) for r in view["rows"]] == [("ALP", "bat"), ("BRA", "wait"), ("CHA", "wait")]
     assert view["h"] == "Innings 1 of 3" and view["x"][:2] == ["Next over", "CHA"]
     over(state)
+    assert (view["ov"], view["ln"]) == ("0.0", 0)
     view = live(state)
+    assert (view["ov"], view["ln"]) == ("1.0", 1)
     assert view["bc"] == "CHA" and view["lb"] == "BRA" and view["x"][1] == "BRA" and len(view["l"]) >= 6
 
 

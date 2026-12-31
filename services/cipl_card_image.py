@@ -44,7 +44,7 @@ SURFACES = {"Dusty": ((184, 142, 96), 17, 16, 0), "Green": ((150, 160, 98), 11, 
 BOWLER, PLAN, BAT = "bowler", "plan", "bat"
 MODE, LIVE, INNINGS = "cipl", "live", "innings"
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
-VERSION = 1
+VERSION = 2
 #: Matches longer than this keep the text card for now.
 MOST_OVERS = 20
 #: How long a side's colour and logo are kept before they are read again.
@@ -232,7 +232,10 @@ def _bowler(state, player):
 
 
 def live_view(state, turn, *, colours, title="", win=None, projected=None, par=None):
-    """The drawn values before an over. ``turn`` is the pick being asked, if any."""
+    """The drawn values before an over. ``turn`` is the pick being asked, if any.
+
+    ``ov`` is what has been bowled, as the card's own table says it; ``o`` is the over to come.
+    """
     from services import cipl_match as cm, score_projection
     order, over, overs = state["batting_order"], int(state["current_over"]), int(state["overs"])
     attack = {str(p["roster_id"]): p for p in state["bowl_xi"]}
@@ -250,10 +253,11 @@ def live_view(state, turn, *, colours, title="", win=None, projected=None, par=N
     phase = cm.approach_phase(state)
     view = {
         "i": int(state["innings"]), "t": title, "colours": colours, "turn": turn, "o": over, "n": overs,
+        "ov": cm.format_overs(state),
         "a": [_latin(state["bat_team_code"], "BAT"), _latin(state["bat_team_name"], "Batting side")],
         "b": [_latin(state["bowl_team_code"], "BOWL"), _latin(state["bowl_team_name"], "Bowling side")],
         "s": [int(state["total_runs"]), int(state["total_wickets"])],
-        "tag": "Last over" if over == overs else "Powerplay" if phase == "powerplay" else "Death overs"
+        "tag": "Final over" if over == overs else "Powerplay" if phase == "powerplay" else "Death"
                if phase == "death" else "",
         "bat": [_batter(state, order[state[end]]) for end in
                 (("striker_idx",) if state.get("last_man") else ("striker_idx", "non_striker_idx"))],
@@ -673,7 +677,7 @@ def _field(image, view, a, b, top):
             draw.ellipse((640 + i * 15 - 6, stumps - 7, 640 + i * 15 + 6, stumps + 5), fill=(250, 232, 190, 255))
     if view["l"]:
         _balls(image, view["l"], 640, top + 80, top + FIELD - 82)
-    total = f"LAST OVER: {view['or'][-1]}" if view["or"] else "OVER 1"
+    total = f"OVER {len(view['or'])}: {view['or'][-1]} RUN{'' if view['or'][-1] == 1 else 'S'}" if view["or"] else "OVER 1"
     draw = ImageDraw.Draw(image)
     _write(draw, 640, top + 37, total, "figure", 40, INK, anchor="ms", width=214)
     _write(draw, 640, top + FIELD - 15, f"{view['pitch'].upper()} PITCH", "figure", 34, INK, anchor="ms", width=214)
@@ -764,8 +768,8 @@ def _over_bars(image, view, a, b, top):
 def _turn(image, view, a, b, top):
     """Whose pick it is, pointing at the buttons under the picture."""
     colour, code = (a, view["a"][0]) if view["turn"] == BAT else (b, view["b"][0])
-    words = {BOWLER: f"PICK A BOWLER FOR OVER {view['o']}", PLAN: "PICK YOUR BOWLING PLAN",
-             BAT: "PICK YOUR BATTING APPROACH"}[view["turn"]]
+    words = {BOWLER: f"PICK A BOWLER FOR OVER {view['o']}", PLAN: f"PICK YOUR BOWLING PLAN FOR OVER {view['o']}",
+             BAT: f"PICK YOUR BATTING APPROACH FOR OVER {view['o']}"}[view["turn"]]
     image.paste(_slab((WIDTH, TURN), colour, 1), (0, top))
     draw, ink = ImageDraw.Draw(image), _on(colour)
     full = f"{code}, {words}"
@@ -781,9 +785,9 @@ def render_live(view, logos=(None, None)):
     a, b = paints(view["colours"])
     turn = TURN if view["turn"] else 0
     image = Image.new("RGB", (WIDTH, HEAD + CHASE + FIELD + OVERS + turn), NIGHT)
-    middle = [("OVER", "text", 36, SOFT), (f"{view['o']}/{view['n']}", "figure", 44, WHITE)]
+    middle = [("OVERS", "text", 32, SOFT), (f"{view['ov']}/{view['n']}", "figure", 40, WHITE)]
     if view["tag"]:
-        middle.append((view["tag"].upper(), "figure", 40, (255, 108, 98) if view["tag"] == "Last over" else GOLD))
+        middle.append((view["tag"].upper(), "figure", 35, (255, 108, 98) if view["tag"] == "Final over" else GOLD))
     big, small = ("figure", 62), ("text", 36)
     if view["c"]:
         mine, theirs = [("CHASING", *small)], [(f"({view['inn1'][2]})", *small), (f"{view['inn1'][0]}/{view['inn1'][1]}", *big)]

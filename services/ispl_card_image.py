@@ -35,7 +35,7 @@ RESULT_BANNER = 252
 #: After Telegram refuses a picture every way, leave that one off this long.
 RETRY_SECONDS = 60
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
-VERSION = 1
+VERSION = 2
 
 INK, WHITE, CHALK = (20, 21, 25), (255, 255, 255), (255, 253, 244)
 RED, YELLOW, TEAL = (207, 46, 28), (255, 201, 40), (13, 100, 104)
@@ -132,6 +132,7 @@ def view_from_state(state, *, ask=None, win=None, projected=None, bowlers=(), na
         "ac": _latin(state.get("bat_team_code") or state.get("bat_team_name"), "BAT"),
         "bc": _latin(state.get("bowl_team_code") or state.get("bowl_team_name"), "BOWL"),
         "s": cm.format_score(state), "o": ispl_rules.current_over(state),
+        "ov": cm.format_overs(state), "ln": len(over_runs),
         "n": int(state.get("overs") or 10),
         "bat": batter_rows(state, names), "bowl": bowler_rows(bowlers, names),
         "l": [str(x) for x in (state.get("last_over_timeline") or [])][:12] if over_runs else [],
@@ -431,7 +432,7 @@ def render(view):
     _write(draw, 46, 78, f"{'1st' if view['i'] == 1 else '2nd'} innings", "chalk", 56, front)
     _write(draw, 46, 194, view["ac"].upper(), "sign", 100, front, width=440, depth=5, shade=shade)
     _write(draw, 40, 426, view["s"], "sign", 226, front, width=450, depth=11, shade=shade)
-    _write(draw, 46, 502, f"Over {view['o']} of {view['n']}", "bold", 40, front)
+    _write(draw, 46, 502, f"{view['ov']}/{view['n']} overs", "bold", 40, front)
     if view.get("c"):
         need, balls, rate = view["c"]
         _tape(board, 22, 548, f"NEED {need}", 94, INK, angle=2)
@@ -475,7 +476,7 @@ def render(view):
     _chalk_line(board, x - 6, 496, 634)
 
     if view["l"]:
-        wide = _write(draw, x, 556, "Last over", "chalk", 48, CHALK)
+        wide = _write(draw, x, 556, f"Over {view['ln']}", "chalk", 48, CHALK)
         _write(draw, right, 554, f"{view['lr']} {'run' if view['lr'] == 1 else 'runs'}",
                "bold", 30, WHITE, anchor="rs")
         if view.get("f") and view["k"] != RESULT:

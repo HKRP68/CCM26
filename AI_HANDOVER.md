@@ -1,3 +1,21 @@
+## 2026-12-31 (6): approach boards, one way to count overs (COMPLETE, not merged)
+
+The owner found the overs on the approach pictures confusing: the header said `OVER 17/20` (the over about to start) while the table under it said `16.0/20`, and "LAST OVER" could mean the previous over or the final one.
+
+**Completed**, on all four boards (Season 7, league, ISPL, 3TC)
+- The header shows overs bowled, as the table does: `OVERS 16.0/20` (new view field `ov`, from `cm.format_overs`).
+- The previous over goes by its number (`OVER 16`, 13 runs). The final one is `FINAL OVER`. "Death overs" is now "DEATH", for room.
+- On the Season 7 and league boards every pick names the over it is for: `PICK YOUR BOWLING PLAN FOR OVER 17`.
+- `VERSION` went up on each board, so pictures named before this deploy are not drawn again.
+
+**Modified files**: `services/cipl_card_image.py`, `services/s7/board.py`, `services/s7/preview.py` (sample view), `services/ispl_card_image.py`, `services/threetc_card_image.py`, and their four test files. The World Tour board already counted overs bowled and is unchanged.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_s7_graphics` 63 (62 before), `test_cipl_card_image` 40 (39), `test_ispl_card_image` 28 (28), `test_threetc_card_image` 22 (22); `test_cipl_card_rich`, `test_cipl_approach` and `test_threetc_play` 185; `test_world_tour_telegram` and `test_world_tour_game` 61. All pass. Boards were also drawn and looked at.
+
+**Known bugs**: none new. On the league board a long line under the bowler's name can be cut (`ECO...`); it was like that before. Not tried on a live Telegram chat.
+
+**Next step**: merge when the owner says so, then deploy the main bot.
+
 ## 2026-12-31 (5): World Tour, CMU Heritage (COMPLETE, pull request #735 open)
 
 The owner sent a file with the champions of CMU Cup seasons 1 to 6 (elevens of the finals, ratings, results, stars, managers). They are now six sides to beat: `/worldtour heritage`. Guide: `docs/world-tour.md`, "CMU Heritage".

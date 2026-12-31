@@ -303,6 +303,12 @@ def test_a_batter_and_a_bowler_have_their_whole_line(monkeypatch):
     assert said[at:at + 9] == ["TRENT BOULT", "Left-arm Fast", "89", "2", "0", "17", "2", "7", "8.5"]
 
 
+def test_overs_are_what_has_been_bowled_and_the_pick_names_the_next(monkeypatch):
+    said = written(monkeypatch, preview.board_view())
+    assert "14.0/20" in said and "15/20" not in said and "LAST OVER" not in said
+    assert "OVER 14" in said and any(str(words).endswith("PICK YOUR BATTING APPROACH FOR OVER 15") for words in said)
+
+
 def test_bowling_attributes_come_from_the_player(on):
     state = match()
     bowl(state, 2)
@@ -316,8 +322,8 @@ def test_bowling_attributes_come_from_the_player(on):
 
 
 @pytest.mark.parametrize("changed", [
-    {"n": 1, "o": 1, "s": [0, 0], "c": None, "p": None, "par": None, "w": None, "bowl": [], "l": [], "or": [], "ow": [], "gor": None},
-    {"n": 20, "o": 20, "s": [312, 9], "or": [36] * 19, "ow": [3] * 19, "turn": None, "tag": "Last over"},
+    {"n": 1, "o": 1, "ov": "0.0", "s": [0, 0], "c": None, "p": None, "par": None, "w": None, "bowl": [], "l": [], "or": [], "ow": [], "gor": None},
+    {"n": 20, "o": 20, "ov": "19.0", "s": [312, 9], "or": [36] * 19, "ow": [3] * 19, "turn": None, "tag": "Final over"},
     {"l": ["1", "WD", "4", "NB", "6", "2WD", "1", "W", "0", "NB+W", "LB", "6"], "pitch": "A pitch nobody has heard of"},
 ])
 def test_unusual_matches_fit_on_the_card(changed):

@@ -16,10 +16,11 @@ from services.warmups import look
 logger = logging.getLogger(__name__)
 MODE = "s7"
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
-VERSION = 4
+VERSION = 5
 W, EDGE, HEAD, OVERS, TURN = F.W, F.EDGE, F.HEAD, F.OVERS, F.TURN
 RACE, BALLS, NOTE = 150, 122, 58
-PICKS = {BOWLER: "PICK A BOWLER FOR OVER {}", PLAN: "PICK YOUR BOWLING PLAN", BAT: "PICK YOUR BATTING APPROACH"}
+PICKS = {BOWLER: "PICK A BOWLER FOR OVER {}", PLAN: "PICK YOUR BOWLING PLAN FOR OVER {}",
+         BAT: "PICK YOUR BATTING APPROACH FOR OVER {}"}
 
 
 # ── Which matches, and whose colours ─────────────────────────────────
@@ -228,7 +229,7 @@ def _last_over(image, view, top):
     """The last over as chips of ice, in the order they were bowled."""
     B.shape(image, [(0, top), (W, top), (W, top + BALLS), (0, top + BALLS)], B.ice(W, BALLS, (B.PALE, B.WHITE, B.FROST, B.PALE), cell=130, seed=12))
     balls = view["l"]
-    label = "LAST OVER" if balls else "OVER 1"
+    label = f"OVER {max(1, len(view['or']))}"        # by number: "last" also means the final one
     B.lean(image, 44, top + 56, label, "figure", 44, B.NAVY)
     B.lean(image, 34, top + 98, f"{view['or'][-1]} RUN{'' if view['or'][-1] == 1 else 'S'}" if balls and view["or"] else "ABOUT TO START", "name", 36, B.BLUE)
     pitch = B.lean(image, W - 40, top + 56, f"{view['pitch'].upper()}", "figure", 44, B.NAVY, anchor="r", width=210)
@@ -261,7 +262,7 @@ def draw_live(view, a, b):
     field = _tall(view)
     height = HEAD + RACE + field + BALLS + OVERS + turn
     image = F.ground(height)
-    middle = [("OVER", "name", 36, B.STRIP), (f"{view['o']}/{view['n']}", "figure", 42, B.WHITE)]
+    middle = [("OVERS", "name", 36, B.STRIP), (f"{view['ov']}/{view['n']}", "figure", 42, B.WHITE)]
     if view["tag"]:
         middle.append((view["tag"].upper(), "figure", 36, B.PINK))
     small, big = ("name", 38), ("figure", 46)
