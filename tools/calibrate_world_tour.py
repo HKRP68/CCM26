@@ -4,6 +4,7 @@
     python -m tools.calibrate_world_tour --fmt odi --own 85 --n 60
     python -m tools.calibrate_world_tour --daily --n 200
     python -m tools.calibrate_world_tour --moments --n 200    # or --boss --own 88
+    python -m tools.calibrate_world_tour --throne --own 88    # a champion XI of the same strength, or --heritage
 
 Plays whole matches through ``services.world_tour.game``, the code the buttons
 use, with the coach making every decision for an XI rated ``--own``. Prints how
@@ -14,7 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 import json
 import random
 
-from services.world_tour import boss, daily, game as G, moments, teams as T
+from services.world_tour import boss, daily, game as G, habits, heritage, moments, teams as T
 
 
 def own_xi(rating):
@@ -35,6 +36,14 @@ def own_xi(rating):
     return T.build_xi(side, base_id=1)
 
 
+def _always(bat, bowl):
+    return {what: {phase: {key: 40} for phase in habits.PHASES} for what, key in (("bat", bat), ("bowl", bowl))}
+
+
+STYLES = {"unknown": {}, "attack": _always("aggressive", "aggressive"), "all out": _always("ultra", "variation"),
+          "careful": _always("rotate", "defensive"), "balanced": _always("balanced", "mixed")}
+
+
 def play(job):
     kind, key, level, own, seed = job
     rng = random.Random(seed)
@@ -46,8 +55,15 @@ def play(job):
     elif kind == "boss":
         foe = boss.BOSSES[key]
         g = G.new_short("boss", "Club XI", own_xi(own), foe, T.build_xi(foe), boss.OVERS, f"cal-{key}")
+    elif kind == "throne":              # two level sides, the champion with a style of its own
+        from dataclasses import replace
+        foe = replace(boss.BOSSES[4], name="Champion XI", persona=habits.persona(STYLES[key]))
+        theirs = [dict(p, roster_id=900_000 + i) for i, p in enumerate(own_xi(level))]
+        g = G.new_short("throne", "Club XI", own_xi(own), foe, theirs, 10, f"cal-{seed}")
+        g.update(habits=STYLES[key], owner=0)
     else:
-        g = G.new_match(T.BY_ID[key], level, "Club XI", own_xi(own), rng)
+        stage = T.BY_ID.get(key) or heritage.BY_ID[key].stage
+        g = G.new_match(stage, level, "Club XI", own_xi(own), rng)
     size = 0
     while G.turn(g) != "done":
         asked = G.turn(g)
@@ -68,6 +84,8 @@ def main():
     ap.add_argument("--daily", action="store_true")
     ap.add_argument("--moments", action="store_true")
     ap.add_argument("--boss", action="store_true")
+    ap.add_argument("--throne", action="store_true")
+    ap.add_argument("--heritage", action="store_true")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
     if a.daily:
@@ -76,6 +94,10 @@ def main():
         jobs = [("moment", m, 0, 0, s) for m in moments.BY_ID for s in range(a.n)]
     elif a.boss:
         jobs = [("boss", i, 0, a.own or 88, s) for i in range(len(boss.BOSSES)) for s in range(a.n)]
+    elif a.heritage:
+        jobs = [("tour", s.id, 0, a.own or 88, seed) for s in heritage.STAGES for seed in range(a.n)]
+    elif a.throne:
+        jobs = [("throne", k, a.own or 88, a.own or 88, s) for k in STYLES for s in range(a.n)]
     else:
         stages = [s for s in T.STAGES if (not a.fmt or s.fmt == a.fmt)
                   and (not a.stage or s.id == a.stage)]

@@ -1,3 +1,60 @@
+## 2026-12-31 (5): World Tour, CMU Heritage (COMPLETE, pull request #735 open)
+
+The owner sent a file with the champions of CMU Cup seasons 1 to 6 (elevens of the finals, ratings, results, stars, managers). They are now six sides to beat: `/worldtour heritage`. Guide: `docs/world-tour.md`, "CMU Heritage".
+
+**Completed**: chapters that open one after the other, 20 overs, three stars each, coins, a pack and 20 gems for all six, three badges (27 now), pages, both pictures with season badges, history and My tour.
+
+**Decisions to keep**
+- Every name, result, figure and rating is from the owner's file; a script compared them all. Never add a "fact" that is not in it. `Stage.heritage` stops `build_xi` from moving the ratings.
+- Not in the file, so chosen here: each side's captaincy style, one trait for the star of the final, the star goals, the colour of Pir Panchal (pine green), an Even pitch (as in all six finals), and batting/bowling details of Shafali Verma, Renuka Singh and Shamar Joseph, who are not in `data/players.json`. An all-rounder's overall is a point above their better skill, as on the bot's cards.
+- The Impact Players of seasons 5 and 6 are in the story and do not play.
+- Heritage stars are not world table stars.
+
+**Modified files**: new `services/world_tour/heritage.py`, `tests/test_world_tour_heritage.py`; `teams.py` (`Stage.heritage`, colours, badge), `game.py` (`stage_of`), `rewards.py` (`settle_heritage`), `store.py` (slot `heritage`), `views.py`, `handlers/world_tour.py`, `badges.py`, `cabinet.py` (nine badges a row), `look.py`, `board.py`, `picture.py`, `tools/calibrate_world_tour.py` (`--heritage`), docs. No new table.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_heritage` 13, `test_world_tour_champions` 13, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_world_tour_telegram` 27, `test_button_access` 32, `test_tournament_only_guard` 34 pass.
+- Balance, coach with an XI of 88, 39 matches each: S1 53%, S2 58%, S3 46%, S4 33%, S5 38%, S6 35% won. One S4 star goal was made easier after this run.
+
+**Known bugs**: none new; the old failures are listed below. Not tried on a live Telegram chat.
+
+**Review of #735, all five points fixed before the merge** (`champions.py`, `store.py`, `habits.py`, `game.py`, `views.py`, handler; three new tests, `test_world_tour_champions` is now 16)
+- A saved match against a champion who has left the throne: "Continue your match" is on the Champion XIs page.
+- An old Continue button after giving up shows "Match given up" and no error (`names` stays in the row).
+- An old match can not write into an attempt whose number was given out again after a reset.
+- Giving up locks the match before the throne, as the end of a match does, so two taps can not block each other. Reviewed in the code, not tried on PostgreSQL.
+- Only bowlers the captain picked are learned, not the coach's.
+
+**Film**: an 86 second announcement film and a playable page of it were made for the owner. Neither is in the repository; nothing in the bot depends on them.
+
+**Next step**: the owner asked for pull request #735 (entries 4 and 5) to be merged. Then deploy the main bot, and post the film after that. Next idea: International Tours. Season 7's champion is one more entry in `heritage.CHAPTERS`.
+
+## 2026-12-31 (4): World Tour, champion XIs ("Become the Boss") (COMPLETE, pull request #735 open)
+
+Pull request #733 (World Tour itself) is **merged** into `main` as `67297a5`. The owner then sent a list of ten ideas for "World Tour 2.0". The first one, Become the Boss, is built. Guide: `docs/world-tour.md`, "Champion XIs".
+
+**Completed**
+- A captain with any cup puts their XI on a throne (`/worldtour throne`), with a home pitch. Others challenge it (`/worldtour champions`): ten overs, own XI, bat first, one attempt a day against each champion. A tie or giving up is a defence.
+- The side plays the way its captain plays: `habits.py` counts the plans a captain taps in each phase and who bowls when. Ratings are never changed.
+- A private message to a beaten champion, at most one a day, with "Challenge back" when the winner has a throne. Three new badges (24 now). Both pictures wear both captains' colours.
+
+**Decisions to keep**
+- The owner of a throne earns no coins, and a challenger is paid for one win a day (1,500): second accounts would farm anything more.
+- An attempt is a row (`world_tour_sieges`) written before the first ball. Leaving a match unfinished keeps the slot busy; giving up is a defence.
+- A captain is only put on a throne when they ask.
+- `habits.TRUST` is how closely the side follows its captain. Copying the bowling plan 80% of the time made a side that always attacks lose 81% of level matches (150 played), so bowling is .4 and batting .75. Now the coach wins 40 to 65% against five one-sided styles (100 each; 41% against a captain nobody knows).
+
+**Modified files**
+- New: `services/world_tour/champions.py`, `habits.py`, `tests/test_world_tour_champions.py`. Two new tables in `models_world_tour.py`: `world_tour_thrones`, `world_tour_sieges` (made at start).
+- `game.py` (habits), `store.py` (slot `throne`, settle, give up), `views.py`, `handlers/world_tour.py`, `badges.py`, `cabinet.py` (eight badges a row), `look.py`, `board.py`, `picture.py`, `rewards.py`, `user_reset_service.py`, `tools/calibrate_world_tour.py` (`--throne`), docs, `BOT_COMMANDS.md`, `command_catalog.py`.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_champions` 13, `test_world_tour_store` 24, `test_world_tour_game` 34, `test_world_tour_telegram` 27, `test_button_access` 32, `test_tournament_only_guard` 34, `test_ispl_card_image` 28, `test_fixture_delete_and_user_reset` 8 pass. The champions (11 of 13, the two without a database left out) and store tests also pass on a real PostgreSQL 16, with 14 matches against two champions finished at the same moment and every one counted.
+
+**Known bugs**: none new. `test_admin_fixture_delete_and_reset` 1 and `test_bot_menu_commands` 1 fail as before (see the entries below). Not tried on a live Telegram chat.
+
+**Pending ideas from the list**: International Tours, Rewrite your history, a rival that adapts, tour events, exclusive cards, a tour story, a community World Cup, a map.
+
+**Next step**: see the entry above.
+
 ## 31 Dec 2026 (3): owners use their own picture for a player
 
 The user asked that each team owner can add an own photo by replying to a PNG with a command and the player's name, and said "Ok do" to:
