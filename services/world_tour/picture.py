@@ -9,7 +9,7 @@ import logging
 from PIL import ImageDraw
 
 from services.s7 import brand as B
-from services.world_tour import boss, game as G, look as L, moments, teams as T
+from services.world_tour import boss, game as G, heritage, look as L, moments, teams as T
 
 logger = logging.getLogger(__name__)
 GOLD = L.GOLD
@@ -61,6 +61,8 @@ def _title(g):
         return (f"{m.year}" if m.year else "IT NEVER HAPPENED"), "GREAT MOMENT"
     if g["kind"] == "duel":
         return "10 OVERS", "CHALLENGE"
+    if g["kind"] == "heritage":
+        return f"SEASON {heritage.BY_ID[g['stage']].season} CHAMPIONS", "HERITAGE"
     if g["kind"] == "throne":
         return "10 OVERS", "CHAMPION XI"
     if g["kind"] == "boss":
@@ -75,6 +77,8 @@ def _cup(g):
     prize = g.get("reward") or {}
     if prize.get("crown"):
         return "TRIPLE CROWN WINNERS"
+    if prize.get("heritage"):
+        return "EVERY CMU CHAMPION BEATEN"
     if prize.get("title"):
         cup = T.FORMATS[g["fmt"]]["cup"].upper()
         return f"{cup} DEFENDED" if g["level"] else f"{cup} WINNERS"
@@ -162,8 +166,9 @@ def _prize(image, y, g):
         wide = B.lean(image, W - EDGE, y + 68, f"+{coins:,}", "figure", 66, L.GOLD, anchor="r")
         B.write(image, W - EDGE - 4, y + 106, "COINS" + (f" + {gems} GEMS" if gems else ""), "name", 34, L.SOFT, anchor="rs")
         right -= max(wide, 190) + 34
-    if g["kind"] == "tour":
-        words = ["Win the match"] + [T.goal_text(goal) for goal in T.BY_ID[g["stage"]].stars]
+    stage = G.stage_of(g)
+    if stage is not None:
+        words = ["Win the match"] + [T.goal_text(goal) for goal in stage.stars]
         L.star_row(image, y, PRIZE, [[int(won), text] for won, text in zip(G.stars(g), words)], x1=right)
         return
     said = {"daily": lambda: g["chase"]["title"], "moment": lambda: moments.BY_ID[g["moment"]].title,

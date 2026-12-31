@@ -12,7 +12,7 @@ from PIL import ImageDraw
 
 from services import cipl_card_image as league, cipl_match as cm
 from services.s7 import brand as B
-from services.world_tour import boss, game as G, look as L, moments, teams as T
+from services.world_tour import boss, game as G, heritage, look as L, moments, teams as T
 
 logger = logging.getLogger(__name__)
 MODE, VERSION = "wt", 1                 # bump the version when the drawing changes
@@ -30,16 +30,19 @@ def _title(g):
         ladder = T.ladder(g["fmt"])
         place = f"{T.FORMATS[g['fmt']]['short']} · side {ladder.index(T.BY_ID[g['stage']]) + 1} of {len(ladder)}"
         return place + (f" · defence {g['level']}" if g["level"] else "")
+    if kind == "heritage":
+        return f"Heritage · champions of season {heritage.BY_ID[g['stage']].season}"
     return {"daily": lambda: f"Daily chase · day {g['day']}", "boss": lambda: f"Weekly boss · week {g['week']}",
             "duel": lambda: "Challenge a friend", "throne": lambda: "Champion XI", "moment": lambda: "Great moments"}[kind]()
 
 
 def _stars(g):
-    if g["kind"] != "tour":
+    stage = G.stage_of(g)
+    if stage is None:
         return None
     seen, state = G.facts_now(g), {"★": 1, "☆": 0, "✖": -1}
     return [[0, "Win the match"]] + [
-        [state[mark], text] for mark, text in (T.goal_now(goal, seen) for goal in T.BY_ID[g["stage"]].stars)]
+        [state[mark], text] for mark, text in (T.goal_now(goal, seen) for goal in stage.stars)]
 
 
 def _style(p):

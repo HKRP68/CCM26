@@ -158,7 +158,7 @@ def render(data, uid=None):
     p.text(60, 880, "BADGES", 30, GOLD, anchor="lm")
     have = prog.get("badges") or {}
     for i, b in enumerate(B.BADGES):
-        x, y, on = 118 + (i % 8) * 120.5, 952 + (i // 8) * 138, b.id in have
+        x, y, on = 110 + (i % 9) * 107.5, 952 + (i // 9) * 138, b.id in have
         p.oval((x - 40, y - 40, x + 40, y + 40), GOLD if on else OFF, PALE if on else SHELF, 3)
         p.oval((x - 31, y - 31, x + 31, y + 31), None, DARK if on else SHELF, 2)
         ink = (40, 26, 4) if on else OFF_TEXT
@@ -174,7 +174,7 @@ def render(data, uid=None):
                 lines.append("")
             lines[-1] = f"{lines[-1]} {word}".strip()
         for n, line in enumerate(lines[:2]):
-            p.text(x, y + 56 + 19 * n, line, 18, WHITE if on else OFF_TEXT, limit=114)
+            p.text(x, y + 56 + 19 * n, line, 18, WHITE if on else OFF_TEXT, limit=102)
     out = io.BytesIO()
     img.resize((WIDTH, HEIGHT), Image.LANCZOS).save(out, format="PNG", optimize=True)
     return out.getvalue()

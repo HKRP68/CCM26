@@ -10,6 +10,7 @@
 ``book``   {fmt: totals}, for My tour
 ``streak`` {"n": days in a row, "last": number of the last daily, "best": n}
 ``moments`` {id: wins}
+``heritage`` {"won": CMU champions beaten in a row, "stars": {stage id: [won, second, third]}}
 ``habits`` how they captain (``habits.py``)
 ``champions`` {"ids": user ids of the champion XIs beaten, "paid": IST date of the last paid win}
 
@@ -30,6 +31,7 @@ DAILY_PLAY, DAILY_WIN = 500, 2000
 STREAK_START, STREAK_WEEK, STREAK_PACK = (3, 1000), (7, 3000), (30, "Silver Pack")
 MOMENT_WIN = 1000                       # the first win of each great moment
 BOSS_WIN = 3000                         # the first win of the week
+HERITAGE_WIN, HERITAGE_STAR = 5000, 1000 # each CMU champion; the pack and gems of a cup for all of them
 CHAMPION_WIN = 1500                     # the first win of the day over another captain's champion XI
 
 
@@ -141,6 +143,35 @@ def settle(progress, stage, level, outcome, stars, today):
 
 def prize():
     return dict(coins=0, gems=0, lines=[], new_stars=0, title=False, crown=False)
+
+
+def settle_heritage(progress, step, count, sid, outcome, stars, today):
+    """A match against a CMU champion: side ``step`` of ``count``."""
+    out, mine = prize(), progress.setdefault("heritage", {"won": 0, "stars": {}})
+    if outcome == "won" and mine["won"] == step:
+        mine["won"] = step + 1
+        add(out, "First win", HERITAGE_WIN)
+        if step + 1 == count and "heritage" not in progress["paid"]:
+            progress["paid"].append("heritage")
+            progress["owed"].append([TROPHY_PACK, "Every CMU champion"])
+            out["gems"] += TROPHY_GEMS
+            out["heritage"] = True
+            add(out, "Every CMU champion", what=f"{TROPHY_GEMS} gems + {TROPHY_PACK}")
+    elif outcome != "lost":             # the same few a day as on the ladders
+        if progress["repeat"].get("day") != today:
+            progress["repeat"] = {"day": today, "n": 0}
+        if progress["repeat"]["n"] < REPEATS_A_DAY:
+            progress["repeat"]["n"] += 1
+            add(out, f"{'Win' if outcome == 'won' else 'Draw'} ({progress['repeat']['n']} of {REPEATS_A_DAY} today)",
+                REPEAT["t20"])
+    if outcome == "won":
+        had = mine["stars"].get(sid, [False] * 3)
+        now = [a or b for a, b in zip(had, stars)]
+        n = out["new_stars"] = sum(now) - sum(had)
+        mine["stars"][sid] = now
+        if n:
+            add(out, f"{n} new star{'s' if n > 1 else ''}", n * HERITAGE_STAR)
+    return out
 
 
 def add(out, why, coins=0, what=None):

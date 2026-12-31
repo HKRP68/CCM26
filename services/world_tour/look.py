@@ -11,7 +11,7 @@ import time
 from PIL import Image, ImageDraw
 
 from services.s7 import brand as B
-from services.world_tour import boss, teams as T
+from services.world_tour import boss, heritage, teams as T
 
 logger = logging.getLogger(__name__)
 W, EDGE = 1280, 28
@@ -21,7 +21,7 @@ GOLD, RED, GREEN, TRACK = (255, 198, 64), (255, 86, 86), (84, 220, 146), (46, 55
 OWN = (22, 116, 226)                    # a captain who has not picked a colour
 HEAD, TITLE, LINE, BAR = 262, 52, 80, 88
 KEEP_SECONDS = 600
-SIDES = {s.name: s for s in T.STAGES + boss.BOSSES}
+SIDES = {s.name: s for s in T.STAGES + boss.BOSSES + heritage.STAGES}
 
 
 # ── The two sides ────────────────────────────────────────────────────
@@ -75,7 +75,7 @@ def called(who):
 
 
 def short(who):
-    return f"{who.code} {who.key}" if who.key.startswith("'") else who.code
+    return f"{who.code} {who.key}" if who.key[-1:].isdigit() else who.code
 
 
 def crest(image, who, box):

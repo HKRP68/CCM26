@@ -8,7 +8,7 @@ from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from services import rich_message as R
-from services.world_tour import (boss, champions, daily, duels, moments, rewards as W, store as S,
+from services.world_tour import (boss, champions, daily, duels, heritage, moments, rewards as W, store as S,
                                  teams as T, views as V)
 from services.world_tour.game import RuleError
 
@@ -35,7 +35,7 @@ def parse(data, tg):
         raise RuleError("This is another captain's tour. Send /worldtour for your own.")
     route, args = parts[2], parts[3:]
     if route in ("home", "day", "gd", "rec", "me", "how", "boss", "bs", "mom", "rem", "du",
-                 "dn", "cab", "bad", "tm", "tq") and not args:
+                 "dn", "cab", "bad", "tm", "tq", "her") and not args:
         return route, ()
     if route == "lad" and len(args) == 2 and args[0] in T.FORMATS:
         return route, (args[0], _number(args[1], T.MAX_LEVEL))
@@ -52,6 +52,8 @@ def parse(data, tg):
     if (route, len(args)) in (("dx", 1), ("dc", 2)) and args[0] in {s.id for s in T.ladder("t20")}:
         return route, (args[0], *(_number(n, 1) for n in args[1:]))
     if route in ("mo", "ms") and len(args) == 1 and args[0] in moments.BY_ID:
+        return route, tuple(args)
+    if route in ("hc", "hg") and len(args) == 1 and args[0] in heritage.BY_ID:
         return route, tuple(args)
     if route in ("tc", "ts") and len(args) == 1:
         return route, (_number(args[0], 10**9),)
@@ -70,11 +72,11 @@ def _command(args):
               "records": ("rec", ()), "me": ("me", ()), "rewards": ("how", ()),
               "history": ("his", (0,)), "boss": ("boss", ()), "moments": ("mom", ()),
               "duel": ("du", ()), "duels": ("du", ()), "challenge": ("du", ()),
-              "champions": ("thr", (0,)), "champion": ("tm", ()), "throne": ("tm", ()),
+              "heritage": ("her", ()), "cmu": ("her", ()), "champions": ("thr", (0,)), "champion": ("tm", ()), "throne": ("tm", ()),
               "cabinet": ("cab", ()), "badges": ("bad", ())}
     if word not in routes:
         raise RuleError("Try /worldtour, or /worldtour with t20, odi, test, daily, boss, "
-                        "moments, duel, champions, top, records, me, cabinet, badges, history or "
+                        "moments, duel, heritage, champions, top, records, me, cabinet, badges, history or "
                         "rewards.")
     return routes[word]
 
@@ -104,6 +106,8 @@ def screen(db, tg, route, args, bot=""):
         if left["kind"] == "tour":
             return V.preview(tg, T.BY_ID[left["stage"]], left["level"],
                              S.progress(db, S.user(db, tg).id))
+        if left["kind"] == "heritage":
+            return V.chapter(tg, left["stage"], S.progress(db, S.user(db, tg).id))
         if left["kind"] == "throne":
             return V.champions_page(tg, 0, champions.board(db))
         route = {"moment": "mom", "boss": "boss"}[left["kind"]]
@@ -116,6 +120,18 @@ def screen(db, tg, route, args, bot=""):
         if data["day"] < 1:
             raise RuleError("The daily chase has not started yet.")
         return {"day": V.day, "boss": V.boss_page, "mom": V.moments_page}[route](tg, data)
+    if route == "her":
+        data = S.home(db, tg)
+        return V.heritage_page(tg, data["progress"], "heritage" in data["live"])
+    if route == "hc":
+        progress = S.progress(db, S.user(db, tg).id)
+        if not heritage.is_open(progress, args[0]):
+            raise RuleError("Beat the champions of the season before first.")
+        return V.chapter(tg, args[0], progress)
+    if route == "hg":
+        view = S.start_heritage(db, tg, args[0])
+        other = view["game"]["stage"] != args[0]
+        return V.match(tg, view, "You are still in this one. Finish it first." if other else "")
     if route == "thr":
         return V.champions_page(tg, args[0], champions.board(db, args[0]))
     if route == "tc":

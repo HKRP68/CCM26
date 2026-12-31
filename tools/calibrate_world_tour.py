@@ -4,7 +4,7 @@
     python -m tools.calibrate_world_tour --fmt odi --own 85 --n 60
     python -m tools.calibrate_world_tour --daily --n 200
     python -m tools.calibrate_world_tour --moments --n 200    # or --boss --own 88
-    python -m tools.calibrate_world_tour --throne --own 88    # a champion XI of the same strength
+    python -m tools.calibrate_world_tour --throne --own 88    # a champion XI of the same strength, or --heritage
 
 Plays whole matches through ``services.world_tour.game``, the code the buttons
 use, with the coach making every decision for an XI rated ``--own``. Prints how
@@ -15,7 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 import json
 import random
 
-from services.world_tour import boss, daily, game as G, habits, moments, teams as T
+from services.world_tour import boss, daily, game as G, habits, heritage, moments, teams as T
 
 
 def own_xi(rating):
@@ -62,7 +62,8 @@ def play(job):
         g = G.new_short("throne", "Club XI", own_xi(own), foe, theirs, 10, f"cal-{seed}")
         g.update(habits=STYLES[key], owner=0)
     else:
-        g = G.new_match(T.BY_ID[key], level, "Club XI", own_xi(own), rng)
+        stage = T.BY_ID.get(key) or heritage.BY_ID[key].stage
+        g = G.new_match(stage, level, "Club XI", own_xi(own), rng)
     size = 0
     while G.turn(g) != "done":
         asked = G.turn(g)
@@ -84,6 +85,7 @@ def main():
     ap.add_argument("--moments", action="store_true")
     ap.add_argument("--boss", action="store_true")
     ap.add_argument("--throne", action="store_true")
+    ap.add_argument("--heritage", action="store_true")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
     if a.daily:
@@ -92,6 +94,8 @@ def main():
         jobs = [("moment", m, 0, 0, s) for m in moments.BY_ID for s in range(a.n)]
     elif a.boss:
         jobs = [("boss", i, 0, a.own or 88, s) for i in range(len(boss.BOSSES)) for s in range(a.n)]
+    elif a.heritage:
+        jobs = [("tour", s.id, 0, a.own or 88, seed) for s in heritage.STAGES for seed in range(a.n)]
     elif a.throne:
         jobs = [("throne", k, a.own or 88, a.own or 88, s) for k in STYLES for s in range(a.n)]
     else:

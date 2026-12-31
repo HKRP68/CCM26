@@ -47,6 +47,7 @@ class Stage:
     stars: tuple                # the second and third star: (kind, number)
     xi: tuple
     boss: bool = False
+    heritage: bool = False      # a CMU champion: the ratings are its own and never moved
 
 
 def _side(text):
@@ -448,12 +449,15 @@ def ladder(fmt):
 COLOURS = {"NED": "#E8641B", "AFG": "#0B4EA2", "PAK": "#0B6B3A", "SL": "#1B3F94", "IND": "#1666C8",
            "AUS": "#C99A06", "WI": "#7A1331", "ENG": "#C2182B", "KEN": "#146B3A", "SA": "#0A7A52",
            "ZIM": "#B3231D", "ALL": "#3B2A6B", "SIX": "#5B1A6E", "FAST": "#7E1D1D",
-           "SPIN": "#1F5E63", "LEFT": "#4A2A86", "CAPT": "#23395B", "BEST": "#6B4E0E"}
+           "SPIN": "#1F5E63", "LEFT": "#4A2A86", "CAPT": "#23395B", "BEST": "#6B4E0E",
+           "PPS": "#0F7A6B", "ATK": "#6D2BE0", "VIM": "#B8142F", "GJS": "#FF6A00"}
 
 
 def badge(stage):
-    """``("IND", "'21")``, or ``("ALL", "TIME")``."""
+    """``("IND", "'21")``, ``("ALL", "TIME")`` or ``("GJS", "S6")``."""
     year = stage.name.rsplit(" ", 1)[-1]
+    if stage.heritage:
+        return stage.code, year
     return stage.code, f"'{year[-2:]}" if year.isdigit() else "TIME" if stage.code == "ALL" else "BOSS"
 
 
@@ -476,7 +480,7 @@ def build_xi(stage, level=0, base_id=900_000, target=None):
     target = target or strength(stage, level)
     rows = [line + ("",) * (6 - len(line)) for line in stage.xi]
     top = lambda i, n: sum(sorted((int(r[i]) for r in rows), reverse=True)[:n]) / n
-    up_bat, up_bowl = target - top(2, 6), target - top(3, 5)
+    up_bat, up_bowl = (0, 0) if stage.heritage else (target - top(2, 6), target - top(3, 5))
     out = []
     for i, (name, role, bat, bowl, style, trait) in enumerate(rows):
         bat, bowl = int(bat), int(bowl)
