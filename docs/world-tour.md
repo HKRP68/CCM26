@@ -93,7 +93,7 @@ A pack is given only if the shop has **exactly one active pack with that name**.
 ## Changing things
 
 - **A side**: `services/world_tour/teams.py`. The numbers in a player line only compare the eleven with each other; `Stage.level` sets how strong the side is.
-- **Difficulty**: change `Stage.level`, then `python -m tools.calibrate_world_tour --fmt t20` plays the ladder by the coach and prints the win rates.
+- **Difficulty**: change `Stage.level`, then `python -m tools.calibrate_world_tour --fmt t20` plays the ladder by the coach and prints the win rates. All 25 sides were raised by 2 to 5 on 31 December 2026: an XI of 88 with the coach in charge now wins 52% of the T20 ladder (61% before), 44% of the ODI ladder (54%) and 34% of the Test ladder (46%). The weekly bosses, the daily chase, the great moments and the CMU champions kept their levels.
 - **Great moments**: `moments.py`. After a change, `python -m tools.calibrate_world_tour --moments --n 90` shows how often each is won; set `grade` to match.
 - **Bosses**: `boss.py`; `--boss --own 88` measures them.
 - **How closely a champion XI follows its captain**: `habits.TRUST`; `--throne --own 88` plays level sides against five styles. Bowling is kept low on purpose: the same plan every over is easy to read. The coach now wins 40 to 65% of level matches.
