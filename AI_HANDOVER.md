@@ -20,9 +20,9 @@ preview first, admin approval before it goes live, a button in Stats HQ too, and
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_own_pictures` 19 (new), `test_player_jerseys` 17 (its Node screen test now covers the picture too), 63 files in all with only the old failures. The Mini App page (390 and 340 px) and the website section were used in a browser on a local copy; the Telegram side was tested with stand-ins, not with a live bot.
 
-**Pending**: a pull request, when the user asks for one. Deploy the main bot and website first (it makes the table), then Stats HQ.
+**Pending**: pull request #734 is merged into `main`; the owner deploys. Deploy the main bot and website first (it makes the table), then Stats HQ.
 
-**Next step**: ask the user whether to open and merge the pull request.
+**Next step**: nothing is open. After the deploy, one real picture should be tried through Telegram, from `/playerphoto` to Approve.
 
 ## 31 Dec 2026 (2): World Tour, the 13 improvements
 
