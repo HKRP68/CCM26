@@ -14,9 +14,9 @@ Impact options is gone: any fit player of the squad can come in.
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_team_sheet` 52; 44 related files in all with only the five old failures of the entry below (`test_cipl_death_benchmark` 1, `test_impact_player` 1, `test_challenge_league_commands` 1, `test_concussion_substitute` 2). Not tried with a live bot.
 
-**Pending**: a pull request, when the user asks for one; then the owner deploys the main bot.
+**Pending**: pull request #739 is merged into `main`; the owner deploys the main bot.
 
-**Next step**: ask the user whether to open and merge the pull request.
+**Next step**: nothing is open. After the deploy, look at the rich list once in a warm-up match.
 
 ## 1 Jan 2027: /change in tournament matches, and the picture follows
 
