@@ -1,3 +1,21 @@
+## 2027-01-01: "The Seventh Ball" match film (IN PROGRESS, source only)
+
+The owner asked for a 50 second vertical film of M#27146 (Los Reyes Jaipur 219/7, 23 off the last over, Sammy 34* off 10) and gave a storyboard and three portraits. The film runs 62.7 seconds: the storyboard plus the two closing lines.
+
+**Completed**: characters, stadium, 23 3D shots, scorebug, score, effects and commentary. Every shot was checked in previews and in a low-resolution run of the whole film.
+
+**Pending**: the full-quality 3D render is running in the session's container. After it: grade, graphics, `ffmpeg`, then check the finished file and send it to the owner.
+
+**Modified files**: new folder `tools/seventh_ball/` (source and `README.md`). The bot imports none of it and no bot file changed. The portraits and the video are not committed.
+
+**Choices to know about**: the storyboard says who is who but the files do not, so the two Jaipur portraits were matched by order (first Sammy, then Nortje). The 3D players are generic figures in kit, not likenesses; the portraits are shown unchanged on cards.
+
+**Known bugs**: none known. The sound was checked by levels and timings only, since the session cannot listen to it.
+
+**Tests**: no bot code changed, so the bot suites were not run. All Python files in the folder compile and `kit.py` ran from the repo with the same output as the session's copy. The other steps were run from the session's copy, not from the repo paths.
+
+**Next step**: if the session stopped, set `SEVENTH_BALL_WORK` as the README says and run `all.sh`; it skips finished frames.
+
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 
 Pull request #735 is merged. The owner then asked: "Make world tour little hard. Increase Opponent Team / Players Rating".
