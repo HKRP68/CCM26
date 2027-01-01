@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from database import Base
 from models import ActivityLog, Player, User, UserRoster
-from models_events import StudioEnrollment, StudioEntitlement, StudioEvent, StudioGame, StudioResult
+from models_events import StudioAudit, StudioEnrollment, StudioEntitlement, StudioEvent, StudioGame, StudioResult
 from services import cipl_picks as picks, event_studio as studio, event_studio_cricket as cricket
 from services.match_state_store import A_INNINGS_BREAK
 from services import event_studio_play as play, event_studio_rules as rules

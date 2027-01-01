@@ -56,6 +56,54 @@ class StudioWizardScreenTests(unittest.TestCase):
         self.assertIn("Summer Cup", listing.get_data(as_text=True))
         self.assertIn("Summer Cup", self.page())
 
+    def checklist(self, page):
+        import re
+        block = page.split("data-studio-checklist>")[1].split("</section>")[0]
+        return re.findall(r"<strong>(.*?)</strong> · (.*?)</span>", block, re.S)
+
+    def test_review_lists_every_problem_with_its_step(self):
+        from services import event_studio as studio
+        blank = studio.create(self.db, "Blank Cup", "blank-cup", "operator")
+        self.db.commit()
+        page = self.client.get(f"/events/studio/{blank.id}").get_data(as_text=True)
+        found = dict(self.checklist(page))
+        self.assertIn("start date and time", found["Dates"])
+        self.assertIn("at least two teams", found["Event &amp; league"])
+        self.assertIn("no fixtures yet", found["Schedule"])
+        self.assertIn('data-step-to="timing" aria-label="Fix on Dates"', page)
+        # Publishing says the same, and changes nothing.
+        refused = self.client.post(f"/events/studio/{blank.id}", data={"action": "publish", "revision": "1",
+                                                                       "step": "publish"})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("to fix before this event can be published", refused.get_data(as_text=True))
+        self.assertEqual(self.checklist(refused.get_data(as_text=True)), self.checklist(page))
+
+    def test_validate_lists_fields_that_can_not_be_saved_and_keeps_them(self):
+        import json
+        from services import event_studio as studio
+        config = {key: value for key, value in studio.revision(self.db, self.event).config.items()}
+        config.update(claim_days=90, pitch="Trampoline")
+        config["schedule"] = {**config["schedule"], "games": 99}
+        answer = self.client.post(f"/events/studio/{self.event.id}", data={
+            "action": "validate", "revision": "1", "step": "publish", "config": json.dumps(config)})
+        self.assertEqual(answer.status_code, 400)
+        page = answer.get_data(as_text=True)
+        steps = [step for step, _ in self.checklist(page)]
+        self.assertEqual(len(steps), 3, steps)
+        self.assertIn("Dates", steps)
+        self.assertIn("Schedule", steps)
+        self.assertIn("Trampoline", page)  # The typed value is still in the editor.
+
+    def test_awards_do_not_complain_about_a_feature_that_is_on(self):
+        from services import event_studio as studio, event_studio_operations as operations
+        config = studio.defaults()
+        config["objective_scope"] = "tournament"
+        config["competition"]["honour_board"] = True
+        config["awards"] = {"champion": {"free": {"coins": 5}, "diamond": {"coins": 5}}}
+        studio.normalize(config)
+        self.assertEqual(operations.step_problems({**config, "claim_days": 99}),
+                         [{"step": "timing", "message": "claim_days must be a whole number from 1 to 60."}])
+
     def test_the_draft_is_laid_out_as_numbered_wizard_steps(self):
         page = self.page()
         steps = re.findall(r'data-step="([a-z-]+)"', page)

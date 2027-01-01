@@ -4,8 +4,8 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 
 **Status**
 1. Player cap: DONE
-2. Checklist of every problem before publishing: next
-3. Launch announcement: pending
+2. Checklist of every problem before publishing: DONE
+3. Launch announcement: next
 4. Reminders (claims expire soon, on by default): pending
 5. Run it again with new dates: pending
 6. Better events list: pending
@@ -18,6 +18,8 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 - The cap is strict for new events, with an "Unlimited players" box. A revision published before this has no `unlimited_players` key and keeps its old rule, so no running event closes when this is deployed.
 - The limit of a published event is kept in `studio_admin_state.presentation` (no new column), never in the pinned revision. `event_studio_seats.current()` applies it.
 - Unlimited players and packs or cards without a stock are refused together: their event-wide caps would not hold.
+- `validate_publish(..., problems=[])` is the one place for publish rules: without the list the first broken rule raises, with it every rule is written down with the wizard step that fixes it. Do not write a second copy of the rules for the checklist.
+- `operations.step_problems` finds the steps whose fields can not be saved, trying a step again when it depends on a later one.
 - Tournament awards were never part of the budget check. Review now says what they can add; the check itself is unchanged, so old drafts still publish.
 
 **Modified files**
@@ -27,7 +29,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 
 **Known bugs, not ours** (the same four fail in a clean worktree of `7adbd33`): `test_event_studio_entry::test_a_membership_requirement_admits_only_that_tier_and_above`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_event_studio::test_tied_odi_and_t20_use_competition_points`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 
-**Next step**: `validate_publish` in `services/event_studio.py` stops at the first problem. Let it collect them, each with its wizard step, and show the list on Review with a Fix link.
+**Next step**: launch announcement: a new table for queued posts, a worker step that sends them to the official group or channel, a preview and a box on Review, and a panel on a published event.
 
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 

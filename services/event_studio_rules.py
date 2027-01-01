@@ -203,9 +203,10 @@ def validate_rewards(config, *, require_budget=True):
         if any(diamond.get(asset, 0) < amount for asset, amount in free.items()):
             raise ValueError("Diamond must award at least the Free amount for each milestone.")
     maximum = liability(config)
-    for asset, cost in maximum.items() if require_budget else ():
-        if cost > config["budget"].get(asset, 0):
-            raise ValueError(f"{asset}: maximum liability {cost:,} exceeds the event budget.")
+    over = [f"{asset}: maximum liability {cost:,} exceeds the event budget." for asset, cost in maximum.items()
+            if require_budget and cost > config["budget"].get(asset, 0)]
+    if over:
+        raise ValueError(" ".join(over))
     return maximum
 
 

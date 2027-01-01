@@ -48,7 +48,19 @@ def _actor():
     return str(session.get("admin_username") or "admin")[:100]
 
 
-def _screen(db, event=None, config=None, preview=None, error=None):
+def _checklist(db, event, config, problems=None):
+    """What still stops this draft, in the order of the steps."""
+    titles = operations.STEP_TITLES
+    order = list(titles)
+    if problems is not None:
+        return [{**row, "title": titles[row["step"]]} for row in sorted(problems, key=lambda row: order.index(row["step"]))]
+    saved = operations.state(db, event)
+    found = [{"step": step, "message": "Finish the fields you saved unfinished on this step."}
+             for step in ((saved.incomplete or {}) if saved else {}) if step in titles]
+    return _checklist(db, event, config, found + studio.publish_problems(db, config, datetime.utcnow()))
+
+
+def _screen(db, event=None, config=None, preview=None, error=None, raw=None, problems=None):
     all_events = select(StudioEvent).where(StudioEvent.status != deletion.DELETED).order_by(StudioEvent.id.desc())
     query = (request.args.get("q") or "").strip()[:120]
     status_filter = request.args.get("status") or ""
@@ -73,7 +85,7 @@ def _screen(db, event=None, config=None, preview=None, error=None):
     current = config if config is not None else revision.config if revision else studio.defaults()
     if event and event.published_number:
         current = operations.public_config(db, event, current)
-    step = request.args.get("step") or request.form.get("step") or (
+    step = request.form.get("step") or request.args.get("step") or (
         (admin_state.resume_step or admin_state.last_step) if admin_state else "") or "event"
     incomplete = (admin_state.incomplete or {}).get(step, {}) if admin_state and event.status == "draft" else {}
     impact = operations.impact(db, event) if event and event.published_number else None
@@ -165,6 +177,12 @@ def _screen(db, event=None, config=None, preview=None, error=None):
         edit_config = operations.public_config(db, event, proposed)
     else:
         edit_config = incomplete.get("config", clean_config) if not preview and not error else clean_config
+        if raw is not None:
+            # A refused check must not throw away what the operator typed.
+            edit_config = raw
+    checklist = None
+    if event and event.status == "draft":
+        checklist = _checklist(db, event, clean_config, problems)
     from services.event_studio_items import liability as inventory_liability
     from services.event_studio_awards import liability as award_liability
     from services.event_studio_star_shop import liability as shop_liability
@@ -179,7 +197,8 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                            last_step=admin_state.last_step if admin_state else None,
                            saved_fixtures=bool(revision and revision.config.get("fixtures")),
                            squad_cards_json=json.dumps(_squad_cards(db, current), ensure_ascii=False),
-                           step=step,
+                           step=step, checklist=checklist, steps=list(operations.STEP_TITLES.items()),
+                           checklist_saved=not (preview or error),
                            leagues=db.scalars(select(ChallengeLeague).order_by(ChallengeLeague.name).limit(200)).all(),
                            history=history, stale=studio.stale(current), preview=preview, error=error,
                            inventory_maximum=inventory_liability(current),
@@ -243,6 +262,16 @@ def _stadium_countries():
     return sorted({str(row.get("country")).strip() for row in all_rows() if row.get("country")})
 
 
+class Unfinished(ValueError):
+    """A draft that can not be published, with everything left to fix."""
+
+    def __init__(self, problems, raw=None):
+        count = len(problems)
+        super().__init__(f"{count} thing{'' if count == 1 else 's'} to fix before this event can be published. "
+                         "The list is on the Review step.")
+        self.problems, self.raw = problems, raw
+
+
 def _change(db, event, expected, action):
     if event.status != "draft" or expected != event.draft_number:
         raise studio.Conflict("The draft changed. Reload it before making changes.")
@@ -250,6 +279,9 @@ def _change(db, event, expected, action):
         saved = operations.state(db, event)
         if saved and saved.incomplete:
             raise ValueError("Complete saved fields on " + ", ".join(saved.incomplete) + " before publishing.")
+        found = studio.publish_problems(db, studio.revision(db, event).config, datetime.utcnow())
+        if found:
+            raise Unfinished(found)
         studio.publish(db, event, expected, _actor(), datetime.utcnow())
         return None
     if action == "restore":
@@ -278,8 +310,20 @@ def _change(db, event, expected, action):
                               if action == "save_next" and not g.studio_step_issue else step)
         operations.state(db, event).resume_step = g.studio_next_step
         return None
-    config = _draft_form()
-    g.studio_config = config
+    if action == "validate":
+        raw = _draft_form(normalized=False)
+        try:
+            config = studio.normalize(raw)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            found = operations.step_problems(raw)
+            raise Unfinished(found, raw) from exc
+        g.studio_config = config
+        found = studio.publish_problems(db, config, datetime.utcnow())
+        if found:
+            raise Unfinished(found)
+    else:
+        config = _draft_form()
+        g.studio_config = config
     if action == "copy":
         league_id = (request.form.get("league_id") or "").strip()
         if not league_id.isdigit():
@@ -535,6 +579,10 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             except studio.Conflict as exc:
                 db.rollback()
                 return _screen(db, event, error=str(exc)), 409
+            except Unfinished as exc:
+                db.rollback()
+                return _screen(db, event, config=getattr(g, "studio_config", None), error=str(exc),
+                               raw=exc.raw, problems=exc.problems), 400
             except (ValueError, TypeError, KeyError, AttributeError) as exc:
                 db.rollback()
                 message = str(exc) if isinstance(exc, ValueError) else "The submitted configuration has invalid or missing fields."

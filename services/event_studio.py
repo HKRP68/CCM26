@@ -1,5 +1,6 @@
 """Validated, optimistic, versioned Events Studio authoring."""
 
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -543,27 +544,32 @@ def copied_teams(db, league_id):
             "min_overseas": league.min_overseas, "max_overseas": league.max_overseas}
 
 
-def snapshot_teams(db, config):
+def snapshot_teams(db, config, guard=None):
+    guard = guard or _guards(None)
     ids = {card for team in config["teams"] for card in team["players"]}
     cards = {p.id: p for p in db.scalars(select(Player).where(Player.id.in_(ids))).all()}
     seen = set()
     frozen = {}
     for team in config["teams"]:
-        squad = []
-        for pid in team["players"]:
-            card = cards.get(pid)
-            if not card or not card.is_active or card.is_career or not _gender_eligible(card, config):
-                raise ValueError(f'{team["name"]}: card {pid} is missing, inactive or ineligible.')
-            player = card_snapshot(db, card, config)
-            if player["base_id"] in seen:
-                raise ValueError(f'{team["name"]}: {card.name} shares a base identity with a rostered card.')
-            seen.add(player["base_id"])
-            squad.append(player)
-        by_id = {p["player_id"]: p for p in squad}
-        xi = [by_id[pid] for pid in team["xi"]] if "xi" in team else best_xi(squad, config)
-        validate_xi(xi, config)
-        hard_plus_xi = xi if "xi" in team else best_xi(squad, config, hard_plus=True)
-        frozen[team["key"]] = {**team, "squad": squad, "default_xi": xi, "hard_plus_xi": hard_plus_xi}
+        with guard("event"):
+            squad = []
+            for pid in team["players"]:
+                card = cards.get(pid)
+                if not card or not card.is_active or card.is_career or not _gender_eligible(card, config):
+                    raise ValueError(f'{team["name"]}: card {pid} is missing, inactive or ineligible.')
+                player = card_snapshot(db, card, config)
+                if player["base_id"] in seen:
+                    raise ValueError(f'{team["name"]}: {card.name} shares a base identity with a rostered card.')
+                seen.add(player["base_id"])
+                squad.append(player)
+            by_id = {p["player_id"]: p for p in squad}
+            try:
+                xi = [by_id[pid] for pid in team["xi"]] if "xi" in team else best_xi(squad, config)
+                validate_xi(xi, config)
+                hard_plus_xi = xi if "xi" in team else best_xi(squad, config, hard_plus=True)
+            except ValueError as exc:
+                raise ValueError(f'{team["name"]}: {exc}') from exc
+            frozen[team["key"]] = {**team, "squad": squad, "default_xi": xi, "hard_plus_xi": hard_plus_xi}
     return frozen
 
 
@@ -814,65 +820,180 @@ def upgraded_edition(db, source, name, slug, actor):
     return event
 
 
-def validate_publish(db, config, now):
-    if not rules.FORMATS[config["format"]]["engine"]:
-        raise ValueError("This format has no qualified Events Approach adapter.")
+def _guards(problems):
+    """``with guard(step):`` lets a broken rule stop the publication, or, when a list is
+    given, writes it down with the wizard step that fixes it and carries on."""
+    @contextmanager
+    def guard(step):
+        try:
+            yield
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            if problems is None:
+                raise
+            if isinstance(exc, ValueError):
+                problems.append({"step": step, "message": str(exc)})
+            elif not problems:
+                # A rule that trips over an earlier problem is not a second problem.
+                problems.append({"step": step, "message": "Check the fields on this step."})
+    return guard
+
+
+def _event_window(config, now):
+    for key, name in (("opens_at", "start"), ("closes_at", "end")):
+        if not config[key]:
+            raise ValueError(f"Set the {name} date and time of the event.")
     opens = schedule.utc_instant(config["opens_at"], config["timezone"])
     closes = schedule.utc_instant(config["closes_at"], config["timezone"])
-    if not opens < closes or closes <= now or (closes - opens).days > 365:
-        raise ValueError("Event timestamps must form an upcoming window no longer than one year.")
-    if len(config["teams"]) < 2 or (config["kind"] != "live" and len(config["teams"]) != 2):
-        raise ValueError("Standalone challenges require two teams. Live Events require at least two.")
-    if config["kind"] != "live" and config["mode"] != ["tournament_team"]:
-        raise ValueError("Standalone challenges require the fixed Tournament Team track.")
-    if config["kind"] != "live" and closes - opens <= timedelta(minutes=config["schedule"]["grace"]):
-        raise ValueError("A challenge needs a start window longer than its grace period.")
-    if stale(config):
-        raise ValueError("Regenerate the stale sections before publishing: " + ", ".join(stale(config)))
-    schedule.validate(config, config["fixtures"])
-    keys = {row["key"] for row in config["fixtures"]} if config["kind"] == "live" else {"challenge"}
+    if not opens < closes:
+        raise ValueError("The end of the event must be after its start.")
+    if closes <= now:
+        raise ValueError("The event window is in the past. Choose new dates.")
+    if (closes - opens).days > 365:
+        raise ValueError("An event can not be longer than one year.")
+    return opens, closes
+
+
+def validate_publish(db, config, now, *, problems=None):
+    """Check a draft and pin what publishing it needs.
+
+    The first broken rule raises. Give a ``problems`` list to collect every one instead;
+    the returned values are then incomplete and only good for showing that list.
+    """
+    guard = _guards(problems)
+    live = config["kind"] == "live"
+    opens = closes = maximum = None
+    with guard("event"):
+        if not rules.FORMATS[config["format"]]["engine"]:
+            raise ValueError("This format has no qualified Events Approach adapter.")
+    with guard("timing"):
+        opens, closes = _event_window(config, now)
+    with guard("event"):
+        if live and len(config["teams"]) < 2:
+            raise ValueError("Add at least two teams, or import a Challenge League.")
+        if not live and len(config["teams"]) != 2:
+            raise ValueError("Standalone challenges require two teams.")
+    with guard("participation"):
+        if not live and config["mode"] != ["tournament_team"]:
+            raise ValueError("Standalone challenges require the fixed Tournament Team track.")
+    if opens:
+        with guard("timing"):
+            if not live and closes - opens <= timedelta(minutes=config["schedule"]["grace"]):
+                raise ValueError("A challenge needs a start window longer than its grace period.")
+    for section in stale(config):
+        with guard(section):
+            raise ValueError(f"Regenerate the {section} before publishing: settings they were built from have changed."
+                             if section != "schedule" else
+                             "Regenerate the schedule before publishing: settings it was built from have changed.")
+    with guard("schedule"):
+        if live and not config["fixtures"]:
+            raise ValueError("Generate the schedule. There are no fixtures yet.")
+        if opens:
+            schedule.validate(config, config["fixtures"])
+    keys = {row["key"] for row in config["fixtures"]} if live else {"challenge"}
     for key, override in config["fixture_overrides"].items():
-        if key not in keys:
-            raise ValueError(f"{key}: remove the override or restore its fixture.")
-        if "objectives" in override and len(override["objectives"]) != len(config["objectives"]):
-            raise ValueError(f"{key}: fixture objectives must have the same maximum stars as the event.")
-    rules.validate_objectives(config)
-    tournament_goals.validate(config, publishing=True)
-    if tournament_goals.tournament(config):
-        modes = config["competition"]["modes"]
-        if "multi" in modes:
+        with guard("advanced"):
+            if key not in keys:
+                raise ValueError(f"{key}: remove the override or restore its fixture.")
+            if "objectives" in override and len(override["objectives"]) != len(config["objectives"]):
+                raise ValueError(f"{key}: fixture objectives must have the same maximum stars as the event.")
+    with guard("objectives"):
+        rules.validate_objectives(config)
+    with guard("objectives"):
+        tournament_goals.validate(config, publishing=True)
+    if tournament_goals.tournament(config) and "multi" in config["competition"]["modes"]:
+        settings = config["competition"]
+        with guard("schedule"):
             if config["schedule"]["preset"] == "survival":
                 raise ValueError("Multiplayer requires a shared schedule. Survival is Solo only.")
-            settings = config["competition"]
-            from services.event_studio_seats import limit
-            seats = limit(config)
-            teams = len(config["teams"])
-            capacity = min(teams if seats is None else seats, teams, settings["max_humans"] or teams)
-            if settings["min_humans"] > capacity:
-                raise ValueError("The minimum human count exceeds the team or event capacity.")
-            if not settings["ai_fill"] and capacity < len(config["teams"]):
-                raise ValueError("Without AI filling, Multiplayer requires room for one human per franchise.")
-            earliest = min(schedule.utc_instant(row["deadline"], config["timezone"]) for row in config["fixtures"])
-            if earliest - max(opens, now) <= timedelta(minutes=90):
-                raise ValueError("Allow 60 minutes of registration and at least 30 minutes to play the first fixture.")
-    maximum = rules.validate_rewards(config)
-    from services import event_studio_seats
-    event_studio_seats.validate(config)
-    from services import event_studio_items, event_studio_pass
-    event_studio_pass.validate(config)
-    event_studio_items.validate(config)
+        if config["teams"]:
+            with guard("participation"):
+                from services.event_studio_seats import limit
+                seats = limit(config)
+                teams = len(config["teams"])
+                capacity = min(teams if seats is None else seats, teams, settings["max_humans"] or teams)
+                if settings["min_humans"] > capacity:
+                    raise ValueError("The minimum human count exceeds the team or event capacity.")
+                if not settings["ai_fill"] and capacity < teams:
+                    raise ValueError("Without AI filling, Multiplayer requires room for one human per franchise.")
+        if opens and config["fixtures"]:
+            with guard("timing"):
+                earliest = min(schedule.utc_instant(row["deadline"], config["timezone"]) for row in config["fixtures"])
+                if earliest - max(opens, now) <= timedelta(minutes=90):
+                    raise ValueError("Allow 60 minutes of registration and at least 30 minutes to play the first fixture.")
+    from services import event_studio_items, event_studio_pass, event_studio_seats
     from services import event_studio_star_shop as star_shop
-    inventory_snapshot = event_studio_items.freeze(db, config) if event_studio_pass.enabled(config) else {}
-    shop_snapshot = star_shop.freeze(db, config) if star_shop.enabled(config) else {}
+    with guard("rewards"):
+        maximum = rules.validate_rewards(config)
+    with guard("participation"):
+        event_studio_seats.validate(config)
+    with guard("rewards"):
+        event_studio_pass.validate(config)
+    inventory_snapshot, shop_snapshot = {}, {}
+    with guard("rewards"):
+        event_studio_items.validate(config)
+        inventory_snapshot = event_studio_items.freeze(db, config) if event_studio_pass.enabled(config) else {}
+    with guard("rewards"):
+        shop_snapshot = star_shop.freeze(db, config) if star_shop.enabled(config) else {}
     if shop_snapshot:
         # One snapshot, two stockists. Their bundle IDs cannot collide: a milestone or
         # award ID never starts "shop:".
         inventory_snapshot = {"items": {**inventory_snapshot.get("items", {}), **shop_snapshot["items"]},
                               "salt": inventory_snapshot.get("salt") or shop_snapshot["salt"]}
 
-    frozen = snapshot_teams(db, config)
-    from services.event_studio_missions import validate_published
-    validate_published(config, frozen)
+    frozen = snapshot_teams(db, config, guard)
+    complete = len(frozen) == len(config["teams"])
+    if complete:
+        with guard("objectives"):
+            from services.event_studio_missions import validate_published
+            validate_published(config, frozen)
+    context = {**config, "snapshot": frozen}
+    with guard("match"):
+        context = _pin_engine(config, context)
+    if inventory_snapshot:
+        context["inventory_snapshot"] = inventory_snapshot
+    with guard("match"):
+        if config["ai_managers"]["enabled"]:
+            if not flag("AI_PERSONALITIES"):
+                raise ValueError("AI manager publication requires the staging rollout flag.")
+            from secrets import token_hex
+            context["ai_manager_seed"] = token_hex(32)
+    template = config["schedule"].get("template")
+    previous_id = config["schedule"].get("previous_event_id")
+    if template == "mystery":
+        from secrets import token_hex
+        context["mystery_seed"] = token_hex(32)
+    if previous_id and opens:
+        with guard("schedule"):
+            previous = db.get(StudioEvent, previous_id)
+            before = revision(db, previous, published=True) if previous and previous.published_number else None
+            if not before or previous.closes_at > opens or before.config.get("objective_scope") != "tournament":
+                raise ValueError("Link a published tournament that closes before the new event opens.")
+            if template == "dynasty" and set(frozen) != set(before.config["snapshot"]):
+                raise ValueError("Dynasty editions must retain the same published franchise keys.")
+            if template == "champions" and not before.config["competition"].get("honour_board"):
+                raise ValueError("A champions-only predecessor must have a canonical Honour Board.")
+            context["previous_edition"] = {"id": previous_id, "revision": previous.published_number, "name": previous.name}
+    prerequisite = config["chapter"]["prerequisite_slug"]
+    if prerequisite and opens:
+        with guard("match"):
+            previous = db.scalar(select(StudioEvent).where(StudioEvent.slug == prerequisite,
+                                                           StudioEvent.published_number.is_not(None)))
+            if previous is None or previous.opens_at >= enrollment_closes(config):
+                raise ValueError("Choose a published chapter prerequisite that opens before enrollment closes.")
+            previous_config = revision(db, previous, published=True).config
+            if not rules.is_moment(previous_config) or config["chapter"]["min_stars"] > len(previous_config["objectives"]) + 1:
+                raise ValueError("The prerequisite must be a playable Moment with enough available stars.")
+            context["chapter_requirement"] = {"event_id": previous.id, "revision": previous.published_number,
+                                              "name": previous.name, "min_stars": config["chapter"]["min_stars"]}
+    if rules.is_moment(config) and complete and frozen:
+        with guard("match"):
+            from services.event_studio_cricket import build_moment
+            context["moment_state"] = build_moment(rules.fixture_rules(context, "challenge"))
+    return context, opens, closes, maximum
+
+
+def _pin_engine(config, context):
+    """Pin the engine and ground reference the event will be played on."""
     pitches = {config["pitch"],
                *(row["pitch"] for row in config["fixtures"] if "pitch" in row),
                *(row["pitch"] for row in config["fixture_overrides"].values() if "pitch" in row)}
@@ -881,62 +1002,39 @@ def validate_publish(db, config, now):
         reference = odi.new_settings()
         if pitches - reference["pitch"].keys():
             raise ValueError("Choose an ODI pitch supported by its pinned reference.")
-        context = {**config, "snapshot": frozen, "engine": reference["version"], "odi_settings": reference,
-                   "reference_hash": reference["reference_sha256"]}
-    else:
-        from engine import ground_config
-        reference = deepcopy(ground_config.get_config())
-        if reference:
-            reference["active_game_mode"] = "natural_game"
-        if not reference or any(not ground_config.get_scoring_matrix(pitch, config=reference) for pitch in pitches):
-            raise ValueError("The pitch has no ground reference to pin.")
-        context = {**config, "snapshot": frozen, "engine": rules.FORMATS["T20"]["engine"],
-                   "ground_reference": reference, "reference_hash": digest(reference)}
-        from engine.realism import baselines, config as realism_config, integration
-        if integration.live_for():
-            measured = baselines.load(format_name="T20")
-            profile = {"reference": deepcopy({key: value for key, value in measured.items() if key != "_smoothed"}),
-                       "competition": baselines.competition_key(measured),
-                       "tuning": deepcopy(realism_config.get_config()),
-                       "over_volatility": realism_config.over_volatility_enabled()}
-            context.update(realism_profile=profile, realism_profile_hash=digest(profile))
-    if inventory_snapshot:
-        context["inventory_snapshot"] = inventory_snapshot
-    if config["ai_managers"]["enabled"]:
-        if not flag("AI_PERSONALITIES"):
-            raise ValueError("AI manager publication requires the staging rollout flag.")
-        from secrets import token_hex
-        context["ai_manager_seed"] = token_hex(32)
-    template = config["schedule"].get("template")
-    previous_id = config["schedule"].get("previous_event_id")
-    if template == "mystery":
-        from secrets import token_hex
-        context["mystery_seed"] = token_hex(32)
-    if previous_id:
-        previous = db.get(StudioEvent, previous_id)
-        before = revision(db, previous, published=True) if previous and previous.published_number else None
-        if not before or previous.closes_at > opens or before.config.get("objective_scope") != "tournament":
-            raise ValueError("Link a published tournament that closes before the new event opens.")
-        if template == "dynasty" and set(frozen) != set(before.config["snapshot"]):
-            raise ValueError("Dynasty editions must retain the same published franchise keys.")
-        if template == "champions" and not before.config["competition"].get("honour_board"):
-            raise ValueError("A champions-only predecessor must have a canonical Honour Board.")
-        context["previous_edition"] = {"id": previous_id, "revision": previous.published_number, "name": previous.name}
-    prerequisite = config["chapter"]["prerequisite_slug"]
-    if prerequisite:
-        previous = db.scalar(select(StudioEvent).where(StudioEvent.slug == prerequisite,
-                                                       StudioEvent.published_number.is_not(None)))
-        if previous is None or previous.opens_at >= enrollment_closes(config):
-            raise ValueError("Choose a published chapter prerequisite that opens before enrollment closes.")
-        previous_config = revision(db, previous, published=True).config
-        if not rules.is_moment(previous_config) or config["chapter"]["min_stars"] > len(previous_config["objectives"]) + 1:
-            raise ValueError("The prerequisite must be a playable Moment with enough available stars.")
-        context["chapter_requirement"] = {"event_id": previous.id, "revision": previous.published_number,
-                                          "name": previous.name, "min_stars": config["chapter"]["min_stars"]}
-    if rules.is_moment(config):
-        from services.event_studio_cricket import build_moment
-        context["moment_state"] = build_moment(rules.fixture_rules(context, "challenge"))
-    return context, opens, closes, maximum
+        return {**context, "engine": reference["version"], "odi_settings": reference,
+                "reference_hash": reference["reference_sha256"]}
+    from engine import ground_config
+    reference = deepcopy(ground_config.get_config())
+    if reference:
+        reference["active_game_mode"] = "natural_game"
+    if not reference or any(not ground_config.get_scoring_matrix(pitch, config=reference) for pitch in pitches):
+        raise ValueError("The pitch has no ground reference to pin.")
+    context = {**context, "engine": rules.FORMATS["T20"]["engine"],
+               "ground_reference": reference, "reference_hash": digest(reference)}
+    from engine.realism import baselines, config as realism_config, integration
+    if integration.live_for():
+        measured = baselines.load(format_name="T20")
+        profile = {"reference": deepcopy({key: value for key, value in measured.items() if key != "_smoothed"}),
+                   "competition": baselines.competition_key(measured),
+                   "tuning": deepcopy(realism_config.get_config()),
+                   "over_volatility": realism_config.over_volatility_enabled()}
+        context.update(realism_profile=profile, realism_profile_hash=digest(profile))
+    return context
+
+
+def publish_problems(db, config, now):
+    """Everything that stops this draft from being published, each with the step to open."""
+    problems = []
+    guard = _guards(problems)
+    with guard("publish"):
+        check_publication_rollout(config)
+    frozen, opens, closes, maximum = validate_publish(db, config, now, problems=problems)
+    if not problems:
+        with guard("timing"):
+            rotation_editions(frozen, opens, closes, maximum)
+    unique = {(row["step"], row["message"]): row for row in problems}
+    return list(unique.values())
 
 
 def check_publication_rollout(config):

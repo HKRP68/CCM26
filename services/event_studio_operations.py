@@ -36,6 +36,12 @@ STEPS = {
     "publish": (),
 }
 
+STEP_TITLES = {
+    "event": "Event & league", "timing": "Dates", "schedule": "Schedule", "participation": "Participation",
+    "match": "Match rules", "objectives": "Objectives", "rewards": "Rewards", "features": "Features",
+    "advanced": "Advanced", "publish": "Review",
+}
+
 STATUS_LABELS = {
     "draft": "Draft", "scheduled": "Scheduled", "registration": "Registration Open",
     "live": "Running", "paused": "Paused", "closing": "Completed", "completed": "Completed",
@@ -80,6 +86,38 @@ def _merge_fields(base, incoming, paths):
         elif key in incoming:
             merged[key] = incoming[key]
     return merged
+
+
+def step_problems(raw):
+    """Which steps hold fields that can not be saved, every step tried on its own.
+
+    A step can depend on a later one (awards need the Honour Board from Features), so
+    the ones that fail are tried again until no more of them fit.
+    """
+    good, problems = studio.defaults(), {}
+    groups = [(step, paths) for step, paths in STEPS.items() if paths]
+    known = {path.partition(".")[0] for _, paths in groups for path in paths}
+    groups += [("schedule", ("fixtures",)), ("advanced", tuple(sorted(set(good) - known - {"fixtures"})))]
+    while groups:
+        waiting, problems = [], {}
+        for step, paths in groups:
+            try:
+                good = studio.normalize(_merge_fields(good, raw, paths))
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+                waiting.append((step, paths))
+                problems.setdefault(step, str(exc) if isinstance(exc, ValueError)
+                                    else "Complete the required fields in this step.")
+        if len(waiting) == len(groups):
+            break
+        groups = waiting
+    found = [{"step": step, "message": message} for step, message in problems.items()] if groups else []
+    if not found:
+        try:
+            studio.normalize(raw)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            found.append({"step": "advanced", "message": str(exc) if isinstance(exc, ValueError)
+                          else "Complete the required fields in this step."})
+    return found
 
 
 def save_step(db, event, expected, incoming, step, actor, invalid=None):

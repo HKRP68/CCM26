@@ -65,6 +65,11 @@
 .studio-panel h3 + p, .studio-panel h4 + p {margin-top: .2rem}
 .studio-panel h3:not(:first-child), .studio-panel h4 {margin-top: 1.6rem}
 .studio-panel fieldset {margin-block: 1rem; padding: .8rem; border: 1px solid var(--border); border-radius: 8px}
+.studio-checklist {margin-block: 1rem; padding: .8rem 1rem; border: 1px solid var(--studio-control-border); border-radius: 8px}
+.studio-checklist h4 {margin-top: 0}
+.studio-checklist ol {margin: .5rem 0; padding-inline-start: 1.3rem}
+.studio-checklist li {margin-block: .45rem}
+.studio-checklist li > button {margin-inline-start: .5rem}
 .studio-count {color: var(--studio-ok); font-weight: 700}
 /* The fixture editor packs eleven columns of controls, so each needs a width of its
    own; the table scrolls sideways inside its region rather than crushing them. */
@@ -342,10 +347,7 @@
       <div data-studio-fields hidden>
         <nav class="studio-steps" aria-label="Event creation steps">
           <ol>
-            {% for key, title in (('event', 'Event & league'), ('timing', 'Dates'), ('schedule', 'Schedule'),
-                                  ('participation', 'Participation'), ('match', 'Match rules'),
-                                  ('objectives', 'Objectives'), ('rewards', 'Rewards'),
-                                  ('features', 'Features'), ('advanced', 'Advanced'), ('publish', 'Review')) %}
+            {% for key, title in steps %}
             <li><button type="button" data-step-to="{{ key }}">{{ title }}</button></li>
             {% endfor %}
           </ol>
@@ -940,6 +942,22 @@
         </section>
         <section class="studio-panel" data-step="publish" hidden>
           <h3>Review and publish</h3>
+          {% if checklist is not none %}
+          <section class="studio-checklist" aria-labelledby="studio-checklist" data-studio-checklist>
+            {% if checklist %}
+            <h4 id="studio-checklist">{{ checklist|length }} thing{{ '' if checklist|length == 1 else 's' }} to fix before publishing</h4>
+            <ol>
+              {% for item in checklist %}
+              <li><span><strong>{{ item.title }}</strong> · {{ item.message }}</span>
+                {% if item.step != 'publish' %}<button type="button" class="btn btn-ghost btn-sm" data-step-to="{{ item.step }}" aria-label="Fix on {{ item.title }}">Fix</button>{% endif %}</li>
+              {% endfor %}
+            </ol>
+            {% else %}
+            <h4 id="studio-checklist" class="studio-count">Ready to publish</h4>
+            {% endif %}
+            <p class="studio-hint">{{ 'Checked on the last saved draft. Save your changes to check again.' if checklist_saved else 'Checked on the draft below.' }}</p>
+          </section>
+          {% endif %}
           {% if rollout_missing %}
           <p role="status">Enable the following deployment settings to publish this event · {{ rollout_missing | join(', ') }}</p>
           {% endif %}
@@ -971,7 +989,7 @@
           </div>
           <p class="studio-hint">Validate checks team and squad eligibility, schedule conflicts,
             playoff dependencies, objective achievability, the maximum stars reachable and the
-            reward budget, and reports each problem with the field to fix. Publish acts on the last
+            reward budget, and lists every problem with the step that fixes it. Publish acts on the last
             <em>saved</em> revision, so save the draft first.</p>
           {{ step_nav(back='advanced') }}
         </section>
