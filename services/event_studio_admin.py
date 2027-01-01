@@ -17,7 +17,7 @@ from models_events import (
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
 from services import event_studio_operations as operations
-from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_seats as seats
+from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_rerun as rerun, event_studio_seats as seats
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -207,6 +207,8 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                            launch=announce.view(db, event, current) if event else None, launch_when=announce.WHEN,
                            launch_open=bool(event and event.status in announce.POSTABLE),
                            now=datetime.utcnow(),
+                           again=(rerun.suggestion(event, current, datetime.utcnow())
+                                  if event and event.published_number else None),
                            seat_limit=seats.limit(current),
                            seats_taken=seats.taken(db, event) if event and event.published_number else 0,
                            pitches=[pitch for pitch in studio.PITCHES if pitch not in studio.LEGACY_PITCHES],
@@ -514,6 +516,12 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                         "featured": request.form.get("featured") == "yes",
                     }, request.form.get("name"), _actor(), datetime.utcnow())
                     preview = None
+                elif action == "run_again":
+                    edition = rerun.run_again(db, event, request.form.get("edition_name"), request.form.get("start"),
+                                              _actor(), datetime.utcnow())
+                    db.commit()
+                    flash("New draft created with every date moved. Check the list, then publish.", "info")
+                    return redirect(url_for("admin_event_studio_detail", event_id=edition.id, step="publish"))
                 elif action in ("announce_now", "announce_open", "announce_cancel"):
                     if action == "announce_cancel":
                         announce.cancel(db, event, _actor(), datetime.utcnow())

@@ -1053,6 +1053,17 @@
         </form>
       </details>
     </section>
+    <section class="studio-panel" id="run-again"><h3>Run it again</h3>
+      <p class="studio-hint">Makes a new draft of this event. Every match moves with the start date and keeps its time of day. Players, results and rewards stay here.</p>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="studio-grid">
+          <label>Name <input name="edition_name" maxlength="120" required value="{{ again.name }}"></label>
+          <label>New start ({{ again.timezone }}) <input type="datetime-local" name="start" required value="{{ again.start }}"></label>
+        </div>
+        <div class="studio-toolbar"><button class="btn btn-primary" name="action" value="run_again">Create New Draft</button></div>
+      </form>
+    </section>
     {% if launch and (launch_open or launch.status) %}
     <section class="studio-panel" id="launch-announcement"><h3>Launch announcement</h3>
       <p role="status">{% if launch.status == 'sent' %}Posted in the Official GC on {{ launch.sent_at.strftime('%d %b %Y, %H:%M') }} UTC.

@@ -7,8 +7,8 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 2. Checklist of every problem before publishing: DONE
 3. Launch announcement: DONE
 4. Reminders (claims expire soon, on by default): DONE
-5. Run it again with new dates: next
-6. Better events list: pending
+5. Run it again with new dates: DONE
+6. Better events list: next
 7. Buttons on each match: pending
 8. Less code-like text: blackout dates, venue countries and reminder hours DONE; published fixtures pending
 9. Event report: pending
@@ -23,6 +23,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 - Launch post: new table `studio_announcements` (made by `create_all`), one row per event, `services/event_studio_announce.py`. The website only queues; the worker sends it to the Official GC. An unconfirmed delivery is never repeated by itself. It is offered, never on by default.
 - Reward reminder: new table `studio_claim_notices`, `services/event_studio_claim_notices.py`, one private message per player and event, `notifications.claim_hours` (24, 0 is off). `notifications.enabled` is on for a draft made with New Event or Quick Tour; `defaults()` stays off, so old drafts and imports keep their choice.
 - Short lists in the editor use `data-value-type` `numbers`, `dates` or `names` (commas), with an optional picker `data-list-add="<path>"`.
+- Run it again: `services/event_studio_rerun.py`. Dates move on the event's own clock, so a match keeps its time of day over a daylight saving change. `competition_operations._config` (weekly rotation) still moves by UTC and was left alone.
 - Tournament awards were never part of the budget check. Review now says what they can add; the check itself is unchanged, so old drafts still publish.
 
 **Modified files**
@@ -32,7 +33,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 
 **Known bugs, not ours** (the same four fail in a clean worktree of `7adbd33`): `test_event_studio_entry::test_a_membership_requirement_admits_only_that_tier_and_above`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_event_studio::test_tied_odi_and_t20_use_competition_points`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 
-**Next step**: Run it again. An action on a published event that asks for a new name and start and makes a draft with every fixture moved by the same amount. `competition_operations._config(config, opens)` already shifts dates.
+**Next step**: events list (dates, players, stuck matches, rewards claimed) in `_screen` of `services/event_studio_admin.py` and the table in `templates/admin_event_studio.html`, with grouped queries and not one query per event.
 
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 
