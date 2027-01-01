@@ -1,3 +1,23 @@
+## 1 Jan 2027 (2): /change with every player, as rich text
+
+After #738 the user said that all players should be there in text to make changes, as in the rich texts. So the limit to the five
+Impact options is gone: any fit player of the squad can come in.
+
+**Completed** (all in `handlers/named_teams.py`)
+- Under the Playing XI picture comes one rich message, "Change your XI": both teams folded, each with three tables (eleven 1 to 11, Impact options 12 to 16, rest of the squad from 17) with role and rating. `/change` alone answers with the captain's own list, open. Both have words for when rich messages don't work.
+- A change is two players in each other's place, in any order of the numbers; that also changes who is an Impact option. Two of the rest are refused.
+- `_list_out` keeps the list in its one message (`draft["xi_list"]`); `rest_ids` on the selection keeps the numbers steady.
+
+**Modified files**: `handlers/named_teams.py`, `handlers/challenge.py` (line on Match Ready), `static/statshub/sheet.js`, both docs of the entry below, `tests/test_team_sheet.py` (3 new).
+
+**Known bugs**: none new; the old ones are in the entry below.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_team_sheet` 52; 44 related files in all with only the five old failures of the entry below (`test_cipl_death_benchmark` 1, `test_impact_player` 1, `test_challenge_league_commands` 1, `test_concussion_substitute` 2). Not tried with a live bot.
+
+**Pending**: a pull request, when the user asks for one; then the owner deploys the main bot.
+
+**Next step**: ask the user whether to open and merge the pull request.
+
 ## 1 Jan 2027: /change in tournament matches, and the picture follows
 
 The user asked that the Playing XI can be edited with `/change` and that the Playing XI picture goes with it. Until now `/change` was

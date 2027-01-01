@@ -223,13 +223,16 @@ def test_the_editors_board(world):
 class Chat:
     """A chat that keeps what the bot sends."""
     def __init__(self):
-        self.photos, self.words, self.edits = [], [], []
+        self.photos, self.words, self.edits, self.lists = [], [], [], []
 
     async def send_photo(self, chat_id, photo, caption=None, **more):
         self.photos.append((photo.read(), caption))
         return SimpleNamespace(message_id=5)
 
     async def send_message(self, chat, words, **more):
+        if "Change your XI" in words:                                       # the list of everybody
+            self.lists.append((None, words))
+            return SimpleNamespace(message_id=7)
         self.words.append(words)
         return SimpleNamespace(message_id=6)
 
@@ -237,7 +240,7 @@ class Chat:
         self.edits.append((message_id, media.caption))
 
     async def edit_message_text(self, words, chat_id=None, message_id=None, **more):
-        self.edits.append((message_id, words))
+        (self.lists if message_id == 7 else self.edits).append((message_id, words))
 
 
 @pytest.fixture
@@ -289,6 +292,9 @@ def test_after_the_toss_nobody_picks_the_teams_are_posted_and_the_host_can_start
     assert alpha.startswith("<b>Alpha</b>\n1. Keeper\n") and "11. " in alpha and "Impact options: 12. Bat 5, 13. Bat 6" in alpha and bravo.startswith("<b>Bravo</b>\n1. ")
     assert caption.count("</blockquote>") == 2 and N._shown(caption) <= 1024
     toss, ready = match.said
+    (_new, listed), = match.bot.lists                                       # everybody with a number, both teams
+    assert "1. Keeper (Wicket Keeper · 88)" in listed and "12. Bat 5 (" in listed and "17. Bat 7 (" in listed and "19. Bowl 7 (" in listed and "B Bat 1" in listed
+    assert all(name in listed for name, *_rest in SQUAD) and not match.bot.words
     assert "Alpha: team saved" in toss[0] and "Bravo: no team saved" in toss[0] and "pick your" not in toss[0]
     assert toss[1].inline_keyboard[-1][0].url == "https://t.me/HQBot?start=teamsheet"
     assert "MATCH READY" in ready[0] and ready[1].inline_keyboard[0][0].callback_data == "cl_start_1"
@@ -376,7 +382,7 @@ def test_change_works_until_the_match_starts_and_the_picture_follows(match, monk
     assert "/change" in match.said[-1][0]                                   # said on the Match Ready card
     host = match.draft["xi_selections"]["host"]
     listed = change(match, "")
-    assert "2. Bat 1\n" in listed and "12. Bat 5\n" in listed and "16. Second Keeper" in listed and not match.bot.edits
+    assert "2. Bat 1 ✈️ (Batsman · 89)\n" in listed and "12. Bat 5 (" in listed and "16. Second Keeper (" in listed and "19. Bowl 7 (" in listed and "Bravo" not in listed and not match.bot.edits
     said = change(match, "2 13")
     now = ["Keeper", "Bat 6", *ELEVEN[2:]]
     assert "Bat 6 in, Bat 1 out" in said and host["player_ids"] == match.ids(now) == kept[-1]
@@ -384,6 +390,8 @@ def test_change_works_until_the_match_starts_and_the_picture_follows(match, monk
     (where, caption), = match.bot.edits
     assert where == 5 and len(match.bot.photos) == 1                        # the same message, no second picture
     assert "2. Bat 6\n" in caption and "13. Bat 1" in caption and "Alpha</b> changed after the toss: Bat 6 for Bat 1" in caption
+    where, listed = match.bot.lists[-1]
+    assert where == 7 and len([w for w, _t in match.bot.lists if w is None]) == 1 and "2. Bat 6 (" in listed and "13. Bat 1 ✈️ (" in listed    # the list too, in its place
     change(match, "1 3")
     assert host["player_ids"][:3] == match.ids(["Bat 2", "Bat 6", "Keeper"]) and "new batting order" in match.bot.edits[-1][1]
     # Back as it was: nothing is left to say.
@@ -402,11 +410,45 @@ def test_a_change_that_breaks_a_rule_changes_nothing(match):
     match.save()
     match.play()
     host = match.draft["xi_selections"]["host"]
-    for text, words in (("2 17", "from 1 to 16"), ("12 2", "from 1 to 11"), ("3 3", "another one"), ("0 5", "from 1 to 11"), ("2", "/change 2 12"), ("2 -13", "/change 2 12"), ("2 13 4", "/change 2 12"), ("1 12", "Nothing was changed")):
+    for text, words in (("2 20", "from 1 to 19"), ("17 19", "Neither of them"), ("3 3", "two different"), ("0 5", "from 1 to 19"), ("2", "/change 2 12"), ("2 -13", "/change 2 12"), ("2 13 4", "/change 2 12"), ("1 12", "Nothing was changed")):
         assert words in change(match, text), text
         assert host["player_ids"] == match.ids(ELEVEN) and host["impact_ids"] == match.ids(FIVE)
     match.draft["match_started"] = True
     assert "has started" in change(match, "2 13") and host["player_ids"] == match.ids(ELEVEN) and not match.bot.edits
+
+
+def test_anyone_of_the_squad_can_come_in(match):
+    match.save()
+    match.play()
+    host = match.draft["xi_selections"]["host"]
+    assert "Bat 7 in, Bat 1 out" in change(match, "17 2")                   # in any order
+    assert host["player_ids"][1] == match.men["Bat 7"].id and host["rest_ids"] == match.ids(["Bat 1", "Bowl 2", "Bowl 7"]) and host["impact_ids"] == match.ids(FIVE)
+    assert [p["name"] for p in host["spare"]] == ["Bat 1", "Bowl 2", "Bowl 7"]
+    assert "Bowl 2 is an Impact option now, Bat 5 is not" in change(match, "12 18")
+    assert host["impact_ids"] == match.ids(["Bowl 2", *FIVE[1:]]) and "Bat 7 for Bat 1, new Impact option Bowl 2" in match.bot.edits[-1][1]
+    change(match, "12 18", "2 17")
+    assert host["player_ids"] == match.ids(ELEVEN) and host["impact_ids"] == match.ids(FIVE) and "changed after" not in match.bot.edits[-1][1]
+
+
+def test_the_list_as_rich_blocks(match):
+    from services.rich_message import normalize_blocks
+    from services.rich_message_html import render
+    match.save()
+    match.play()
+    blocks, _words = N._in_session(N._again, match.draft)[3]
+    folded = [b for b in blocks if b["type"] == "details"]
+    assert len(folded) == 2 and [len(b["blocks"]) for b in folded] == [3, 3]    # the eleven, the options, the rest
+    shown = render(normalize_blocks(blocks))
+    assert all(name in shown for name, *_rest in SQUAD) and "/change 2 12" in shown
+    _none, _said, (mine, _words) = N._in_session(N._changed, match.draft, "host", None)
+    assert [b["type"] for b in mine].count("table") == 3 and not any(b["type"] == "details" for b in mine)
+
+
+def test_an_injured_player_is_not_on_the_list(match):
+    match.save()
+    match.hurt("Bowl 7")
+    match.play()
+    assert "Bowl 7" not in change(match, "") and "18. Bowl 2" in match.said[-1][0]
 
 
 def test_start_pressed_while_a_change_is_worked_out(match, monkeypatch):

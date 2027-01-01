@@ -1818,7 +1818,7 @@ def _game_mode_label(draft):
 
 
 #: Under Match Ready when both teams were saved before the toss (handlers/named_teams.py).
-XI_STILL_OPEN = "Until then both captains can still change their XI: send /change to see how."
+XI_STILL_OPEN = "Until then both captains can still change their XI with the numbers in the list above, like /change 2 13."
 
 
 def _challenge_match_ready_text(draft):
