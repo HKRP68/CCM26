@@ -268,9 +268,11 @@ const EventHub = (() => {
         root.append(element('p', `Already participating in ${current.event} · ${current.team} · ${current.mode}`));
         root.append(liveAction('Continue Current Event', () => load(current.event_id)));
       }
+      if (event.join_reason) root.append(element('p', event.join_reason, 'ev-meta'));
       if (!event.can_join) return;
       const form = element('section', null, 'ev-panel');
       form.append(element('h3', 'Join event'));
+      if (event.places) form.append(element('p', `${event.places.left} of ${event.places.limit} places left`, 'ev-meta'));
       const modes = select(event.modes.map(mode => ({value: mode, text: label(mode)})), 'Participation');
       const teams = select(event.teams.map(team => ({value: team.key, text: team.name})), 'Team');
       const cutoff = element('p', 'Enroll by ', 'ev-meta');
@@ -991,6 +993,7 @@ const EventHub = (() => {
           for (const player of team.squad) card.append(element('p', `${player.name} · ${player.category} · ${player.rating}`));
         }
       } else if (event.registration_open) {
+        if (event.places) intro.append(element('p', `${event.places.left} of ${event.places.limit} places left`, 'ev-meta'));
         for (const mode of event.modes) {
           const choices = detailsCard(mode === 'solo' ? 'Join Solo' : 'Join Multi', root);
           let visibility;
@@ -1026,7 +1029,7 @@ const EventHub = (() => {
             }));
           }
         }
-      } else intro.append(element('p', 'Enrollment is closed.'));
+      } else intro.append(element('p', event.join_reason || 'Enrollment is closed.'));
       lobbyEntry(root);
       const objectives = detailsCard(`Tournament objectives · ${event.maximum} stars`, root);
       for (const obj of event.objectives) objectives.append(element('p', `${obj.title} ${obj.comparator || '≥'} ${obj.target} · ${obj.stars} ★`));

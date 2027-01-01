@@ -439,6 +439,25 @@ def test_single_human_lobby_expiry_and_budget(sessions, monkeypatch):
         assert competitions.dashboard(db, _users(db)[0], event_id, NOW)["fixtures"]
 
 
+def test_a_full_tournament_says_so_and_unlimited_never_fills(sessions):
+    from services import event_studio_seats as seats
+
+    with sessions() as db:
+        event = _new(db, teams=3, max_users=1)
+        first, second = _users(db)
+        assert competitions.dashboard(db, second, event.id, NOW)["places"] == {"limit": 1, "left": 1, "full": False}
+        competitions.create(db, first, event.id, "solo", "team-0", NOW)
+        db.commit()
+        view = competitions.dashboard(db, second, event.id, NOW)
+        assert not view["registration_open"] and "taken" in view["join_reason"]
+        with pytest.raises(ValueError, match="capacity"):
+            competitions.create(db, second, event.id, "solo", "team-0", NOW)
+        db.rollback()
+        seats.change(db, event, event.draft_number, 1, True, "operator", "Open to all", NOW, confirmed=True)
+        competitions.create(db, second, event.id, "solo", "team-0", NOW)
+        assert competitions.dashboard(db, second, event.id, NOW)["places"] is None
+
+
 def test_multi_is_gated_and_solo_preserves_one_entry(sessions, monkeypatch):
     monkeypatch.delenv("EVENT_STUDIO_MULTIPLAYER", raising=False)
     with sessions() as db:

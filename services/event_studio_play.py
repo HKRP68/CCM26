@@ -19,6 +19,7 @@ from services import event_studio_entry as entry_rules
 from services import event_studio_missions as missions
 from services import event_studio_notices as notices
 from services import event_studio_progress as progress, event_studio_rules as rules, event_studio_schedule as schedule
+from services import event_studio_seats as seats
 from services.activity_service import log_activity
 from services.economy_transactions import lock_user_for_update
 from services.subscription_service import get_tier
@@ -65,11 +66,13 @@ def list_events(db, user, now):
         from services.event_studio_operations import public_config
         config = public_config(db, event, studio.revision(db, event, published=True).config)
         if event.id in joined or studio.allowed(config["kind"], config["format"]):
-            output.append(event_summary(event, config, event.id in joined, now))
+            output.append(event_summary(event, config, event.id in joined, now, places=seats.view(db, event, config)))
     return sorted(output, key=lambda event: not event["featured"])
 
 
-def event_summary(event, config, joined, now):
+def event_summary(event, config, joined, now, *, places=None):
+    """``places`` comes from :func:`event_studio_seats.view`; a full event takes no one new."""
+    full = bool(places and places["full"] and not joined)
     return {"id": event.id, "slug": event.slug, "name": event.name, "kind": config["kind"],
             "competition": config.get("objective_scope") == "tournament",
             "format": config["format"], "description": config["description"], "featured": config["featured"],
@@ -77,7 +80,9 @@ def event_summary(event, config, joined, now):
             "opens_at": schedule.utc_text(event.opens_at), "closes_at": schedule.utc_text(event.closes_at),
             "availability": (event.status if event.status in ("paused", "cancelled") else "upcoming" if now < event.opens_at
                              else "closed" if now >= event.closes_at else "live"), "joined": joined,
-            "can_join": (event.status in studio.OPEN_STATUSES and event.opens_at <= now < _cutoff(event, config)
+            "places": places, "join_reason": seats.full_message(places) if full else None,
+            "can_join": (not full and event.status in studio.OPEN_STATUSES
+                         and event.opens_at <= now < _cutoff(event, config)
                          and studio.allowed(config["kind"], config["format"])), "timezone": config["timezone"],
             # What it costs to enter and who may, so a browser can say so before
             # anyone taps Join rather than refusing them afterwards.
@@ -146,8 +151,8 @@ def join(db, user, event_id, team_key, mode, now):
         raise ValueError("Choose a participating team and track.")
     if (config["kind"] != "live" or _ladder(config)) and team_key != _team_keys(config)[0]:
         raise ValueError("This challenge has a fixed playable side.")
-    # There is no enrollment cap: anyone may join while the event is open. ``max_users``
-    # is only the figure the reward budget is planned against (event_studio_rules).
+    # The event row is locked above, so two entries can not share the last place.
+    seats.check(db, event, config)
     roster = []
     if mode == "own_roster":
         owned = db.scalars(select(UserRoster).options(joinedload(UserRoster.player))
@@ -1144,7 +1149,7 @@ def reward_view(reward, now):
 def detail(db, user, event_id, now):
     event, config = _published(db, event_id)
     entry = _enrollment(db, event.id, user.id)
-    summary = event_summary(event, config, entry is not None, now)
+    summary = event_summary(event, config, entry is not None, now, places=seats.view(db, event, config))
     if entry is None and (event.status in ("cancelled", "archived") or not studio.allowed(config["kind"], config["format"])):
         raise ValueError("Event is unavailable.")
     if entry is None:

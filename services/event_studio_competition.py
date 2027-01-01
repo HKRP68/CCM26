@@ -25,7 +25,7 @@ from services import cipl_picks as picks, event_studio as studio, event_studio_c
 from services import event_studio_group as group, event_studio_insights as insights, event_studio_manager as manager
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
 from services import event_studio_awards as awards, event_studio_entry as paid_entry
-from services import event_studio_participation as participation
+from services import event_studio_participation as participation, event_studio_seats as event_seats
 from services import event_studio_commands as commands
 from services import event_studio_star_shop as star_shop, event_studio_stats as cricket_stats
 from services import event_studio_objectives as goals, event_studio_pass as event_pass, event_studio_play as legacy
@@ -68,7 +68,9 @@ def mode_reason(config, mode):
 
 
 def _human_capacity(config):
-    return min(config["max_users"], len(config["snapshot"]), config["competition"].get("max_humans") or len(config["snapshot"]))
+    teams = len(config["snapshot"])
+    limit = event_seats.limit(config)
+    return min(teams if limit is None else limit, teams, config["competition"].get("max_humans") or teams)
 
 
 def _audit(db, event_id, actor, action, now, **detail):
@@ -146,13 +148,9 @@ def _reserve(db, event, config, competition, user, team, now, *, consent=False):
     if prior:
         prior.team_key = team
         return prior
-    if competition.kind == "multi" and len(_entries(db, competition)) >= _human_capacity(config):
+    if competition.kind == "multi" and len(_entries(db, competition)) >= _human_capacity(event_seats.current(db, event, config)):
         raise ValueError("This lobby has reached its human manager capacity.")
-    cap = db.scalar(select(func.count(StudioParticipant.id)).where(
-        StudioParticipant.event_id == event.id, StudioParticipant.revision == event.published_number,
-        StudioParticipant.user_id.is_not(None)))
-    if cap >= config["max_users"]:
-        raise ValueError("This event has reached its participant capacity.")
+    event_seats.check(db, event, config)
     user = participation.check(db, user, event.id, now)
     # The last thing before the seat exists: a refused membership or an unaffordable
     # fee raises here, and switching franchises above never charges twice.
@@ -290,7 +288,7 @@ def _lobby_view(db, row, event, config, actor, user, now):
     username = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
     return {"id": row.id, "event_id": event.id, "name": event.name, "kind": row.kind, "status": row.status,
             "invite_url": f"https://t.me/{username}?start=eventlobby_{invite}" if invite and username else None,
-            "version": row.version, "invite": invite, "maximum": _human_capacity(config),
+            "version": row.version, "invite": invite, "maximum": _human_capacity(event_seats.current(db, event, config)),
             "entry_fee": paid_entry.fee(config), "entry_requirement": paid_entry.describe(config),
             "ai_fill": config["competition"].get("ai_fill", True),
             "features": {"ready": bool(policy), "visibility": policy.visibility if policy else None,
@@ -1510,6 +1508,8 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
     from services.event_studio_operations import public_config
     presentation = public_config(db, event, config)
     max_stars = goals.max_stars(config)
+    places = event_seats.view(db, event, config)
+    full = bool(places and places["full"] and not entrant)
     view = {"id": event.id, "name": event.name, "joined": bool(entrant), "format": config["format"],
             "command": f"/event_{event.command_id.lower()}" if event.command_id else None,
             "timezone": config["timezone"], "banner": presentation["banner_url"], "description": presentation["description"],
@@ -1517,7 +1517,8 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
             "enroll_until": schedule.utc_text(legacy._cutoff(event, config)), "fixture_count": len(config["fixtures"]),
             "difficulty": config.get("difficulty") or "hard", "maximum": max_stars,
             "entry_fee": paid_entry.fee(config), "entry_requirement": paid_entry.describe(config),
-            "registration_open": _registration_open(event, config, now),
+            "registration_open": _registration_open(event, config, now) and not full,
+            "places": places, "join_reason": event_seats.full_message(places) if full else None,
             "lobby_v2": config["competition"].get("lobby_v2", False),
             "template": config["schedule"].get("template") or None,
             "previous_edition": config.get("previous_edition"),

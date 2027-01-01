@@ -16,7 +16,7 @@ STEPS = {
               "min_overseas", "max_overseas", "home_country", "gender"),
     "timing": ("timezone", "opens_at", "closes_at", "claim_days", "notifications", "rotation"),
     "schedule": ("schedule",),
-    "participation": ("entry", "mode", "max_users", "competition.modes", "competition.registration_minutes",
+    "participation": ("entry", "mode", "max_users", "unlimited_players", "competition.modes", "competition.registration_minutes",
                       "competition.min_humans", "competition.max_humans", "competition.ai_fill",
                       "competition.early_start", "competition.auto_start_full", "competition.lobby_v2",
                       "competition.lobby_visibility"),
@@ -24,7 +24,7 @@ STEPS = {
               "competition.double_no_show_points"),
     "objectives": ("objective_scope", "objective_preset", "objectives_locked", "ladder_generator",
                    "objective_ladders", "tournament_objectives", "objectives", "event_missions", "mode", "generation.objectives"),
-    "rewards": ("budget", "max_users", "rewards", "reward_locks", "awards", "awards_exclusive",
+    "rewards": ("budget", "max_users", "unlimited_players", "rewards", "reward_locks", "awards", "awards_exclusive",
                 "competition.event_pass", "pass_inventory", "milestones", "competition.star_shop", "star_shop",
                 "community", "generation.rewards"),
     "features": tuple("competition." + key for key in (
@@ -246,7 +246,8 @@ def edit_presentation(db, event, expected, config, name, actor, now):
     saved = state(db, event, create=True)
     before = {field: public_config(db, event, published).get(field) for field in PRESENTATION}
     before["name"] = event.name
-    saved.presentation = edits
+    # The player limit lives beside these fields and has its own operation.
+    saved.presentation = {**(saved.presentation or {}), **edits}
     event.name = name.strip()
     # Advance the admin version without moving any player's pinned rules.
     previous = studio.revision(db, event).config
@@ -272,6 +273,11 @@ def revise_publication(db, event, expected, config, actor, now, *, confirmed, re
         frozen, opens, closes, _ = studio.validate_publish(db, config, now)
         studio._publish_revision(db, event, frozen, opens, closes, actor, now)
         event.delay_seconds = 0
+        saved = state(db, event)
+        if saved and saved.presentation:
+            # The new publication states its own limit.
+            saved.presentation = {key: value for key, value in saved.presentation.items()
+                                  if key not in ("max_users", "unlimited_players")}
     else:
         event.draft_number += 1
         studio._record(db, event, actor, "proposed_revision", config)

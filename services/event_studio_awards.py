@@ -89,6 +89,17 @@ def validate(config):
         raise ValueError("Tournament awards are decided by the Honour Board. Enable it first.")
 
 
+def liability(config):
+    """The most the awards can pay in wallet assets. A Solo room decides its own awards,
+    so every player could win them."""
+    from services.event_studio_rules import ASSETS, TIERS as TRACKS
+    total = {}
+    for asset in ASSETS:
+        peaks = [max((row.get(tier) or {}).get(asset, 0) for tier in TRACKS) for row in configured(config).values()]
+        total[asset] = config["max_users"] * ((max if config.get("awards_exclusive") else sum)(peaks) if peaks else 0)
+    return total
+
+
 def _names(config):
     return {key: team["name"] for key, team in config["snapshot"].items()}
 

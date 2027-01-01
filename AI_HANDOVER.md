@@ -1,3 +1,34 @@
+## 2027-01-01: Event Studio, ten improvements (IN PROGRESS)
+
+The owner asked what would make CMU Event Studio better, got a list of ten, and said: start with the player cap, the checklist and the launch announcement, then "fix all".
+
+**Status**
+1. Player cap: DONE
+2. Checklist of every problem before publishing: next
+3. Launch announcement: pending
+4. Reminders (claims expire soon, on by default): pending
+5. Run it again with new dates: pending
+6. Better events list: pending
+7. Buttons on each match: pending
+8. Less code-like text (blackout dates, venue countries, published fixtures): pending
+9. Event report: pending
+10. Player preview: pending
+
+**Decisions to keep**
+- The cap is strict for new events, with an "Unlimited players" box. A revision published before this has no `unlimited_players` key and keeps its old rule, so no running event closes when this is deployed.
+- The limit of a published event is kept in `studio_admin_state.presentation` (no new column), never in the pinned revision. `event_studio_seats.current()` applies it.
+- Unlimited players and packs or cards without a stock are refused together: their event-wide caps would not hold.
+- Tournament awards were never part of the budget check. Review now says what they can add; the check itself is unchanged, so old drafts still publish.
+
+**Modified files**
+- New `services/event_studio_seats.py` (limit, places left, check, change). `event_studio.py`, `_play.py`, `_competition.py`, `_operations.py`, `_awards.py` (`liability`), `_admin.py`, `competition_universe.py`, `handlers/event_competitions.py`, `static/js/events_hub.js`, `static/js/event_studio_admin.js`, `templates/admin_event_studio.html`, `docs/events-studio.md`, two test files.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto tests/<file>`, each file alone): `test_event_studio`, `test_event_competitions`, `_wizard`, `_awards`, `_star_shop`, `_entry`, `test_competition_universe`, `test_event_rich_ui`, `test_live_event_gameplay_registration` pass but for the old failures.
+
+**Known bugs, not ours** (the same four fail in a clean worktree of `7adbd33`): `test_event_studio_entry::test_a_membership_requirement_admits_only_that_tier_and_above`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_event_studio::test_tied_odi_and_t20_use_competition_points`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
+
+**Next step**: `validate_publish` in `services/event_studio.py` stops at the first problem. Let it collect them, each with its wizard step, and show the list on Review with a Fix link.
+
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 
 Pull request #735 is merged. The owner then asked: "Make world tour little hard. Increase Opponent Team / Players Rating".

@@ -24,6 +24,7 @@ from handlers import event_onboarding as onboarding
 from services import cipl_picks as picks, event_studio as studio, event_studio_competition as play
 from services import event_studio_broadcast as broadcast
 from services import event_studio_objectives as goals, event_studio_play as legacy, rich_message as rich
+from services import event_studio_seats as seats
 from services.command_catalog import EVENT_STATISTICS_HELP
 from services.economy_transactions import reserve_miniapp_action
 from services import event_rich as ER, event_studio_stats as statistics
@@ -88,15 +89,17 @@ def _browser(db, user, telegram_id, index, now, private, *, event_id=None):
     event, config = rows[idx]
     is_tournament = goals.tournament(config)
     member = play.membership(db, event, user.id) if is_tournament else legacy._enrollment(db, event.id, user.id)
-    summary = legacy.event_summary(event, config, member is not None, now)
+    summary = legacy.event_summary(event, config, member is not None, now, places=seats.view(db, event, config))
     modes = _modes(config, is_tournament)
     is_open = summary["can_join"] and bool(modes)
     remaining = max(0, int((event.closes_at - now).total_seconds()) // 60)
     days, hours = divmod(remaining // 60, 24)
     duration = f"{days}d {hours}h left" if days else f"{hours}h {remaining % 60}m left" if hours else f"{remaining}m left"
     blocks = [ER.title(event.name),
-              ER.label("Registration", "Joined" if member else "Open" if is_open else "Closed"),
+              ER.label("Registration", "Joined" if member else "Open" if is_open else "Full" if summary["join_reason"] else "Closed"),
               ER.grid(["Match format", "Teams", "Remaining"], [[config["format"], len(config["snapshot"]), duration]])]
+    if is_open and not member and summary["places"]:
+        blocks.append(ER.label("Places left", f'{summary["places"]["left"]:,} of {summary["places"]["limit"]:,}'))
     if event.command_id:
         blocks.append(rich.paragraph(rich.code(f"/event_{event.command_id.lower()}")))
     if now < event.opens_at:
@@ -176,12 +179,14 @@ def _quote(telegram_id, scope, number, revision, mode, choice):
 def _enroll_panel(db, user, event, config, now, mode=None, step="teams", index=0, *, private=True):
     telegram_id = user.telegram_id
     is_tournament = goals.tournament(config)
-    summary = legacy.event_summary(event, config, False, now)
+    summary = legacy.event_summary(event, config, False, now, places=seats.view(db, event, config))
     modes = _modes(config, is_tournament)
     close = _button("Close", "close", telegram_id)
     back_to_event = _button("Back", "browse_event", telegram_id, event.id)
     if not summary["can_join"] or not modes:
-        return ER.panel([ER.title(event.name), ER.label("Registration", "Closed")], [[back_to_event, close]])
+        full = summary["join_reason"]
+        return ER.panel([ER.title(event.name), ER.label("Registration", "Full" if full else "Closed"),
+                         *([rich.paragraph(full)] if full else [])], [[back_to_event, close]])
     if mode is None and len(modes) == 1:
         mode = modes[0]
     if mode is None:
@@ -616,7 +621,7 @@ def _open_enrollment(db, user, event_id, now, private, *, tutorial=True):
             return _legacy_link(event_id)
         if legacy._enrollment(db, event_id, user.id):
             return _legacy_joined(db, user, event_id, now, "home")
-    summary = legacy.event_summary(event, config, False, now)
+    summary = legacy.event_summary(event, config, False, now, places=seats.view(db, event, config))
     if (tutorial and summary["can_join"] and _modes(config, goals.tournament(config))
             and db.get(StudioTelegramTutorial, user.id) is None and not _has_played(db, user.id)):
         return _tutorial(user.telegram_id, event_id, 0)

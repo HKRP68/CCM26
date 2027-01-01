@@ -1573,11 +1573,97 @@ def test_a_standalone_challenge_draws_one_ground():
     assert rules.fixture_rules(config, "challenge")["venue"] == config["venue"]
 
 
-def test_anyone_may_enrol_past_the_budget_figure(sessions):
+def test_a_full_event_takes_no_one_new(sessions):
     with sessions() as db:
         config = _seed(db)
         config["max_users"] = 1
-        # max_users only scales the reward budget now, so regenerate against the new figure.
+        event = _publish(db, studio.generate(studio.normalize(config), "all"))
+        first, second = db.scalars(select(User).order_by(User.id)).all()[:2]
+        _join(db, event, first)
+        _join(db, event, first)  # Opening it again is not a second place.
+        with pytest.raises(ValueError, match="capacity"):
+            _join(db, event, second)
+        view = play.detail(db, second, event.id, NOW)
+        assert not view["can_join"] and view["places"] == {"limit": 1, "left": 0, "full": True}
+        assert "taken" in view["join_reason"]
+        assert play.detail(db, first, event.id, NOW)["join_reason"] is None
+
+
+def test_an_event_published_before_the_limit_keeps_its_open_entry(sessions):
+    """The old revision has no ``unlimited_players`` key, and nothing closes on deploy."""
+    from services import event_studio_seats as seats
+
+    with sessions() as db:
+        config = _seed(db)
+        config["max_users"] = 1
+        event = _publish(db, studio.generate(studio.normalize(config), "all"))
+        row = studio.revision(db, event, published=True)
+        row.config = {key: value for key, value in row.config.items() if key != "unlimited_players"}
+        db.commit()
+        for user in db.scalars(select(User).order_by(User.id)).all():
+            _join(db, event, user)
+        assert seats.limit({"max_users": 1, "objective_scope": "tournament"}) == 1
+
+
+def test_the_limit_of_a_published_event_can_move(sessions):
+    from services import event_studio_operations as operations, event_studio_seats as seats
+
+    with sessions() as db:
+        config = _seed(db)
+        config["max_users"] = 1
+        config = studio.generate(studio.normalize(config), "all")
+        # A budget that covers exactly one player.
+        config.update(budget=rules.liability(config), generation={})
+        event = _publish(db, config)
+        first, second = db.scalars(select(User).order_by(User.id)).all()[:2]
+        _join(db, event, first)
+
+        def move(places, unlimited=False, **extra):
+            seats.change(db, event, event.draft_number, places, unlimited, "operator", "More demand", NOW, **extra)
+            db.commit()
+
+        with pytest.raises(ValueError, match="could pay out up to"):
+            move(2)
+        move(2, confirmed=True)
+        _join(db, event, second)
+        with pytest.raises(ValueError, match="already joined"):
+            move(1, confirmed=True)
+        # Editing the banner or text leaves the limit alone.
+        operations.edit_presentation(db, event, event.draft_number, {
+            "description": "New", "banner_url": "", "featured": False}, "Summer Cup", "operator", NOW)
+        published = studio.revision(db, event, published=True).config
+        assert published["max_users"] == 1
+        assert seats.view(db, event, published) == {"limit": 2, "left": 0, "full": True}
+        with pytest.raises(ValueError, match="no maximum payout"):
+            move(2, unlimited=True)
+        move(2, unlimited=True, confirmed=True)
+        assert seats.view(db, event, published) is None
+        audit = db.scalars(select(StudioAudit).filter_by(action="player_limit").order_by(StudioAudit.id)).all()
+        assert [row.detail["after"]["limit"] for row in audit] == [2, None]
+
+
+def test_unlimited_players_refuse_uncapped_packs_and_cards():
+    from services import event_studio_seats as seats
+
+    config = studio.defaults()
+    config.update(unlimited_players=True)
+    config["competition"]["star_shop"] = True
+    config["star_shop"] = [{"kind": "pack", "stock": 0}]
+    with pytest.raises(ValueError, match="need a player limit"):
+        seats.validate(config)
+    config["star_shop"][0]["stock"] = 5
+    seats.validate(config)
+    config["milestones"] = [{"stars": 1, "free_items": [{"kind": "pack", "pack_id": 1}]}]
+    with pytest.raises(ValueError, match="need a player limit"):
+        seats.validate(config)
+    config["unlimited_players"] = False
+    seats.validate(config)
+
+
+def test_anyone_may_enrol_when_players_are_unlimited(sessions):
+    with sessions() as db:
+        config = _seed(db)
+        config.update(max_users=1, unlimited_players=True)
         event = _publish(db, studio.generate(studio.normalize(config), "all"))
         users = db.scalars(select(User).order_by(User.id)).all()
         assert len(users) >= 2

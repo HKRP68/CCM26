@@ -17,7 +17,7 @@ from models_events import (
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
 from services import event_studio_operations as operations
-from services import event_studio_deletion as deletion
+from services import event_studio_deletion as deletion, event_studio_seats as seats
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -166,6 +166,7 @@ def _screen(db, event=None, config=None, preview=None, error=None):
     else:
         edit_config = incomplete.get("config", clean_config) if not preview and not error else clean_config
     from services.event_studio_items import liability as inventory_liability
+    from services.event_studio_awards import liability as award_liability
     from services.event_studio_star_shop import liability as shop_liability
     from services.pitch_report import WEATHERS
     return render_template("admin_event_studio.html", events=events, event=event, config=current, removed=removed,
@@ -182,8 +183,10 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                            leagues=db.scalars(select(ChallengeLeague).order_by(ChallengeLeague.name).limit(200)).all(),
                            history=history, stale=studio.stale(current), preview=preview, error=error,
                            inventory_maximum=inventory_liability(current),
-                           shop_maximum=shop_liability(current),
+                           shop_maximum=shop_liability(current), award_maximum=award_liability(current),
                            activity=events_activity, audit=audit, maximum=liability(current),
+                           seat_limit=seats.limit(current),
+                           seats_taken=seats.taken(db, event) if event and event.published_number else 0,
                            pitches=[pitch for pitch in studio.PITCHES if pitch not in studio.LEGACY_PITCHES],
                            weathers=WEATHERS, stadium_countries=_stadium_countries(),
                            publish_enabled=studio.allowed(current["kind"], current["format"]),
@@ -456,6 +459,11 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                         "banner_url": request.form.get("banner_url", ""),
                         "featured": request.form.get("featured") == "yes",
                     }, request.form.get("name"), _actor(), datetime.utcnow())
+                    preview = None
+                elif action == "player_limit":
+                    seats.change(db, event, int(request.form["revision"]), int(request.form["max_users"]),
+                                 request.form.get("unlimited") == "yes", _actor(), request.form.get("reason", ""),
+                                 datetime.utcnow(), confirmed=request.form.get("confirm") == "yes")
                     preview = None
                 elif action in ("propose_revision", "apply_revision"):
                     operations.revise_publication(db, event, int(request.form["revision"]), _draft_form(),

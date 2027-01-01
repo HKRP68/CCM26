@@ -433,7 +433,7 @@
             <label>Timezone <input data-config-path="timezone" placeholder="Asia/Kolkata"></label>
             <label>Start date and time <input type="datetime-local" data-config-path="opens_at" data-value-type="datetime"></label>
             <label>End date and time <input type="datetime-local" data-config-path="closes_at" data-value-type="datetime"></label>
-            <label>Reward claim expiry (days after the event closes) <input type="number" min="1" max="90" data-config-path="claim_days"></label>
+            <label>Reward claim expiry (days after the event closes) <input type="number" min="1" max="60" data-config-path="claim_days"></label>
           </div>
           <p data-studio-window role="status"></p>
           <h4>Registration cutoff</h4>
@@ -642,7 +642,8 @@
 
           <h3>Participation rules</h3>
           <div class="studio-grid">
-            <label>Maximum participants <input type="number" min="1" max="5000" data-config-path="max_users"></label>
+            <label><span data-seat-label>Maximum participants</span> <input type="number" min="1" max="5000" data-config-path="max_users"></label>
+            <label class="inline"><input type="checkbox" data-config-path="unlimited_players"> Unlimited players</label>
             <label>Multiplayer registration minutes <input type="number" min="60" max="60" data-config-path="competition.registration_minutes"></label>
             <label>Minimum human managers <input type="number" min="1" max="16" data-config-path="competition.min_humans"></label>
             <label>Maximum human managers (0 = all franchises) <input type="number" min="0" max="16" data-config-path="competition.max_humans"></label>
@@ -656,6 +657,7 @@
               <option value="private">Private</option>
             </select></label>
           </div>
+          <p data-seat-note role="status" class="studio-hint"></p>
           {% if multi_reason %}<p class="studio-hint" role="status">Multiplayer · {{ multi_reason }}</p>{% endif %}
           <p class="studio-hint">Lobby capacity also depends on the published teams and event limit.
             Squad size and the overseas limit come from
@@ -790,9 +792,10 @@
             {% for asset in ('coins', 'gems', 'quest_points') %}
             <label>{{ asset|replace('_', ' ')|capitalize }} budget <input type="number" min="0" max="2000000000" data-config-path="budget.{{ asset }}"></label>
             {% endfor %}
-            <label><span data-event-budget-label>{{ "Total human capacity" if config.objective_scope == "tournament" else "Players covered by the budget" }}</span> <input type="number" min="1" max="5000" data-config-path="max_users"></label>
+            <label><span data-event-budget-label>Maximum participants</span> <input type="number" min="1" max="5000" data-config-path="max_users"></label>
           </div>
-          <p>Maximum liability is <strong>{{ maximum.coins }}</strong> coins,
+          <p>{% if seat_limit is none %}With unlimited players there is no maximum. For {{ config.max_users }} players the cost is{% else %}Maximum liability is{% endif %}
+            <strong>{{ maximum.coins }}</strong> coins,
             <strong>{{ maximum.gems }}</strong> gems and <strong>{{ maximum.quest_points }}</strong>
             Quest Points, plus {{ inventory_maximum.packs }} packs and {{ inventory_maximum.cards }}
             cards. Generation never proposes rewards beyond the budget above.</p>
@@ -943,6 +946,11 @@
           <div class="studio-scroll" role="region" aria-label="Event summary" tabindex="0">
             <table><tbody data-studio-summary></tbody></table>
           </div>
+          {% if award_maximum and award_maximum.values()|sum %}
+          <p>Tournament awards can add at most {{ award_maximum.coins }} coins,
+            {{ award_maximum.gems }} gems and {{ award_maximum.quest_points }} Quest Points on top of this,
+            if every player wins their own Solo tournament. They are not part of the reward budget.</p>
+          {% endif %}
           {% if shop_maximum and (shop_maximum.coins or shop_maximum.gems or shop_maximum.quest_points or shop_maximum.packs or shop_maximum.cards) %}
           <p>The Star Shop can hand out at most {{ shop_maximum.coins }} coins,
             {{ shop_maximum.gems }} gems, {{ shop_maximum.quest_points }} Quest Points,
@@ -950,7 +958,8 @@
             bounded by each reward's stock and by the stars the objectives can award. Its packs
             and cards already count against the event-wide caps below.</p>
           {% endif %}
-          <p>Maximum reward expenditure is <strong>{{ maximum.coins }}</strong> coins,
+          <p>{% if seat_limit is none %}<strong>No maximum</strong>: players are unlimited. For {{ config.max_users }} players the cost is{% else %}Maximum reward expenditure is{% endif %}
+            <strong>{{ maximum.coins }}</strong> coins,
             <strong>{{ maximum.gems }}</strong> gems, <strong>{{ maximum.quest_points }}</strong>
             Quest Points, {{ inventory_maximum.packs }} packs and {{ inventory_maximum.cards }}
             cards. Publishing freezes the saved revision's squads, schedule and rules.</p>
@@ -1032,6 +1041,22 @@
           {% if event.status in ('scheduled', 'live', 'closing') %}<button class="btn btn-ghost" name="action" value="retry">Retry failed jobs</button>{% endif %}
         </div>
       </form>
+      {% endif %}
+      {% if event.status in ('scheduled','live','paused') %}
+      <details id="player-limit"><summary>Change the player limit · {{ seats_taken }} joined, {{ 'no limit' if seat_limit is none else 'limit ' ~ seat_limit }}</summary>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="revision" value="{{ event.draft_number }}">
+          <div class="studio-grid">
+            <label>Maximum participants <input type="number" name="max_users" min="1" max="5000" value="{{ config.max_users }}" required></label>
+            <label>Reason <input name="reason" maxlength="500" required></label>
+          </div>
+          <label class="inline"><input type="checkbox" name="unlimited" value="yes"{% if seat_limit is none %} checked{% endif %}> Unlimited players</label>
+          <p>At {{ config.max_users }} players the event can pay {{ maximum.coins }} coins, {{ maximum.gems }} gems and {{ maximum.quest_points }} Quest Points. Joining closes by itself when the limit is reached.</p>
+          <label class="inline"><input type="checkbox" name="confirm" value="yes"> Allow it even if rewards can go over the event budget</label>
+          <div class="studio-toolbar"><button class="btn btn-ghost" name="action" value="player_limit">Save Player Limit</button></div>
+        </form>
+      </details>
       {% endif %}
       {% if event.status in ('scheduled','live','paused','closing') %}
       <details id="extend-event"><summary>Extend event deadlines</summary>
@@ -1213,5 +1238,5 @@
     </section>
   {% endif %}
 </div>
-<script src="{{ url_for('static', filename='js/event_studio_admin.js', v='5') }}"></script>
+<script src="{{ url_for('static', filename='js/event_studio_admin.js', v='6') }}"></script>
 {% endblock %}

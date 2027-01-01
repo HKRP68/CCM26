@@ -79,7 +79,7 @@ def defaults():
     return {
         "schema_version": 1, "kind": "live", "challenge_style": "full", "format": "T20", "timezone": "Asia/Kolkata",
         "description": "", "banner_url": "", "featured": False, "opens_at": "", "closes_at": "",
-        "max_users": 500, "mode": ["tournament_team"], "teams": [],
+        "max_users": 500, "unlimited_players": False, "mode": ["tournament_team"], "teams": [],
         "entry": {"coins": 0, "gems": 0, "membership": "", "refund_policy": "none"},
         "min_overseas": 0, "max_overseas": 11, "gender": None, "home_country": "",
         "pitch": "Hard", "venue": "", "weather": "", "difficulty": None, "impact_player": False, "claim_days": 7, "attempts": 3,
@@ -155,7 +155,7 @@ def normalize(raw):
         raise ValueError("Choose Easy, Normal, Hard or Hard++.")
     if config["banner_url"]:
         team_values({"logo_url": config["banner_url"]})
-    for key in ("featured", "objectives_locked", "impact_player"):
+    for key in ("featured", "objectives_locked", "impact_player", "unlimited_players"):
         if type(config[key]) is not bool:
             raise ValueError(f"{key} must be true or false.")
     for key in ("budget", "rewards", "generation", "fixture_overrides"):
@@ -844,7 +844,10 @@ def validate_publish(db, config, now):
             if config["schedule"]["preset"] == "survival":
                 raise ValueError("Multiplayer requires a shared schedule. Survival is Solo only.")
             settings = config["competition"]
-            capacity = min(config["max_users"], len(config["teams"]), settings["max_humans"] or len(config["teams"]))
+            from services.event_studio_seats import limit
+            seats = limit(config)
+            teams = len(config["teams"])
+            capacity = min(teams if seats is None else seats, teams, settings["max_humans"] or teams)
             if settings["min_humans"] > capacity:
                 raise ValueError("The minimum human count exceeds the team or event capacity.")
             if not settings["ai_fill"] and capacity < len(config["teams"]):
@@ -853,6 +856,8 @@ def validate_publish(db, config, now):
             if earliest - max(opens, now) <= timedelta(minutes=90):
                 raise ValueError("Allow 60 minutes of registration and at least 30 minutes to play the first fixture.")
     maximum = rules.validate_rewards(config)
+    from services import event_studio_seats
+    event_studio_seats.validate(config)
     from services import event_studio_items, event_studio_pass
     event_studio_pass.validate(config)
     event_studio_items.validate(config)

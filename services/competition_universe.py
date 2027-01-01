@@ -7,7 +7,7 @@ from sqlalchemy.orm import defer
 
 from models import Tournament, TournamentMatch, TournamentTeam
 from models_events import StudioCompetition, StudioEvent, StudioFixture, StudioParticipant, StudioRevision
-from services import competition_sources as sources
+from services import competition_sources as sources, event_studio_seats as seats
 
 
 PAGE_SIZE = 12
@@ -69,7 +69,7 @@ def _live_cards(db, user, now):
             StudioRevision.config["kind"].as_string() == "live").order_by(StudioEvent.opens_at, StudioEvent.id).limit(SCAN)
     for event, rev in db.execute(template_query):
         cfg = rev.config
-        summary = play.event_summary(event, cfg, False, now)
+        summary = play.event_summary(event, cfg, False, now, places=seats.view(db, event, cfg))
         if not studio.allowed("live", cfg["format"]):
             continue
         cards.append({"source": sources.LIVE, "instance": event.id, "type": "template", "event_id": event.id,

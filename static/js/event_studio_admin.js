@@ -1391,7 +1391,8 @@
         ? `${when(config.opens_at)} to ${when(config.closes_at)} (${config.timezone})` : 'Not set'],
       ['Schedule fits the window', report ? (report.late || report.early ? 'No' : 'Yes') : 'No fixtures'],
       ['Participation modes', enabled.length ? enabled.join(', ') : 'None enabled'],
-      ['Maximum participants', config.max_users],
+      ['Maximum participants', config.unlimited_players
+        ? `Unlimited (budget planned for ${config.max_users})` : config.max_users],
       ['Objectives', objectives.length ? `${objectives.length} objective(s)` : 'None'],
       ['Maximum stars', stars || 0],
       ['Event missions', (config.event_missions || []).length],
@@ -1738,9 +1739,17 @@
     for (const section of form.querySelectorAll('[data-tournament-objectives]')) section.hidden = !tournament;
     const legacy = form.querySelector('[data-legacy-objectives]');
     if (legacy) legacy.hidden = tournament;
-    const budgetLabel = form.querySelector('[data-event-budget-label]');
-    if (budgetLabel) {
-      budgetLabel.textContent = tournament ? 'Total human capacity' : 'Players covered by the budget';
+    const unlimited = config.unlimited_players === true;
+    for (const selector of ['[data-event-budget-label]', '[data-seat-label]']) {
+      const label = form.querySelector(selector);
+      if (label) label.textContent = unlimited ? 'Players the budget is planned for' : 'Maximum participants';
+    }
+    const seatNote = form.querySelector('[data-seat-note]');
+    if (seatNote) {
+      seatNote.textContent = unlimited
+        ? `Anyone can join while the event is open. If more than ${config.max_users} players join, rewards can cost more than the budget.`
+        : `Joining closes when ${config.max_users} players are in, so rewards never cost more than the maximum shown on Review.`;
+      seatNote.classList.toggle('studio-field-error', unlimited);
     }
     const autoObjectives = form.querySelector('[data-auto-objectives]');
     if (autoObjectives) {
