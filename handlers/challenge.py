@@ -1817,6 +1817,10 @@ def _game_mode_label(draft):
     return draft.get("game_mode") or "Classic Challenge"
 
 
+#: Under Match Ready when both teams were saved before the toss (handlers/named_teams.py).
+XI_STILL_OPEN = "Until then both captains can still change their XI: send /change to see how."
+
+
 def _challenge_match_ready_text(draft):
     host = draft.get("host") or {}
     target = draft.get("target") or {}
@@ -1842,6 +1846,7 @@ def _challenge_match_ready_text(draft):
         f"🔥 {_esc(host_code)} vs {_esc(target_code)} is ready to begin!\n"
         + ("🟢 Click on Start Match" if draft.get("either_can_start") else
            f"🟢 {_mention(host.get('tg_id'), _esc(host.get('name') or 'Host'))} Click on Start Match")
+        + (f"\n\n✏️ {XI_STILL_OPEN}" if draft.get("named_teams") else "")
     )
 
 
@@ -2255,6 +2260,7 @@ def _challenge_match_ready_blocks(draft):
                         caption="Ready to begin"),
             R.footer(["🟢 Tap ", R.bold("Start Match"), "."] if draft.get("either_can_start") else
                      ["🟢 ", R.mention(R.bold(host_label), host_tg), ", tap ", R.bold("Start Match"), "."]),
+            *([R.paragraph(f"✏️ {XI_STILL_OPEN}")] if draft.get("named_teams") else ()),
         ]
     except Exception:
         logger.exception("challenge match-ready blocks failed to build")
@@ -4855,8 +4861,9 @@ async def challenge_change_handler(update: Update, context: ContextTypes.DEFAULT
         await message.reply_text("❌ The match has started — you can't change your XI now.")
         return
     if draft.get("named_teams"):
-        await message.reply_text("📋 In this tournament teams are saved before the match in Stats HQ (/teamsheet). "
-                                 "They can't be changed here.")
+        from handlers import named_teams
+        args = context.args if getattr(context, "args", None) is not None else (message.text or "").split()[1:]
+        await named_teams.change(context, draft, side, args, message)
         return
 
     selection = _challenge_xi_selection(draft, side)

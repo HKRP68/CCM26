@@ -222,7 +222,9 @@ def test_the_note_of_a_message_holds_no_words(camp):
 
 # ── /ready and the Mini App ──────────────────────────────────────────
 
-def test_the_command_is_for_the_owner_in_private(camp):
+def test_the_command_is_for_the_owner_in_private(camp, monkeypatch):
+    board = R.board                                             # the evening before Day 1, whatever day it really is
+    monkeypatch.setattr(R, "board", lambda *args, **more: board(*args, **{"now": ist(-5), **more}))
     html, _keys = Asked(camp.owner, text="/ready").run(H.ready)
     assert "Alpha: Match Ready" in html and "0 of 3" in html and "/teamsheet" in html and "opens" in html
     camp.finish()
