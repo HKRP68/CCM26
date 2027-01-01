@@ -1,3 +1,24 @@
+## 1 Jan 2027: /change in tournament matches, and the picture follows
+
+The user asked that the Playing XI can be edited with `/change` and that the Playing XI picture goes with it. Until now `/change` was
+refused in a tournament with saved teams (the user's own earlier rule: no selection after the toss). Chosen middle way: until Start Match a
+captain can reorder the batting or swap with the five named Impact options, nobody else.
+
+**Completed**
+- `handlers/named_teams.py`: `change` (the command), `_changed` (rules, same check as a saved team), `_again` and `_refresh` (the picture drawn again and put in the same message; quick changes end with the last team; a deleted picture is sent again; words when it can't be drawn). The caption says what changed after the toss; Impact options have their numbers 12 to 16.
+- `handlers/challenge.py`: `/change` goes there for named teams; a line on the Match Ready card.
+- One-day matches have no options, so there any fit player can come in. Saved teams in Stats HQ are not touched. Warm-ups work the same way.
+
+**Modified files**: the two above, `static/statshub/sheet.js` (note), `docs/stats-bot.md`, `docs/Match-Types-Guide.md`, `tests/test_team_sheet.py` (6 new, one old test replaced), `tests/test_match_ready.py` (the real date had passed Day 1, so a word it waited for was rightly gone; the test has its own clock now).
+
+**Known bugs**: none new. Failures also in a clean copy of `origin/main`: `test_cipl_death_benchmark` 1 (checksum of `engine/pressure_engine.py`), `test_impact_player` 1. Old ones from earlier entries: `test_challenge_league_commands` 1, `test_concussion_substitute` 2.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_team_sheet` 49, `test_match_ready` 23, 43 files in all with only the failures above. Not tried with a live bot.
+
+**Pending**: a pull request, when the user asks for one; then the owner deploys the main bot (Stats HQ only has a new note).
+
+**Next step**: ask the user whether to open and merge the pull request.
+
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 
 Pull request #735 is merged. The owner then asked: "Make world tour little hard. Increase Opponent Team / Players Rating".

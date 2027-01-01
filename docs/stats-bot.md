@@ -201,6 +201,7 @@ Owners and co-owners set their team under **My club** or with `/teamsheet`, at a
 - A second eleven for matches where you bowl first, if you want one.
 - It stays saved for every match until you change it. Nobody else sees it before the toss, also not in a group.
 - After the toss nobody picks. The main bot posts both teams as one picture and the match goes on.
+- Until the host presses **Start Match**, each captain can still change their team in the match group: `/change 2 13` brings in number 13 for number 2, `/change 2 5` swaps two places in the batting order, and `/change` alone shows the numbers. Numbers 12 to 16 are the five Impact options; whoever goes out becomes an option. Nobody else can come in, except in one-day matches, which have no options. The Playing XI picture is drawn again in the same message, and the caption says what changed. It is for this match only: the saved team stays.
 - The Impact Player can only be one of the five options.
 - If someone is injured by then, an Impact option takes the place and a squad player becomes the new option. A team that saved nothing plays its last Playing XI, or its best one.
 - One-day tournaments have no Impact options.

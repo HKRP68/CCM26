@@ -223,7 +223,7 @@ def test_the_editors_board(world):
 class Chat:
     """A chat that keeps what the bot sends."""
     def __init__(self):
-        self.photos, self.words = [], []
+        self.photos, self.words, self.edits = [], [], []
 
     async def send_photo(self, chat_id, photo, caption=None, **more):
         self.photos.append((photo.read(), caption))
@@ -232,6 +232,12 @@ class Chat:
     async def send_message(self, chat, words, **more):
         self.words.append(words)
         return SimpleNamespace(message_id=6)
+
+    async def edit_message_media(self, media, chat_id=None, message_id=None, **more):
+        self.edits.append((message_id, media.caption))
+
+    async def edit_message_text(self, words, chat_id=None, message_id=None, **more):
+        self.edits.append((message_id, words))
 
 
 @pytest.fixture
@@ -280,7 +286,7 @@ def test_after_the_toss_nobody_picks_the_teams_are_posted_and_the_host_can_start
     picture, caption = match.bot.photos[0]
     assert picture[:2] == b"\xff\xd8" and "Bravo</b> saved no team that can play" in caption and "Alpha</b> saved" not in caption
     alpha, bravo = caption.split("<blockquote expandable>")[1:]             # both teams, folded until a tap
-    assert alpha.startswith("<b>Alpha</b>\n1. Keeper\n") and "11. " in alpha and "Impact options: Bat 5, Bat 6" in alpha and bravo.startswith("<b>Bravo</b>\n1. ")
+    assert alpha.startswith("<b>Alpha</b>\n1. Keeper\n") and "11. " in alpha and "Impact options: 12. Bat 5, 13. Bat 6" in alpha and bravo.startswith("<b>Bravo</b>\n1. ")
     assert caption.count("</blockquote>") == 2 and N._shown(caption) <= 1024
     toss, ready = match.said
     assert "Alpha: team saved" in toss[0] and "Bravo: no team saved" in toss[0] and "pick your" not in toss[0]
@@ -319,7 +325,7 @@ def test_when_the_picture_fails_the_teams_go_out_in_words(match, monkeypatch):
     match.save()
     monkeypatch.setattr(lineups, "draw", lambda view: 1 / 0)
     match.play()
-    assert not match.bot.photos and "1. Keeper" in match.bot.words[0] and "Impact options: Bat 5, Bat 6" in match.bot.words[0]
+    assert not match.bot.photos and "1. Keeper" in match.bot.words[0] and "Impact options: 12. Bat 5, 13. Bat 6" in match.bot.words[0]
     assert "MATCH READY" in match.said[-1][0]
 
 
@@ -345,15 +351,113 @@ def test_the_switch_on_the_website_brings_the_old_way_back(match):
     assert not match.bot.photos and not C._challenge_xi_ready(draft)
 
 
-def test_change_is_closed_once_the_teams_are_named(match):
+def change(match, *texts, person=None):
+    """Send /change, one after the other, and let the picture be drawn. Returns the last answer."""
+    match.context.bot_data[C._challenge_draft_chat_key(-5)] = 1
+
+    async def go():
+        for text in texts:
+            match.message.text, match.context.args = f"/change {text}", text.split()
+            update = SimpleNamespace(effective_message=match.message, effective_chat=SimpleNamespace(id=-5), effective_user=SimpleNamespace(id=person or match.owner))
+            await C.challenge_change_handler(update, match.context)
+        while N._waiting:
+            await asyncio.gather(*N._waiting)
+    asyncio.run(go())
+    return match.said[-1][0]
+
+
+def test_change_works_until_the_match_starts_and_the_picture_follows(match, monkeypatch):
+    kept = []
+    monkeypatch.setattr(C, "save_last_xi", lambda tg, team, ids: kept.append(list(ids)))
+    match.save()
+    match.draft["named_teams"] = True
+    assert "/teamsheet" in change(match, "2 13")                            # before the toss nobody is named yet
+    match.play()
+    assert "/change" in match.said[-1][0]                                   # said on the Match Ready card
+    host = match.draft["xi_selections"]["host"]
+    listed = change(match, "")
+    assert "2. Bat 1\n" in listed and "12. Bat 5\n" in listed and "16. Second Keeper" in listed and not match.bot.edits
+    said = change(match, "2 13")
+    now = ["Keeper", "Bat 6", *ELEVEN[2:]]
+    assert "Bat 6 in, Bat 1 out" in said and host["player_ids"] == match.ids(now) == kept[-1]
+    assert host["impact_ids"] == match.ids(["Bat 5", "Bat 1", *FIVE[2:]])   # the two changed places
+    (where, caption), = match.bot.edits
+    assert where == 5 and len(match.bot.photos) == 1                        # the same message, no second picture
+    assert "2. Bat 6\n" in caption and "13. Bat 1" in caption and "Alpha</b> changed after the toss: Bat 6 for Bat 1" in caption
+    change(match, "1 3")
+    assert host["player_ids"][:3] == match.ids(["Bat 2", "Bat 6", "Keeper"]) and "new batting order" in match.bot.edits[-1][1]
+    # Back as it was: nothing is left to say.
+    change(match, "1 3")
+    change(match, "2 13")
+    assert host["player_ids"] == match.ids(ELEVEN) and "changed after" not in match.bot.edits[-1][1]
+    # The other captain changes only the other team.
+    before = list(match.draft["xi_selections"]["target"]["player_ids"])
+    change(match, "1 2", person=match.rival)
+    assert match.draft["xi_selections"]["target"]["player_ids"] == [before[1], before[0], *before[2:]] and host["player_ids"] == match.ids(ELEVEN)
+    sheet = T.saved(match.db, match.team.id)[T.MAIN]
+    assert sheet["xi"] == match.ids(ELEVEN)                                 # for this match only
+
+
+def test_a_change_that_breaks_a_rule_changes_nothing(match):
     match.save()
     match.play()
-    match.context.bot_data[C._challenge_draft_chat_key(-5)] = 1
-    match.context.args = ["2", "13"]
-    match.message.text = "/change 2 13"
-    update = SimpleNamespace(effective_message=match.message, effective_chat=SimpleNamespace(id=-5), effective_user=SimpleNamespace(id=match.owner))
-    asyncio.run(C.challenge_change_handler(update, match.context))
-    assert "/teamsheet" in match.said[-1][0] and match.draft["xi_selections"]["host"]["player_ids"] == match.ids(ELEVEN)
+    host = match.draft["xi_selections"]["host"]
+    for text, words in (("2 17", "from 1 to 16"), ("12 2", "from 1 to 11"), ("3 3", "another one"), ("0 5", "from 1 to 11"), ("2", "/change 2 12"), ("2 -13", "/change 2 12"), ("2 13 4", "/change 2 12"), ("1 12", "Nothing was changed")):
+        assert words in change(match, text), text
+        assert host["player_ids"] == match.ids(ELEVEN) and host["impact_ids"] == match.ids(FIVE)
+    match.draft["match_started"] = True
+    assert "has started" in change(match, "2 13") and host["player_ids"] == match.ids(ELEVEN) and not match.bot.edits
+
+
+def test_start_pressed_while_a_change_is_worked_out(match, monkeypatch):
+    match.save()
+    match.play()
+    work = N._changed
+
+    def slow(*args):
+        match.draft["match_started"] = True
+        return work(*args)
+    monkeypatch.setattr(N, "_changed", slow)
+    assert "has started" in change(match, "2 13") and match.draft["xi_selections"]["host"]["player_ids"] == match.ids(ELEVEN)
+
+
+def test_many_changes_end_with_the_last_team_on_the_picture(match):
+    match.save()
+    match.play()
+    change(match, "2 12", "3 13", "8 14")
+    now = ["Keeper", "Bat 5", "Bat 6", "Bat 3", "Bat 4", "Round 1", "Round 2", "Bowl 6", "Bowl 3", "Bowl 4", "Bowl 5"]
+    assert match.draft["xi_selections"]["host"]["player_ids"] == match.ids(now)
+    assert all(f"{n}. {name}\n" in match.bot.edits[-1][1] or n == 11 for n, name in enumerate(now, 1)) and len(match.bot.edits) <= 3
+
+
+def test_a_picture_that_is_gone_is_sent_again(match, monkeypatch):
+    from telegram.error import BadRequest
+    from services.s7 import lineups
+    match.save()
+    match.play()
+
+    async def gone(*_args, **_more):
+        raise BadRequest("Message to edit not found")
+    monkeypatch.setattr(match.bot, "edit_message_media", gone)
+    change(match, "2 13")
+    assert len(match.bot.photos) == 2 and "2. Bat 6" in match.bot.photos[1][1]
+    # A picture that can't be drawn: the teams in words.
+    monkeypatch.setattr(lineups, "draw", lambda view: 1 / 0)
+    change(match, "2 13")
+    assert "2. Bat 1\n" in match.bot.words[-1]
+    change(match, "2 13")
+    assert match.bot.edits == [(6, match.bot.edits[0][1])] and "2. Bat 6\n" in match.bot.edits[0][1]
+
+
+def test_the_changed_team_is_the_one_that_plays(match):
+    from handlers import cipl_play as P
+    match.save()
+    match.play()
+    change(match, "2 13")
+    names = lambda men: [p["name"] for p in men]
+    assert names(P.build_xi_from_draft(match.db, match.draft, "host"))[1] == "Bat 6"
+    assert names(P.build_bench_from_draft(match.db, match.draft, "host")) == ["Bat 5", "Bat 1", *FIVE[2:]]
+    assert "Bat 1" not in names(match.draft["xi_selections"]["host"]["spare"])
 
 
 def _live(match):

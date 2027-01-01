@@ -852,7 +852,7 @@ stats. Unranked practice modes pay nothing.
 |---------|--------------|
 | `/matchinfo` | Striker, bowler, score, target |
 | `/impact` | Open the Impact Player picker |
-| `/change <out> <in>` | Swap a player in your XI after the toss, before the match starts |
+| `/change <out> <in>` | Swap a player in your XI after the toss, before the match starts. In a tournament with saved teams: only with your Impact options, and the Playing XI picture changes too |
 | `/pause` | Save a Lets Play / Challenge League match exactly where it is ⏸️ |
 | `/continue <MatchId>` | Carry it on from that ball, in any group (other captain taps ✅ Ready) |
 | `/saved` | Your paused, cleared and timed-out matches |
