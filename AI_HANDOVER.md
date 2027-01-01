@@ -1,10 +1,12 @@
-## 2027-01-01: "The Seventh Ball" match film (IN PROGRESS, source only)
+## 2027-01-01: "The Seventh Ball" match film (COMPLETE, source on the branch)
 
 The owner asked for a 50 second vertical film of M#27146 (Los Reyes Jaipur 219/7, 23 off the last over, Sammy 34* off 10) and gave a storyboard and three portraits. The film runs 62.7 seconds: the storyboard plus the two closing lines.
 
 **Completed**: characters, stadium, 23 3D shots, scorebug, score, effects and commentary. Every shot was checked in previews and in a low-resolution run of the whole film.
 
-**Pending**: the full-quality 3D render is running in the session's container. After it: grade, graphics, `ffmpeg`, then check the finished file and send it to the owner.
+**Delivered**: the full-quality render finished (1,108 frames, none missing) and the film went to the owner: 1080x1920, 24 fps, 62.7 seconds, 42 MB, -13.1 LUFS.
+
+**Pending**: the owner has not yet confirmed the match of photos to names, or the sound.
 
 **Modified files**: new folder `tools/seventh_ball/` (source and `README.md`). The bot imports none of it and no bot file changed. The portraits and the video are not committed.
 
@@ -14,7 +16,7 @@ The owner asked for a 50 second vertical film of M#27146 (Los Reyes Jaipur 219/7
 
 **Tests**: no bot code changed, so the bot suites were not run. All Python files in the folder compile and `kit.py` ran from the repo with the same output as the session's copy. The other steps were run from the session's copy, not from the repo paths.
 
-**Next step**: if the session stopped, set `SEVENTH_BALL_WORK` as the README says and run `all.sh`; it skips finished frames.
+**Next step**: only if the owner asks for changes. Set `SEVENTH_BALL_WORK` as the README says, edit, and run the steps that the change touches; `all.sh` skips finished frames.
 
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 

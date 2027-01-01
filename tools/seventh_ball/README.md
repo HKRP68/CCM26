@@ -29,7 +29,8 @@ fluid-soundfont-gm` and Node with Playwright.
 3. `vo.py`, `score.py`, `sfx.py` make the voice, the music and `au/mix.wav`.
 4. `cut.py` cuts out the photos, `grade.py SRC DST PART PARTS` grades the frames,
    `comp.js GRADED OUT PART PARTS` adds the graphics.
-5. `ffmpeg` joins the frames with `au/mix.wav`.
+5. `finish.sh RENDERS NAME CRF` runs `grade.py`, `comp.js` and `ffmpeg` in one go. The film
+   used CRF 20.
 
 `tl.py` is the timeline every step reads: shot lengths and the frames of each bat
 contact. `shots.py` has one function per shot (camera, players, ball, speed). The
