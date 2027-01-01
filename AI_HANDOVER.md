@@ -1,3 +1,17 @@
+## 2027-01-01: "Two White Lines" sample (waiting for the owner's verdict)
+
+**Owner feedback**: did not like "The Seventh Ball", and said the commentary sounded like train announcements. Do not use a synthetic voice again.
+
+**In progress**: the opening shot is still rendering; final assembly and a visual check follow. It is a 9-second sample in a new style: no-ball step, rewind, "23 needed", then hero cards for Taylor, Nortje and Sammy. Source is in `tools/two_white_lines/`. No bot code changed, so the bot test suites were not run.
+
+**Pending**: the owner's verdict on the sample, whether the names match the photos, and then the rest of the film (30 seconds in all).
+
+**Modified files**: `tools/two_white_lines/*` (new), this file.
+
+**Known bugs**: none known in the sample. The sound was checked by level only, not by ear.
+
+**Next step**: if the owner approves, build seconds 9 to 30: runs needed falling 21, 20, 14, 10 on the drum; no-ball replay and free-hit six (3 off 1); silence, Sammy's eyes, the ball crossing the rope; gold finish with 34* (10), 219/7, won by 3 wickets, and the two closing lines.
+
 ## 2027-01-01: "The Seventh Ball" match film (COMPLETE, source on the branch)
 
 The owner asked for a 50 second vertical film of M#27146 (Los Reyes Jaipur 219/7, 23 off the last over, Sammy 34* off 10) and gave a storyboard and three portraits. The film runs 62.7 seconds: the storyboard plus the two closing lines.
