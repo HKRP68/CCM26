@@ -315,6 +315,7 @@
       <button form="studio-draft" class="btn btn-primary" name="action" value="save" formnovalidate>Save Draft</button>
       <button form="studio-draft" class="btn btn-ghost" name="action" value="all">Auto Build Event</button>
       {% endif %}
+      <a href="{{ url_for('admin_event_studio_preview', event_id=event.id) }}" class="btn btn-ghost" target="_blank" rel="noopener">Player Preview</a>
       <a href="{{ url_for('admin_event_studio_export', event_id=event.id) }}" class="btn btn-ghost">Export configuration</a>
       <a href="{{ url_for('admin_event_studio_deletion', event_id=event.id) }}" class="btn btn-ghost">Delete Event</a>
     </div>
@@ -1019,6 +1020,7 @@
           </section>
           <div class="studio-toolbar">
             <button class="btn btn-ghost" name="action" value="validate">Validate Event</button>
+            <a href="{{ url_for('admin_event_studio_preview', event_id=event.id) }}" class="btn btn-ghost" target="_blank" rel="noopener">Player Preview</a>
             {% if publish_enabled and not preview %}
               <button class="btn btn-primary" name="action" value="publish" onclick="return confirm('Publish the last saved revision of this event?' + ({open: ' It will be announced in the Official GC when it opens.', now: ' It will be announced in the Official GC right away.'}[this.form.elements.announce.value] || ''));">Publish Event</button>
             {% elif not publish_enabled %}<span role="status">Publishing is disabled for this event type or format.</span>{% endif %}

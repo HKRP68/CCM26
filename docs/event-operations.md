@@ -55,7 +55,7 @@ The final PostgreSQL 16 load test used a disposable local schema with 500 enroll
 
 An earlier run that simulated whole AI matches in one transaction had a 41.18 s p95. The worker now persists each batch, yields to other due fixtures and prioritizes personal deadlines. The final figure measures batch latency. Time to finish every AI result in a campaign still depends on the worker cadence and competing jobs.
 
-Super Overs, claim-expiry and grace notices, and community-goal reward grants remain pending. The Community XP outbox supports eligible completed play and the Boss Battle meter counts distinct official winners.
+Players get one private message before unclaimed rewards expire (`notifications.claim_hours`, 24 by default, 0 turns it off). Grace notices and community-goal reward grants remain pending. The Community XP outbox supports eligible completed play and the Boss Battle meter counts distinct official winners.
 
 The focused repository run passed 413 tests and 42 subtests. The PostgreSQL and ODI run passed 93 tests, with Events Studio transactions exercising an isolated PostgreSQL 16 schema. Chromium passed the admin draft validation and publishing flow and the player enrollment, keyboard play and scorecard flow at 390 px and 1440 px. The whole-repository run on the updated base did not complete.
 

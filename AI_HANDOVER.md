@@ -1,4 +1,4 @@
-## 2027-01-01: Event Studio, ten improvements (IN PROGRESS)
+## 2027-01-01: Event Studio, ten improvements
 
 The owner asked what would make CMU Event Studio better, got a list of ten, and said: start with the player cap, the checklist and the launch announcement, then "fix all".
 
@@ -12,7 +12,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 7. Buttons on each match: DONE
 8. Less code-like text: blackout dates, venue countries reminder hours and published fixtures DONE
 9. Event report: DONE
-10. Player preview: next
+10. Player preview: DONE
 
 **Decisions to keep**
 - The cap is strict for new events, with an "Unlimited players" box. A revision published before this has no `unlimited_players` key and keeps its old rule, so no running event closes when this is deployed.
@@ -25,6 +25,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 - Short lists in the editor use `data-value-type` `numbers`, `dates` or `names` (commas), with an optional picker `data-list-add="<path>"`.
 - Run it again: `services/event_studio_rerun.py`. Dates move on the event's own clock, so a match keeps its time of day over a daylight saving change. `competition_operations._config` (weekly rotation) still moves by UTC and was left alone.
 - Matches, events list numbers and the report: `services/event_studio_report.py`. The forms that asked for a match ID are gone; the POST actions are the same, plus `retry_match` for one personal match (`play.retry_game`). The report is made only when asked (`?report=1`).
+- Player preview: `services/event_studio_preview.py` publishes the draft inside the request's transaction, reads the Mini App views and always rolls back. SQLite keeps a savepoint that is the first write of a transaction, so the event ID is written normally first; `tests/test_event_studio_preview.py` reads every `studio_` table back through a second connection to prove nothing is saved.
 - Tournament awards were never part of the budget check. Review now says what they can add; the check itself is unchanged, so old drafts still publish.
 
 **Modified files**
@@ -34,7 +35,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 
 **Known bugs, not ours** (the same four fail in a clean worktree of `7adbd33`): `test_event_studio_entry::test_a_membership_requirement_admits_only_that_tier_and_above`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_event_studio::test_tied_odi_and_t20_use_competition_points`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 
-**Next step**: player preview. Show a draft as the Mini App would, read only, from `static/js/events_hub.js` and the views in `event_studio_play.py` / `event_studio_competition.py`, without writing anything.
+**Next step**: nothing is left from the ten. Not merged and no pull request: the owner decides. After a deploy, check one real post of a launch announcement; only a stand-in for Telegram was used here.
 
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 

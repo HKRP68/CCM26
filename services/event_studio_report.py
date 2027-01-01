@@ -4,6 +4,7 @@ from datetime import timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import defer
 
 from models import User
 from models_events import (StudioCompetition, StudioCompetitionReward, StudioContribution, StudioEnrollment,
@@ -164,10 +165,10 @@ def matches(db, event, config, view, search, now):
         })
 
     for game, first, username in db.execute(
-            personal.order_by(_stuck(StudioGame).desc(), StudioGame.deadline, StudioGame.id).limit(PAGE)):
+            personal.options(defer(StudioGame.state)).order_by(_stuck(StudioGame).desc(), StudioGame.deadline, StudioGame.id).limit(PAGE)):
         add("campaign", game, _person(first, username))
     for fixture, room in db.execute(
-            shared.order_by(_stuck(StudioFixture).desc(), StudioFixture.deadline, StudioFixture.id).limit(PAGE)):
+            shared.options(defer(StudioFixture.state), defer(StudioFixture.setup)).order_by(_stuck(StudioFixture).desc(), StudioFixture.deadline, StudioFixture.id).limit(PAGE)):
         add("competition", fixture, f"Room {room}")
     rows.sort(key=lambda row: not row["stuck"])
     return {"rows": rows[:PAGE], "total": total, "view": view, "search": search, "views": VIEWS}

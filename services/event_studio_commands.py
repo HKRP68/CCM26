@@ -35,23 +35,30 @@ def event_id(db, value):
     return code
 
 
-def assign_event(db, event):
-    if event.command_id:
-        return
+def free_ids(db, event):
+    """Event IDs this event could take, best first."""
     preferred = re.sub(r'[^A-Za-z0-9]', '', event.slug)[:20]
     for base in (preferred, f'EVENT{event.id}'):
         if not base:
             continue
         for index in range(1000):
-            candidate = base if index == 0 else f'{base[:16]}{index}'
             try:
-                code = event_id(db, candidate)
-                with db.begin_nested():
-                    event.command_id = code
-                    db.flush()
-                return
-            except (ValueError, IntegrityError):
+                yield event_id(db, base if index == 0 else f'{base[:16]}{index}')
+            except ValueError:
                 continue
+
+
+def assign_event(db, event):
+    if event.command_id:
+        return
+    for code in free_ids(db, event):
+        try:
+            with db.begin_nested():
+                event.command_id = code
+                db.flush()
+            return
+        except IntegrityError:
+            continue
     raise ValueError('Could not allocate a Telegram Event ID.')
 
 

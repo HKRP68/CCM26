@@ -18,7 +18,7 @@ from services import event_studio as studio, event_studio_import as imports, eve
 from services import event_studio_competition as competitions, event_studio_objectives as goals
 from services import event_studio_operations as operations
 from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_report as reports
-from services import event_studio_rerun as rerun, event_studio_seats as seats
+from services import event_studio_preview as player_preview, event_studio_rerun as rerun, event_studio_seats as seats
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -674,6 +674,27 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                                    active_deletion=event.status in deletion.ACTIVE,
                                    removal=db.get(StudioRemovedEvent, event.id),
                                    status_labels=operations.STATUS_LABELS), status
+
+    @app.get("/events/studio/<int:event_id>/preview")
+    @login_required
+    def admin_event_studio_preview(event_id):
+        with get_session() as db:
+            event = db.get(StudioEvent, event_id)
+            if not event or event.status == deletion.DELETED:
+                abort(404)
+            name, draft = event.name, event.status == "draft"
+            page = {"event_name": name, "back": url_for("admin_event_studio_detail", event_id=event_id,
+                                                         step="publish" if draft else None)}
+            problems = _checklist(db, event, studio.revision(db, event).config) if draft else []
+            view = None
+            if not problems:
+                try:
+                    view = player_preview.build(db, event, datetime.utcnow())
+                except ValueError as exc:
+                    problems = [{"title": "Event", "message": str(exc)}]
+            note = ("The last saved draft, as a new player sees it right after it opens. Nothing is saved or sent."
+                    if draft else "As a player who has not joined sees it now. Nothing is saved or sent.")
+            return render_template("event_studio_preview.html", preview=view, problems=problems, note=note, **page)
 
     @app.get("/events/studio/<int:event_id>/export")
     @login_required

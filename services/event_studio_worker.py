@@ -196,10 +196,15 @@ async def _tick(context):
     await _send_lifecycle_notices(context.bot)
     from services.event_studio_group import send_due
     await send_due(context.bot)
-    from services import event_studio_announce
-    await event_studio_announce.send_due(context.bot)
-    from services import event_studio_claim_notices
-    await event_studio_claim_notices.send_due(context.bot, state=context.bot_data)
+    from services import event_studio_announce, event_studio_claim_notices
+    for name, job in (("Launch posts", lambda: event_studio_announce.send_due(context.bot)),
+                      ("Reward reminders", lambda: event_studio_claim_notices.send_due(
+                          context.bot, state=context.bot_data))):
+        try:
+            await job()
+        except Exception:
+            # The jobs below must still run.
+            logger.exception("%s could not be processed", name)
     await event_studio_broadcast.send_due(context.bot)
     from services import competition_collection, competition_operations, competition_rankings
     await asyncio.to_thread(competition_rankings.sweep)

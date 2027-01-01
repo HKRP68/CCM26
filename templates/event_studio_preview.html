@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Preview · {{ preview.name if preview else event_name }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/miniapp_clubhouse.css', v='6') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/miniapp_player_hub.css', v='6') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/miniapp_shell.css', v='6') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/miniapp_tokens.css', v='elite-main-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/miniapp_blueprint.css', v='elite-market-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/events_hub.css', v='3') }}">
+<style>
+  body {margin: 0; padding: 0; font-family: 'Inter', system-ui, sans-serif}
+  .preview-bar {position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center;
+    padding: .7rem 1rem; background: #1d2b46; color: #fff; font: 500 .9rem/1.4 system-ui, sans-serif}
+  .preview-bar a {color: #cfe0ff}
+  .preview-phone {box-sizing: border-box; max-width: 27rem; margin-inline: auto; padding: 1rem}
+</style>
+</head>
+<body>
+<div class="preview-bar" role="note"><strong>Player preview</strong>
+  <span>{{ note }}</span><a href="{{ back }}">Back to the event</a></div>
+<main class="preview-phone">
+{% if preview %}
+<section class="screen hub-screen events-hub active" id="screen-events" aria-labelledby="events-hub-title">
+  <h1 id="events-hub-title">Events Hub</h1>
+  <div id="events-hub-status" role="status" aria-live="polite"></div>
+  <div id="events-hub-content"></div>
+</section>
+<script type="application/json" id="preview-data">{{ preview|tojson }}</script>
+<script>
+  /* The player's own script, fed with the preview instead of the server. */
+  const preview = JSON.parse(document.getElementById('preview-data').textContent);
+  function navigate() {}
+  async function api(path, body) {
+    const reads = {'/api/webapp/events-hub': preview.list, [`/api/webapp/events-hub/${preview.id}`]: preview.page};
+    const found = Object.keys(body || {}).length ? null : reads[path];
+    return {ok: true, data: found ? {ok: true, server_time: preview.server_time, ...found}
+      : {ok: false, message: 'This is a preview. Players can do this once the event is published and open.'}};
+  }
+</script>
+<script src="{{ url_for('static', filename='js/events_hub.js', v='12') }}"></script>
+<script>EventHub.open(preview.id);</script>
+{% else %}
+<h1>No preview yet</h1>
+<p>Finish these first, then open the preview again.</p>
+<ul>{% for item in problems %}<li><strong>{{ item.title }}</strong> · {{ item.message }}</li>{% endfor %}</ul>
+{% endif %}
+</main>
+</body>
+</html>
