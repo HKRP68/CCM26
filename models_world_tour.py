@@ -103,3 +103,33 @@ class WorldTourDuel(Base):
     guest_detail = Column(String(120), nullable=True)
     revision = Column(Integer, nullable=False)
     __mapper_args__ = {"version_id_col": revision}
+
+
+class WorldTourThrone(Base):
+    """A cup winner's XI that other captains may challenge, and how it has done."""
+    __tablename__ = "world_tour_thrones"
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True, autoincrement=False)
+    at = Column(DateTime, nullable=False)                       # the XI was named
+    active = Column(Boolean, nullable=False, default=True)
+    pitch = Column(String(16), nullable=False)
+    xi_json = Column(Text, nullable=False)
+    defended = Column(Integer, nullable=False, default=0)
+    lost = Column(Integer, nullable=False, default=0)
+    streak = Column(Integer, nullable=False, default=0)         # unbeaten now
+    best = Column(Integer, nullable=False, default=0)
+    told = Column(Integer, nullable=False, default=0)           # the last day its captain got a message
+    __table_args__ = (Index("ix_world_tour_thrones", "active", "streak", "defended"),)
+
+
+class WorldTourSiege(Base):
+    """One attempt at a champion XI: one a day for each captain and champion."""
+    __tablename__ = "world_tour_sieges"
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    day = Column(Integer, nullable=False)
+    at = Column(DateTime, nullable=False)
+    outcome = Column(String(8), nullable=True)                  # the challenger's; null while it is played
+    detail = Column(String(120), nullable=True)
+    __table_args__ = (UniqueConstraint("owner_id", "user_id", "day", name="uq_world_tour_siege"),
+                      Index("ix_world_tour_siege_owner", "owner_id", "at"))

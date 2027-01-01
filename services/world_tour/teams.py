@@ -47,6 +47,7 @@ class Stage:
     stars: tuple                # the second and third star: (kind, number)
     xi: tuple
     boss: bool = False
+    heritage: bool = False      # a CMU champion: the ratings are its own and never moved
 
 
 def _side(text):
@@ -56,7 +57,7 @@ def _side(text):
 
 STAGES = (
     # ── T20 ──────────────────────────────────────────────────────────
-    Stage("t20-ned09", "t20", "Netherlands 2009", "NED", 72, "Green", "Lord's Cricket Ground",
+    Stage("t20-ned09", "t20", "Netherlands 2009", "NED", 77, "Green", "Lord's Cricket Ground",
           "maverick", "easy",
           "Beat England off the last ball at Lord's on the opening night of the World T20.",
           (("batter", 50), ("allout", 0)), _side("""
@@ -71,7 +72,7 @@ STAGES = (
           Edgar Schiferli; l; 48; 72; M;
           Pieter Seelaar; l; 45; 73; -S;
           Dirk Nannes; l; 35; 80; -F; bowl_powerplay""")),
-    Stage("t20-afg16", "t20", "Afghanistan 2016", "AFG", 75, "Dusty", "Sharjah Cricket Stadium",
+    Stage("t20-afg16", "t20", "Afghanistan 2016", "AFG", 80, "Dusty", "Sharjah Cricket Stadium",
           "aggressor", "easy",
           "The only side to beat West Indies on their way to the 2016 title, by 6 runs in Nagpur.",
           (("sixes", 6), ("bowler", 3)), _side("""
@@ -86,7 +87,7 @@ STAGES = (
           Amir Hamza; l; 45; 74; -S;
           Dawlat Zadran; l; 46; 75; F;
           Hamid Hassan; l; 40; 76; F;""")),
-    Stage("t20-pak09", "t20", "Pakistan 2009", "PAK", 78, "Dry", "National Stadium Karachi",
+    Stage("t20-pak09", "t20", "Pakistan 2009", "PAK", 82, "Dry", "National Stadium Karachi",
           "aggressor", "easy",
           "World champions at Lord's. Shahid Afridi made fifties in the semi-final and the final.",
           (("wkts_lost", 5), ("batter", 60)), _side("""
@@ -101,7 +102,7 @@ STAGES = (
           Umar Gul; l; 50; 88; F; bowl_yorker
           Mohammad Amir; l; 48; 82; -F; bowl_powerplay
           Saeed Ajmal; l; 42; 86; O;""")),
-    Stage("t20-sl14", "t20", "Sri Lanka 2014", "SL", 80, "Dusty", "R. Premadasa Stadium",
+    Stage("t20-sl14", "t20", "Sri Lanka 2014", "SL", 84, "Dusty", "R. Premadasa Stadium",
           "tactician", "normal",
           "Champions in Mirpur, and a farewell gift for Sangakkara and Jayawardene.",
           (("batter", 60), ("big_win", (25, 5))), _side("""
@@ -116,7 +117,7 @@ STAGES = (
           Sachithra Senanayake; l; 52; 82; O;
           Rangana Herath; l; 45; 85; -S;
           Lasith Malinga; l; 42; 92; F; bowl_yorker""")),
-    Stage("t20-ind07", "t20", "India 2007", "IND", 82, "Hard", "Wanderers Stadium",
+    Stage("t20-ind07", "t20", "India 2007", "IND", 86, "Hard", "Wanderers Stadium",
           "maverick", "normal",
           "A young side with nothing to lose. They won the first World T20 by 5 runs at the Wanderers.",
           (("sixes", 9), ("restrict", 185)), _side("""
@@ -131,7 +132,7 @@ STAGES = (
           Harbhajan Singh; l; 60; 84; O;
           S Sreesanth; l; 40; 84; F;
           RP Singh; l; 38; 88; -F; bowl_powerplay""")),
-    Stage("t20-aus21", "t20", "Australia 2021", "AUS", 84, "Bouncy", "Sydney Cricket Ground",
+    Stage("t20-aus21", "t20", "Australia 2021", "AUS", 87, "Bouncy", "Sydney Cricket Ground",
           "aggressor", "normal",
           "Few gave them a chance. Warner and Marsh took the title with an over to spare.",
           (("bowler", 3), ("wkts_lost", 5)), _side("""
@@ -146,7 +147,7 @@ STAGES = (
           Mitchell Starc*; l; 50; 89; -F; bowl_yorker
           Adam Zampa; l; 42; 91; L; bowl_middle_squeeze
           Josh Hazlewood*; l; 36; 90; F; bowl_powerplay""")),
-    Stage("t20-wi16", "t20", "West Indies 2016", "WI", 86, "Flat", "Eden Gardens",
+    Stage("t20-wi16", "t20", "West Indies 2016", "WI", 89, "Flat", "Eden Gardens",
           "maverick", "normal",
           "19 needed off the last over. Carlos Brathwaite hit the first four balls for six.",
           (("restrict", 180), ("batter", 80)), _side("""
@@ -161,7 +162,7 @@ STAGES = (
           Denesh Ramdin; w; 75; 20; M;
           Samuel Badree; l; 42; 91; L; bowl_powerplay
           Sulieman Benn*; l; 44; 84; -S;""")),
-    Stage("t20-eng22", "t20", "England 2022", "ENG", 88, "Hard", "Melbourne Cricket Ground",
+    Stage("t20-eng22", "t20", "England 2022", "ENG", 91, "Hard", "Melbourne Cricket Ground",
           "aggressor", "hard",
           "They bat to number ten and never slow down. Sam Curran was player of the tournament.",
           (("allout", 0), ("sixes", 9)), _side("""
@@ -176,7 +177,7 @@ STAGES = (
           Chris Woakes; a; 74; 86; F; bowl_powerplay
           Chris Jordan; l; 62; 86; F;
           Adil Rashid; l; 50; 91; L; bowl_middle_squeeze""")),
-    Stage("t20-ind24", "t20", "India 2024", "IND", 90, "Even", "Kensington Oval",
+    Stage("t20-ind24", "t20", "India 2024", "IND", 92, "Even", "Kensington Oval",
           "tactician", "hard",
           "Unbeaten champions. South Africa needed 30 from 30 balls in the final and fell 7 short.",
           (("bowler", 3), ("batter", 75)), _side("""
@@ -191,7 +192,7 @@ STAGES = (
           Arshdeep Singh; l; 40; 91; -F; bowl_powerplay
           Kuldeep Yadav*; l; 46; 92; -L; bowl_middle_squeeze
           Jasprit Bumrah; l; 36; 98; F; bowl_yorker""")),
-    Stage("t20-all", "t20", "All-Time T20 XI", "ALL", 93, "Even", "Narendra Modi Stadium",
+    Stage("t20-all", "t20", "All-Time T20 XI", "ALL", 95, "Even", "Narendra Modi Stadium",
           "tactician", "hard",
           "The last stop of the tour. Six bowlers, and nobody who cannot win a match alone.",
           (("wkts_lost", 6), ("big_win", (30, 5))), _side("""
@@ -208,7 +209,7 @@ STAGES = (
           Lasith Malinga; l; 38; 95; F; bowl_yorker""", ), boss=True),
 
     # ── ODI ──────────────────────────────────────────────────────────
-    Stage("odi-ken03", "odi", "Kenya 2003", "KEN", 73, "Dry", "Newlands Cricket Ground",
+    Stage("odi-ken03", "odi", "Kenya 2003", "KEN", 78, "Dry", "Newlands Cricket Ground",
           "maverick", "easy",
           "Semi-finalists of the World Cup. Collins Obuya took five to beat Sri Lanka in Nairobi.",
           (("batter", 75), ("big_win", (60, 6))), _side("""
@@ -223,7 +224,7 @@ STAGES = (
           Tony Suji; a; 62; 71; M;
           Peter Ongondo; l; 50; 73; M;
           Martin Suji; l; 48; 76; M; bowl_powerplay""")),
-    Stage("odi-ind83", "odi", "India 1983", "IND", 77, "Green", "Lord's Cricket Ground",
+    Stage("odi-ind83", "odi", "India 1983", "IND", 81, "Green", "Lord's Cricket Ground",
           "tactician", "easy",
           "Bowled out for 183 in the final, then bowled West Indies out for 140.",
           (("batter", 75), ("wkts_lost", 6)), _side("""
@@ -238,7 +239,7 @@ STAGES = (
           Madan Lal; a; 64; 83; M; bowl_wicket_hunter
           Syed Kirmani; w; 66; 20; M;
           Balwinder Sandhu; l; 45; 78; M;""")),
-    Stage("odi-pak92", "odi", "Pakistan 1992", "PAK", 81, "Hard", "Melbourne Cricket Ground",
+    Stage("odi-pak92", "odi", "Pakistan 1992", "PAK", 85, "Hard", "Melbourne Cricket Ground",
           "aggressor", "normal",
           "One win from five, then champions. Wasim Akram bowled two men in two balls to settle the final.",
           (("batter", 100), ("big_win", (60, 6))), _side("""
@@ -253,7 +254,7 @@ STAGES = (
           Moin Khan; w; 72; 20; M;
           Mushtaq Ahmed; l; 45; 87; L; bowl_middle_squeeze
           Aaqib Javed; l; 40; 85; F; bowl_powerplay""")),
-    Stage("odi-sl96", "odi", "Sri Lanka 1996", "SL", 83, "Dry", "Galle International Stadium",
+    Stage("odi-sl96", "odi", "Sri Lanka 1996", "SL", 87, "Dry", "Galle International Stadium",
           "aggressor", "normal",
           "They hit over the top in the first 15 overs and changed one-day cricket.",
           (("restrict", 200), ("wkts_lost", 6)), _side("""
@@ -268,7 +269,7 @@ STAGES = (
           Chaminda Vaas*; l; 60; 87; -M; bowl_powerplay
           Muttiah Muralitharan; l; 42; 91; O; bowl_middle_squeeze
           Pramodya Wickramasinghe; l; 38; 79; M;""")),
-    Stage("odi-sa99", "odi", "South Africa 1999", "SA", 86, "Bouncy", "Wanderers Stadium",
+    Stage("odi-sa99", "odi", "South Africa 1999", "SA", 90, "Bouncy", "Wanderers Stadium",
           "grinder", "normal",
           "The semi-final at Edgbaston was tied. One run from the final, and they never got it.",
           (("bowler", 4), ("batter", 100)), _side("""
@@ -283,7 +284,7 @@ STAGES = (
           Mark Boucher; w; 78; 20; M;
           Steve Elworthy; l; 50; 83; F;
           Allan Donald; l; 38; 94; F; bowl_wicket_hunter""")),
-    Stage("odi-eng19", "odi", "England 2019", "ENG", 88, "Even", "The Oval",
+    Stage("odi-eng19", "odi", "England 2019", "ENG", 92, "Even", "The Oval",
           "aggressor", "hard",
           "The final was tied. The Super Over was tied. England won it on boundaries.",
           (("sixes", 5), ("allout", 0)), _side("""
@@ -298,7 +299,7 @@ STAGES = (
           Jofra Archer; l; 46; 92; F; bowl_death
           Adil Rashid; l; 55; 87; L;
           Mark Wood; l; 40; 89; F; bowl_wicket_hunter""")),
-    Stage("odi-aus07", "odi", "Australia 2007", "AUS", 91, "Hard", "Kensington Oval",
+    Stage("odi-aus07", "odi", "Australia 2007", "AUS", 94, "Hard", "Kensington Oval",
           "aggressor", "hard",
           "Eleven matches, eleven wins. Nobody came close to them in the Caribbean.",
           (("batter", 120), ("wkts_lost", 5)), _side("""
@@ -313,7 +314,7 @@ STAGES = (
           Nathan Bracken; l; 42; 91; -M; bowl_powerplay
           Shaun Tait; l; 35; 90; F; bowl_wicket_hunter
           Glenn McGrath; l; 34; 95; F; bowl_economy""")),
-    Stage("odi-all", "odi", "All-Time ODI XI", "ALL", 94, "Even", "Eden Gardens",
+    Stage("odi-all", "odi", "All-Time ODI XI", "ALL", 96, "Even", "Eden Gardens",
           "tactician", "hard",
           "The names on the wall of every cricket club in the world.",
           (("bowler", 4), ("big_win", (30, 4))), _side("""
@@ -330,7 +331,7 @@ STAGES = (
           Glenn McGrath; l; 34; 96; F; bowl_powerplay"""), boss=True),
 
     # ── Test ─────────────────────────────────────────────────────────
-    Stage("test-zim98", "test", "Zimbabwe 1998", "ZIM", 70, "Dry", "Rawalpindi Cricket Stadium",
+    Stage("test-zim98", "test", "Zimbabwe 1998", "ZIM", 75, "Dry", "Rawalpindi Cricket Stadium",
           "grinder", "easy",
           "Won a Test series in Pakistan, their first away from home.",
           (("batter", 80), ("day", 4)), _side("""
@@ -345,7 +346,7 @@ STAGES = (
           Paul Strang; l; 60; 79; L;
           Henry Olonga; l; 40; 77; F;
           Pommie Mbangwa; l; 34; 76; M;""")),
-    Stage("test-eng05", "test", "England 2005", "ENG", 75, "Green", "The Oval",
+    Stage("test-eng05", "test", "England 2005", "ENG", 79, "Green", "The Oval",
           "aggressor", "normal",
           "Four fast bowlers and Flintoff's summer. The Ashes came home after sixteen years.",
           (("bowler", 6), ("day", 4)), _side("""
@@ -360,7 +361,7 @@ STAGES = (
           Matthew Hoggard; l; 45; 86; M; bowl_powerplay
           Steve Harmison; l; 42; 88; F;
           Simon Jones*; l; 38; 87; F; bowl_spell_builder""")),
-    Stage("test-sa12", "test", "South Africa 2012", "SA", 80, "Bouncy", "Newlands Cricket Ground",
+    Stage("test-sa12", "test", "South Africa 2012", "SA", 84, "Bouncy", "Newlands Cricket Ground",
           "grinder", "normal",
           "Took the number one ranking from England at Lord's. Amla made 311 not out at The Oval.",
           (("batter", 125), ("big_win", (100, 6))), _side("""
@@ -375,7 +376,7 @@ STAGES = (
           Dale Steyn; l; 42; 96; F; bowl_wicket_hunter
           Morne Morkel*; l; 40; 90; F;
           Imran Tahir; l; 34; 79; L;""")),
-    Stage("test-ind21", "test", "India 2021", "IND", 84, "Dusty", "M.A. Chidambaram Stadium",
+    Stage("test-ind21", "test", "India 2021", "IND", 88, "Dusty", "M.A. Chidambaram Stadium",
           "tactician", "hard",
           "Half this side was injured when India ended Australia's 32 years unbeaten at the Gabba. "
           "Today they are all fit.",
@@ -391,7 +392,7 @@ STAGES = (
           Mohammed Shami; l; 42; 91; F;
           Ishant Sharma; l; 38; 88; F;
           Jasprit Bumrah; l; 34; 95; F; bowl_spell_builder""")),
-    Stage("test-wi84", "test", "West Indies 1984", "WI", 87, "Bouncy", "Sabina Park",
+    Stage("test-wi84", "test", "West Indies 1984", "WI", 91, "Bouncy", "Sabina Park",
           "aggressor", "hard",
           "Won 5-0 in England. Greenidge's double hundred chased 342 at Lord's on the last day.",
           (("wkts_lost", 16), ("batter", 150)), _side("""
@@ -406,7 +407,7 @@ STAGES = (
           Eldine Baptiste; a; 64; 84; M;
           Michael Holding; l; 46; 94; F; bowl_spell_builder
           Joel Garner; l; 42; 95; F; bowl_economy""")),
-    Stage("test-aus01", "test", "Australia 2001", "AUS", 90, "Hard", "Adelaide Oval",
+    Stage("test-aus01", "test", "Australia 2001", "AUS", 93, "Hard", "Adelaide Oval",
           "aggressor", "hard",
           "Sixteen Test wins in a row. Gilchrist walks in at number seven.",
           (("bowler", 8), ("big_win", (100, 6))), _side("""
@@ -421,7 +422,7 @@ STAGES = (
           Brett Lee; l; 52; 90; F;
           Jason Gillespie; l; 48; 92; F; bowl_spell_builder
           Glenn McGrath; l; 34; 97; F; bowl_powerplay""")),
-    Stage("test-all", "test", "All-Time Test XI", "ALL", 92, "Even", "Lord's Cricket Ground",
+    Stage("test-all", "test", "All-Time Test XI", "ALL", 95, "Even", "Lord's Cricket Ground",
           "tactician", "hard",
           "Bradman at three, Sobers at six, Marshall with the new ball. Five days to beat them.",
           (("batter", 100), ("wkts_lost", 17)), _side("""
@@ -448,12 +449,15 @@ def ladder(fmt):
 COLOURS = {"NED": "#E8641B", "AFG": "#0B4EA2", "PAK": "#0B6B3A", "SL": "#1B3F94", "IND": "#1666C8",
            "AUS": "#C99A06", "WI": "#7A1331", "ENG": "#C2182B", "KEN": "#146B3A", "SA": "#0A7A52",
            "ZIM": "#B3231D", "ALL": "#3B2A6B", "SIX": "#5B1A6E", "FAST": "#7E1D1D",
-           "SPIN": "#1F5E63", "LEFT": "#4A2A86", "CAPT": "#23395B", "BEST": "#6B4E0E"}
+           "SPIN": "#1F5E63", "LEFT": "#4A2A86", "CAPT": "#23395B", "BEST": "#6B4E0E",
+           "PPS": "#0F7A6B", "ATK": "#6D2BE0", "VIM": "#B8142F", "GJS": "#FF6A00"}
 
 
 def badge(stage):
-    """``("IND", "'21")``, or ``("ALL", "TIME")``."""
+    """``("IND", "'21")``, ``("ALL", "TIME")`` or ``("GJS", "S6")``."""
     year = stage.name.rsplit(" ", 1)[-1]
+    if stage.heritage:
+        return stage.code, year
     return stage.code, f"'{year[-2:]}" if year.isdigit() else "TIME" if stage.code == "ALL" else "BOSS"
 
 
@@ -476,7 +480,7 @@ def build_xi(stage, level=0, base_id=900_000, target=None):
     target = target or strength(stage, level)
     rows = [line + ("",) * (6 - len(line)) for line in stage.xi]
     top = lambda i, n: sum(sorted((int(r[i]) for r in rows), reverse=True)[:n]) / n
-    up_bat, up_bowl = target - top(2, 6), target - top(3, 5)
+    up_bat, up_bowl = (0, 0) if stage.heritage else (target - top(2, 6), target - top(3, 5))
     out = []
     for i, (name, role, bat, bowl, style, trait) in enumerate(rows):
         bat, bowl = int(bat), int(bowl)

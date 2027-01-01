@@ -5,7 +5,7 @@ closed, so one that depends on the whole tour is never missed for long.
 """
 from dataclasses import dataclass
 
-from services.world_tour import moments, rewards as W, teams as T
+from services.world_tour import heritage, moments, rewards as W, teams as T
 
 
 @dataclass(frozen=True)
@@ -39,15 +39,22 @@ BADGES = (
     Badge("bosses", "x5", "💀", "Boss of bosses", "Beat the boss in five different weeks"),
     Badge("history", "ALL", "🎬", "History rewritten", "Win every great moment"),
     Badge("rival", "5-0", "⚔️", "Good friend, bad rival", "Win five challenges"),
+    Badge("upset", "WIN", "🗡", "The upset", "Beat another captain's champion XI"),
+    Badge("upsets", "x5", "🏹", "Champion hunter", "Beat five different champion XIs"),
+    Badge("wall", "10-0", "🏰", "The fortress", "Your champion XI is unbeaten ten times in a row"),
+    Badge("chapter", "S1", "📖", "Chapter one", "Beat the CMU champions of Season 1"),
+    Badge("cmu", "CMU", "🏛", "Keeper of the cup", "Beat the CMU champions of Seasons 1 to 6"),
+    Badge("archive", "18★", "🗝", "The whole archive", "Win 18 stars on the Heritage Tour"),
 )
 BY_ID = {b.id: b for b in BADGES}
 
 
-def earned(p, g, seen, duels_won):
+def earned(p, g, seen, duels_won, unbeaten=0):
     """The ids whose condition is met now, after the match was written into ``p``."""
     won, tour, fmt = g["result"]["outcome"] == "won", g["kind"] == "tour", g["fmt"]
-    own = g["kind"] in ("tour", "boss")         # with your own XI, a match of its own
+    own = g["kind"] in ("tour", "boss", "throne", "heritage")         # with your own XI, a match of its own
     book, best = p["book"], (p.get("streak") or {}).get("best", 0)
+    champions = len((p.get("champions") or {}).get("ids", ()))
     return {k for k, yes in {
         "first": any(b["won"] for b in book.values()),
         "formats": all(book.get(f, {}).get("won") for f in T.FORMATS),
@@ -68,7 +75,10 @@ def earned(p, g, seen, duels_won):
         "week": best >= 7, "month": best >= 30,
         "boss": p.get("bosses", 0) >= 1, "bosses": p.get("bosses", 0) >= 5,
         "history": all((p.get("moments") or {}).get(m.id) for m in moments.MOMENTS),
-        "rival": duels_won >= 5}.items() if yes}
+        "rival": duels_won >= 5, "upset": champions >= 1, "upsets": champions >= 5,
+        "wall": unbeaten >= 10,
+        "chapter": heritage.beaten(p) >= 1, "cmu": heritage.beaten(p) >= 6,
+        "archive": heritage.star_count(p) >= 18}.items() if yes}
 
 
 def give(p, ids, today):

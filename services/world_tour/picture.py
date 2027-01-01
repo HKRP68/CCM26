@@ -9,7 +9,7 @@ import logging
 from PIL import ImageDraw
 
 from services.s7 import brand as B
-from services.world_tour import boss, game as G, look as L, moments, teams as T
+from services.world_tour import boss, game as G, heritage, look as L, moments, teams as T
 
 logger = logging.getLogger(__name__)
 GOLD = L.GOLD
@@ -61,6 +61,10 @@ def _title(g):
         return (f"{m.year}" if m.year else "IT NEVER HAPPENED"), "GREAT MOMENT"
     if g["kind"] == "duel":
         return "10 OVERS", "CHALLENGE"
+    if g["kind"] == "heritage":
+        return f"SEASON {heritage.BY_ID[g['stage']].season} CHAMPIONS", "HERITAGE"
+    if g["kind"] == "throne":
+        return "10 OVERS", "CHAMPION XI"
     if g["kind"] == "boss":
         return f"WEEK {g['week']}", "WEEKLY BOSS"
     ladder = T.ladder(g["fmt"])
@@ -73,6 +77,8 @@ def _cup(g):
     prize = g.get("reward") or {}
     if prize.get("crown"):
         return "TRIPLE CROWN WINNERS"
+    if prize.get("heritage"):
+        return "EVERY CMU CHAMPION BEATEN"
     if prize.get("title"):
         cup = T.FORMATS[g["fmt"]]["cup"].upper()
         return f"{cup} DEFENDED" if g["level"] else f"{cup} WINNERS"
@@ -160,12 +166,14 @@ def _prize(image, y, g):
         wide = B.lean(image, W - EDGE, y + 68, f"+{coins:,}", "figure", 66, L.GOLD, anchor="r")
         B.write(image, W - EDGE - 4, y + 106, "COINS" + (f" + {gems} GEMS" if gems else ""), "name", 34, L.SOFT, anchor="rs")
         right -= max(wide, 190) + 34
-    if g["kind"] == "tour":
-        words = ["Win the match"] + [T.goal_text(goal) for goal in T.BY_ID[g["stage"]].stars]
+    stage = G.stage_of(g)
+    if stage is not None:
+        words = ["Win the match"] + [T.goal_text(goal) for goal in stage.stars]
         L.star_row(image, y, PRIZE, [[int(won), text] for won, text in zip(G.stars(g), words)], x1=right)
         return
     said = {"daily": lambda: g["chase"]["title"], "moment": lambda: moments.BY_ID[g["moment"]].title,
-            "boss": lambda: boss.of(g["week"]).story, "duel": lambda: "The same ten overs for both captains"}[g["kind"]]()
+            "boss": lambda: boss.of(g["week"]).story, "duel": lambda: "The same ten overs for both captains",
+            "throne": lambda: "The champions are beaten" if g["result"]["outcome"] == "won" else "The champions stay on their throne"}[g["kind"]]()
     lines = L.wrap(said, "name", 42, right - EDGE - 20)
     for n, text in enumerate(lines):
         B.write(image, EDGE, y + 80 + (n - (len(lines) - 1) / 2) * 46, text, "name", 42, L.WHITE, width=right - EDGE - 10)
@@ -192,7 +200,7 @@ def _face(name, player_id):
 def draw(g, uid=None):
     main = [i for i in g["innings"] if not i["super"]]
     lent = g["kind"] in ("daily", "moment") or g.get("lent")
-    mine, theirs = L.sides(*g["names"], None if lent else uid)
+    mine, theirs = L.sides(*g["names"], None if lent else uid, g.get("owner"))
     first = main[0]["team"]
     a, b = (mine, theirs) if first == mine.name else (theirs, mine)
     names = (first, next(n for n in g["names"] if n != first))

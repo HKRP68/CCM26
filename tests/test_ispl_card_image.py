@@ -393,6 +393,8 @@ def test_every_over_of_a_match_draws(match):
         while not cipl_match.is_innings_over(state):
             url = cp._ispl_picture_url(state)
             urls.append(url)
+            view = card.decode(url.rsplit("/", 1)[1][:-4])
+            assert view["ov"] == f"{view['ln']}.0" == f"{view['o'] - 1}.0"
             data = card.jpeg_for(url.rsplit("/", 1)[1][:-4])
             assert Image.open(io.BytesIO(data)).width == card.WIDTH
             bowl_an_over(state)

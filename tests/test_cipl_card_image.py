@@ -113,6 +113,18 @@ def test_the_bar_asks_the_side_whose_pick_it_is():
     assert decoded(card.picture_url(state))["turn"] is None
 
 
+def test_the_header_counts_overs_bowled_not_the_one_to_come(monkeypatch):
+    state = build()
+    bowl(state, 16)
+    view = decoded(card.picture_url(state, card.PLAN))
+    assert (view["ov"], view["o"], view["tag"]) == ("16.0", 17, "Death")
+    said, write = [], card._write
+    monkeypatch.setattr(card, "_write", lambda draw, x, y, text, *a, **k: said.append(str(text)) or write(draw, x, y, text, *a, **k))
+    card.jpeg(view)
+    assert f"16.0/{view['n']}" in said and any(words.startswith("OVER 16: ") for words in said)
+    assert any(words.endswith("PICK YOUR BOWLING PLAN FOR OVER 17") for words in said)
+
+
 def test_the_chase_is_measured_against_the_first_innings():
     state = build()
     bowl(state, 20)

@@ -7,7 +7,8 @@ from services import fiveday_match as fd, fiveday_rules as D, fiveday_story as s
 from services import mtest_forecast, mtest_match as M, rich_message as R
 from services.event_rich import photo
 from services.rewind.views import Card, _rows
-from services.world_tour import badges, board, boss, daily, duels, game as G, moments, rewards as W, teams as T
+from services.world_tour import (badges, board, boss, champions, daily, duels, game as G, habits, heritage, moments,
+                                 rewards as W, teams as T)
 
 PACE_LABELS = {"b": "1 ball", "1": "1 over", "5": "5 overs", "w": "Next wicket"}
 TEST_PACE_LABELS = {"1": "One spell", "d": "To stumps"}
@@ -67,6 +68,10 @@ def home(tg, data):
         if data["streak"]:
             c.line(f"🔥 {_days(data['streak'])} in a row on the daily chase"
                    + ("" if data["daily"] not in (None, "playing") else ". Play today to keep it."))
+    c.keys.append([key(tg, f"{'▶️' if 'heritage' in data['live'] else '🏛'} CMU Heritage", "her"),
+                   key(tg, f"{'▶️' if 'throne' in data['live'] else '👑'} Champion XIs", "thr", 0)])
+    if data["throne"] and data["throne"]["active"]:
+        c.line("👑 Your champion XI: " + _reign(data["throne"]))
     c.keys.append([key(tg, "🏅 World table", "top", 0), key(tg, "📖 Records", "rec")])
     c.keys.append([key(tg, "👤 My tour", "me"), key(tg, "🎁 Rewards", "how")])
     return c
@@ -175,6 +180,11 @@ def _head(g):
         return f"🎬 {m.title}" + (f" · {m.year}" if m.year else ""), ("‹ Great moments", "mom")
     if kind == "boss":
         return f"👹 Boss of the week · {boss.of(g['week']).name}", ("‹ Weekly boss", "boss")
+    if kind == "heritage":
+        ch = heritage.BY_ID[g["stage"]]
+        return f"🏛 CMU Heritage · {ch.stage.name}", ("‹ The chapter", "hc", ch.stage.id)
+    if kind == "throne":
+        return f"👑 Champion XI · {g['names'][1]}", ("‹ The champion", "tc", g["owner"])
     if kind == "duel":
         return f"⚔️ Challenge · {T.BY_ID[g['stage']].name}", ("‹ The challenge", "d", g["duel"])
     return f"🎯 Daily chase · Day {g['day']} · {g['chase']['title']}", ("‹ Daily chase", "day")
@@ -187,7 +197,7 @@ def match(tg, view, note=""):
         c = Card("🏳 Match given up")
         c.keys.append([key(tg, *back)])
         return c
-    stage = T.BY_ID[g["stage"]] if g["kind"] == "tour" else None
+    stage = G.stage_of(g)
     c = MatchCard(title)
     if note:
         c.line(f"ℹ️ {note}", keep=True)
@@ -202,7 +212,7 @@ def match(tg, view, note=""):
         c.lead(picture)
     if asked != "done":
         last = [key(tg, "🌏 Save and leave", "home")]
-        if g["kind"] in ("tour", "moment", "boss"):
+        if g["kind"] in ("tour", "moment", "boss", "throne", "heritage"):
             last.append(key(tg, "🏳 Give up", "q", view["slot"], view["revision"]))
         c.keys.append(last)
     return c
@@ -227,7 +237,7 @@ def _toss_line(g):
 
 
 def _live(c, g, asked, move, stage, tg):
-    if not g["last"] and not g["innings"] and g["kind"] == "tour":
+    if not g["last"] and not g["innings"] and stage:
         c.line(_toss_line(g), keep=True)
     (_test if g["fmt"] == "test" else _overs)(c, g, asked, move)
     if stage:
@@ -425,6 +435,14 @@ def _done(c, g, asked, move, stage, tg):
         c.line(f"{T.FORMATS[g['fmt']]['badge']} "
                + (f"Title defence {g['level']} complete!" if g["level"]
                   else f"You won the {T.FORMATS[g['fmt']]['cup']}!"), True)
+    if prize.get("title") and not g["level"]:
+        c.line("Now you can be the boss: put this XI on a throne and let the others try to beat it.")
+        c.keys.append([key(tg, "👑 My champion XI", "tm")])
+    if prize.get("heritage"):
+        c.line("🏛 Every champion of the CMU Cup is beaten. Nobody can take that from you.", True)
+    if g["kind"] == "heritage" and res["outcome"] == "won":
+        ch = heritage.BY_ID[g["stage"]]
+        c.line(f"📼 The real final: {ch.stage.name.rsplit(' ', 1)[0]} {ch.final[0].lower() + ch.final[1:]}.")
     if g["kind"] == "moment" and moments.BY_ID[g["moment"]].after:
         c.line("📼 What really happened: " + moments.BY_ID[g["moment"]].after)
     for bid in prize.get("badges") or ():
@@ -433,7 +451,9 @@ def _done(c, g, asked, move, stage, tg):
         c.table(["Reward", ""], prize["lines"])
     elif g["kind"] == "moment" and res["outcome"] == "won":
         c.line("You have won this one before, so there are no coins for it.")
-    elif res["outcome"] == "lost" and g["kind"] not in ("boss", "duel"):
+    elif g["kind"] == "throne" and res["outcome"] == "won":
+        c.line("You have had your coins for a champion XI today. The win counts all the same.")
+    elif res["outcome"] == "lost" and g["kind"] not in ("boss", "duel", "throne"):
         c.line("No coins for a defeat. Try them again whenever you like.")
     elif stage:
         c.line(f"You have had your {W.REPEATS_A_DAY} repeat rewards for today.")
@@ -451,12 +471,30 @@ def _done(c, g, asked, move, stage, tg):
         _duel_state(c, d)
         c.keys.append([key(tg, "⚔️ The challenge", "d", d["token"]), key(tg, "🌏 World Tour", "home")])
         return
+    if g["kind"] == "throne":
+        t = prize["throne"]
+        if res["outcome"] == "won":
+            c.line(f"🗡 You beat the champion XI of {t['name']}"
+                   + (f" and ended a run of {t['ended']} without defeat!" if t.get("ended") else "!"), True)
+        else:
+            c.line(("A tie keeps the champion on the throne. " if res["outcome"] == "drawn" else "")
+                   + (f"{t['name']}: unbeaten in {t['streak']}. " if t["streak"] else "")
+                   + "You can try again tomorrow.")
+        c.keys.append([key(tg, "👑 Other champions", "thr", 0), key(tg, "🌏 World Tour", "home")])
+        return
     if g["kind"] == "boss":
         c.line(f"Your best this week: {prize['best']}. "
                f"{story.count(prize['tries'], 'attempt')} left.", True)
         again = [key(tg, "↻ Another attempt", "bs")] if prize["tries"] else []
         c.keys.append(again + [key(tg, "🏅 Board", "bt", g["week"])])
         c.keys.append([key(tg, "🌏 World Tour", "home")])
+        return
+    if g["kind"] == "heritage":
+        step = heritage.STAGES.index(stage)
+        if res["outcome"] == "won" and step + 1 < len(heritage.STAGES):
+            nxt = heritage.STAGES[step + 1]
+            c.keys.append([key(tg, f"▶️ Next: {nxt.name}", "hc", nxt.id)])
+        c.keys.append([key(tg, "↻ Play them again", "hc", stage.id), key(tg, "‹ CMU Heritage", "her")])
         return
     side = T.ladder(g["fmt"])
     step = side.index(stage)
@@ -470,6 +508,7 @@ def _done(c, g, asked, move, stage, tg):
 def give_up(tg, view):
     c = Card("🏳 Give up this match?")
     c.line({"moment": "You can start it again at any time.",
+            "throne": "It goes down as a defeat, and the champion keeps the throne.",
             "boss": "This attempt is used up, and it does not count for the board."}
            .get(view["slot"], "It goes down as a defeat.")
            + " To pause instead, just leave: the match is saved.")
@@ -720,6 +759,163 @@ def duel_xi(tg, stage):
     return c
 
 
+# ════════════════════════════════════════════════════════════════════
+# Champion XIs
+# ════════════════════════════════════════════════════════════════════
+
+def _reign(t):
+    if not t["met"]:
+        return "nobody has tried yet."
+    return (f"{t['defended']} of {t['met']} defended"
+            + (f" · unbeaten in {t['streak']}" if t["streak"] else "")
+            + (f" (best {t['best']})" if t["best"] > t["streak"] else "") + ".")
+
+
+def _style(c, known, whose):
+    rows = habits.describe(known)
+    if rows:
+        c.table([f"How {whose}", "Bats", "Bowls", "Bowlers"], [list(r) for r in rows])
+    return bool(rows)
+
+
+def heritage_page(tg, p, live):
+    done, last = heritage.beaten(p), heritage.CHAPTERS[-1].season
+    c = Card("🏛 CMU Heritage")
+    c.line("The champions of our own CMU Cup, with the eleven that played the final and the ratings they "
+           "had that day. Start with Season 1.")
+    c.table(["", "Season", "Champion", "Level", "Stars"], [
+        ["✅" if i < done else "🏏" if i == done else "🔒", ch.season, ch.stage.name.rsplit(" ", 1)[0],
+         ch.stage.level, _stars(heritage.stars_of(p, ch.stage.id))] for i, ch in enumerate(heritage.CHAPTERS)])
+    c.line(f"⭐ {heritage.star_count(p)} of {3 * len(heritage.STAGES)} heritage stars", True)
+    c.line("🏆 You have beaten every champion of the CMU Cup." if done >= len(heritage.STAGES) else
+           f"{COINS} {W.HERITAGE_WIN:,} coins for each champion, {W.HERITAGE_STAR:,} for each star. Beat them all "
+           f"for a {W.TROPHY_PACK} and {W.TROPHY_GEMS} gems.")
+    c.line(f"Season {last + 1} joins when its champion is crowned.")
+    if live:
+        c.keys.append([key(tg, "▶️ Continue", "g", "heritage")])
+    c.keys.extend(_rows([key(tg, f"{'✅' if i < done else '🏏'} S{ch.season} · {ch.title}", "hc", ch.stage.id)
+                         for i, ch in enumerate(heritage.CHAPTERS) if i <= done]))
+    c.keys.append([key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def chapter(tg, sid, p):
+    ch = heritage.BY_ID[sid]
+    stage, got = ch.stage, heritage.stars_of(p, sid)
+    c = Card(f"🏛 Season {ch.season} · {ch.title}")
+    c.line(stage.name.rsplit(" ", 1)[0], True)
+    c.line(stage.story)
+    c.line(f"🏆 The final: {ch.final[0].lower() + ch.final[1:]} at {ch.venue}")
+    c.line(f"🌟 Star of the final: {ch.star}")
+    c.line((f"Captain: {ch.captain} · " if ch.captain else "") + f"Winning manager: {ch.manager}")
+    if ch.impact:
+        c.line(f"Impact Player: {ch.impact}. Here the starting eleven plays.")
+    c.line(f"📍 You play them over 20 overs at {stage.ground} · {stage.pitch} pitch · Level {stage.level}")
+    c.line("Stars", True)
+    for have, text in zip(got, ["Win the match"] + [T.goal_text(g) for g in stage.stars]):
+        c.line(f"{'★' if have else '☆'} {text}")
+    _eleven(c, "The eleven of the final", T.build_xi(stage))
+    c.keys.append([key(tg, "🪙 Go to the toss", "hg", sid)])
+    c.keys.append([key(tg, "‹ CMU Heritage", "her")])
+    return c
+
+
+def _eleven(c, title, xi):
+    c.details(title, [
+        f"{i}. {p['name']} · " + (f"{p['bowl_rating']} ball" if p["category"] == "Bowler" else
+                                  f"{p['bat_rating']} bat, {p['bowl_rating']} ball" if p["category"] == "All-rounder"
+                                  else f"{p['bat_rating']} bat")
+        + "".join(f" · {t['emoji']} {t['display_name']}" for t in p.get("traits") or ())
+        for i, p in enumerate(xi, 1)])
+
+
+def champions_page(tg, page, rows, live=False):
+    c = Card("👑 Champion XIs")
+    c.line("These captains won a World Tour cup. Their XI plays on without them, and it plays "
+           "the way they do. Can you beat it?")
+    if rows:
+        c.table(["#", "Champion", "Unbeaten", "Defended"], [
+            [page * 10 + i, r["name"] + (" 👑" if page == 0 and i == 1 and r["streak"] else ""), r["streak"],
+             f"{r['defended']} of {r['met']}" if r["met"] else "–"] for i, r in enumerate(rows[:10], 1)])
+        c.line(f"{champions.OVERS} overs, your own XI, one attempt a day against each champion.")
+        c.keys.extend(_rows([key(tg, f"⚔️ {r['name']}", "tc", r["uid"]) for r in rows[:10]]))
+    else:
+        c.line("The throne is empty. Win any World Tour cup, and it is yours.", True)
+    if live:
+        c.keys.append([key(tg, "▶️ Continue your match", "g", "throne")])
+    _pages(c, tg, "thr", page, len(rows) > 10)
+    c.keys.append([key(tg, "👑 My champion XI", "tm"), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def champion(tg, d):
+    c = Card(f"👑 {d['name']}")
+    c.line("Champion XI · " + _reign(d), True)
+    c.line(f"📍 {champions.HOMES[d['pitch']]} · {d['pitch']} pitch · Level {d['level']}")
+    if not _style(c, d["habits"], "they play"):
+        c.line("Nobody knows yet how this captain plays.")
+    _eleven(c, "The eleven", d["xi"])
+    if d["own"]:
+        c.line("This is your own side. Others have to beat it.")
+        c.keys.append([key(tg, "👑 My champion XI", "tm")])
+    else:
+        c.line(f"You bat first with your own XI. {champions.OVERS} overs each, and a tie keeps the throne.")
+        c.line("You have had your coins for a champion XI today." if d["paid"] else
+               f"{COINS} {W.CHAMPION_WIN:,} coins for your first win of the day.")
+        if d["live"]:
+            same = d["live"] == d["uid"]
+            c.keys.append([key(tg, "▶️ Continue" if same else "▶️ Finish your other match first", "g", "throne")])
+        elif d["tried"]:
+            c.line({"won": "✅ You beat them today.", "drawn": "🤝 You tied with them today."}
+                   .get(d["tried"], "You have faced them today.") + " Come back tomorrow.", True)
+        else:
+            c.keys.append([key(tg, "🏏 Take them on", "ts", d["uid"])])
+    c.keys.append([key(tg, "‹ Champion XIs", "thr", 0), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
+def my_champion(tg, d, note=""):
+    c, t = Card("👑 My champion XI"), d["throne"]
+    if note:
+        c.line(note, True)
+    if not d["champion"] and t is None:
+        c.line("Win any World Tour cup and your XI can sit on a throne here. Others take it on while "
+               "you are away, and it plays the way you do.", True)
+        if not _style(c, d["habits"], "you play"):
+            c.line("Every plan you choose in a T20 or ODI match teaches it.")
+        c.keys.append([key(tg, "‹ Champion XIs", "thr", 0), key(tg, "🌏 World Tour", "home")])
+        return c
+    on = bool(t and t["active"])
+    if on:
+        c.line(_reign(t)[0].upper() + _reign(t)[1:], True)
+        if t["rate"] is not None:
+            c.table(["Challenged", "Defended", "Beaten", "Defence rate"],
+                    [[t["met"], t["defended"], t["lost"], f"{t['rate']:.0f}%"]])
+        c.line(f"📍 {champions.HOMES[t['pitch']]} · {t['pitch']} pitch · Level {t['level']}")
+        if t["last"]:
+            c.table(["Challenger", "", "Their match"], [[n, "🛡" if o != "won" else "💥", text]
+                                                        for n, o, text in t["last"]])
+    else:
+        c.line("Your XI steps on the throne as it is now in /xi, with the ratings it has. Pick the "
+               "pitch where the others have to beat it.")
+        if t and t["met"]:
+            c.line("Your record is kept: " + _reign(t))
+    if not _style(c, d["habits"], "you play"):
+        c.line("It does not know you well yet, so a bot captain makes its choices. Every plan you "
+               "choose yourself in a T20 or ODI match teaches it.")
+    if on:
+        _eleven(c, "The eleven on the throne", t["xi"])
+        c.line("Changed your team in /xi? Press Update. You can pick another home pitch at any time. "
+               "A throne earns no coins, only a name.")
+        c.keys.append([key(tg, "🔄 Update my XI", "tp", champions.PITCHES.index(t["pitch"]))])
+    c.keys.extend(_rows([key(tg, ("✅ " if on and p == t["pitch"] else "🏟 ") + p, "tp", i)
+                         for i, p in enumerate(champions.PITCHES)], 3))
+    if on:
+        c.keys.append([key(tg, "⏸ Leave the throne", "tq")])
+    c.keys.append([key(tg, "‹ Champion XIs", "thr", 0), key(tg, "🌏 World Tour", "home")])
+    return c
+
+
 def _pages(c, tg, route, page, more):
     nav = []
     if page:
@@ -785,6 +981,8 @@ def mine(tg, data):
     d = data["duels"]
     c.line(f"👹 Bosses beaten: {p.get('bosses', 0)} · 🎬 Great moments: "
            f"{len(p.get('moments') or {})} of {len(moments.MOMENTS)}")
+    c.line(f"🏛 CMU champions beaten: {heritage.beaten(p)} of {len(heritage.STAGES)} · "
+           f"{heritage.star_count(p)} of {3 * len(heritage.STAGES)} stars")
     c.line(f"⚔️ Challenges: {d['won']} won, {d['tied']} tied, {d['lost']} lost")
     have = p.get("badges") or {}
     c.line(f"🎖 Badges: {len(have)} of {len(badges.BADGES)}")
@@ -813,7 +1011,8 @@ def history(tg, page, rows):
              f"Daily · Day {r.day}" if r.day else
              f"Boss · {boss.of(r.week).name}" if r.week else
              f"Moment · {moments.BY_ID[r.stage].title if r.stage in moments.BY_ID else r.stage}"
-             if r.fmt == "moment" else
+             if r.fmt == "moment" else "Champion XI" if r.fmt == "throne" else
+             f"CMU · {heritage.BY_ID[r.stage].stage.name}" if r.fmt == "heritage" else
              f"{T.FORMATS[r.fmt]['short']} · {T.BY_ID[r.stage].name}"
              + (f" · D{r.level}" if r.level else ""),
              r.detail + (f" {'★' * r.stars}" if r.stars else "")] for r in rows[:10]])
@@ -843,6 +1042,9 @@ def rewards(tg):
            f"{W.STREAK_PACK[1]}")
     c.line(f"👹 Weekly boss: {W.BOSS_WIN:,} coins for your first win of the week")
     c.line(f"🎬 Great moments: {W.MOMENT_WIN:,} coins for the first win of each")
+    c.line(f"🏛 CMU Heritage: {W.HERITAGE_WIN:,} coins for each champion, {W.HERITAGE_STAR:,} for each star. "
+           f"All {len(heritage.STAGES)}: {W.TROPHY_PACK} and {W.TROPHY_GEMS} gems")
+    c.line(f"👑 Another captain's champion XI: {W.CHAMPION_WIN:,} coins for your first win of the day")
     c.line("Packs go to your inventory. Open them with /openpack.")
     c.keys.append([key(tg, "🌏 World Tour", "home")])
     return c

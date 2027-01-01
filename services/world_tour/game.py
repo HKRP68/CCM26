@@ -21,7 +21,7 @@ from engine.approach_modifiers import BATTING_KEYS, BOWLING_KEYS
 from engine.sim import report as sim_report
 from services import bot_captain as bot, cipl_match as cm
 from services import fiveday_captain, fiveday_match as fd, fiveday_rules as D, mtest_match as M
-from services.world_tour import teams as T
+from services.world_tour import habits, heritage, teams as T
 
 ME, FOE = 1, 2
 #: Overs one tap can bowl: a single ball, one, a block, or until a wicket falls.
@@ -49,7 +49,7 @@ def new_match(stage, level, name, xi, rng=None):
                             "or all-rounders in your XI.")
     g = _blank(stage.fmt, name, xi, stage.name, T.build_xi(stage, level), stage.pitch,
                stage.ground, rng)
-    g.update(kind="tour", stage=stage.id, level=level, persona=stage.persona,
+    g.update(kind="heritage" if stage.heritage else "tour", stage=stage.id, level=level, persona=stage.persona,
              difficulty="hard" if level >= 2 else stage.difficulty)
     return g
 
@@ -271,11 +271,12 @@ def _coach(s):
 def _prepare(g):
     """Name the next bowler. Yours is the coach's suggestion until you change it."""
     s = g["live"]
+    g.pop("chose", None)
     if s["bowl_team_id"] == ME:
         with _coach(s):
             s["current_bowler"] = bot.pick_bowler(s)
     else:
-        s["current_bowler"] = bot.pick_bowler(s)
+        s["current_bowler"] = habits.bowler(g.get("habits"), s, bot.pick_bowler(s))
 
 
 def _over_move(g, asked, kind, arg):
@@ -286,7 +287,7 @@ def _over_move(g, asked, kind, arg):
         options = bowlers(g)
         if not arg.isdecimal() or int(arg) >= len(options):
             _wrong()
-        s["current_bowler"] = options[int(arg)]
+        s["current_bowler"], g["chose"] = options[int(arg)], True
         return
     if kind == "coach":
         pick = None
@@ -321,8 +322,10 @@ def _one_over(g, asked, pick):
     # In the middle of an over the other captain stays with the plan of the over.
     theirs = s.get("over_in_progress") and s[
         "bowling_approach" if asked == "bat" else "batting_approach"]
+    if not s.get("over_in_progress"):
+        habits.note(g, s, asked, pick)
     if asked == "bat":
-        s["bowling_approach"] = theirs or bot.pick_bowling_approach(s)
+        s["bowling_approach"] = theirs or habits.plan(g.get("habits"), "bowl", s, bot.pick_bowling_approach(s))
         with _coach(s):
             s["batting_approach"] = pick or bot.pick_batting_approach(s)
     else:
@@ -331,7 +334,7 @@ def _one_over(g, asked, pick):
             mine = pick or bot.pick_bowling_approach(s)
         # The other captain answers the bowler, never the plan you locked in.
         s["bowling_approach"] = None
-        s["batting_approach"] = theirs or bot.pick_batting_approach(s)
+        s["batting_approach"] = theirs or habits.plan(g.get("habits"), "bat", s, bot.pick_batting_approach(s))
         s["bowling_approach"] = mine
     bowler = s["current_bowler"]["name"]
     summary = cm.simulate_over(s, pause_after_delivery=g["pace"] == "b")
@@ -760,9 +763,17 @@ def facts(g):
         bowl=[dict(name=n, wickets=w, runs=r) for n, (w, r) in bowls.items()])
 
 
+def stage_of(g):
+    """The side of a match that has stars to win, or ``None``."""
+    if g["kind"] == "heritage":
+        return heritage.BY_ID[g["stage"]].stage
+    return T.BY_ID[g["stage"]] if g["kind"] == "tour" else None
+
+
 def stars(g):
     """``[won, second, third]``. The two goals only count in a match you win."""
-    if g["kind"] != "tour" or g["phase"] != "done" or g["result"]["outcome"] != "won":
+    stage = stage_of(g)
+    if stage is None or g["phase"] != "done" or g["result"]["outcome"] != "won":
         return [False, False, False]
     seen = facts(g)
-    return [True] + [T.goal_met(goal, seen) for goal in T.BY_ID[g["stage"]].stars]
+    return [True] + [T.goal_met(goal, seen) for goal in stage.stars]
