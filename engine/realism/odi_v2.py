@@ -47,6 +47,8 @@ def validate(config):
         raise ValueError("Invalid ODI V2 configuration.")
     if not 0 <= config.get("lower_order_wicket_relief", 0) <= 1:
         raise ValueError("Invalid ODI V2 lower-order wicket relief.")
+    if config.get("batting_survival_model", 0) not in (0, 1):
+        raise ValueError("Invalid ODI batting survival model.")
     for key, width in (("pitch", 6), ("pitch_envelope", 5), ("batting", 3), ("bowling", 3)):
         if any(len(row) != width or not all(math.isfinite(value) for value in row)
                for row in config[key].values()):
@@ -190,6 +192,17 @@ def _environment(ctx, cfg, profile):
     return bounded(danger, -0.13, 0.34), dew, wind, heat, degradation * wear
 
 
+def batting_ability_deficit(rating, cfg):
+    """Continuous batting weakness, independent of lineup position.
+
+    Opt in via pinned match settings: existing saved matches keep the exact
+    previous probability model. The correction saturates below rating 40.
+    """
+    if cfg.get("batting_survival_model", 0) != 1:
+        return 0.0
+    return bounded((78.0 - rating) / 38.0)
+
+
 def baseline(ctx, cfg):
     from engine.realism.odi import _rate_shape, run_expectancy, boundary_expectancy, _reference
 
@@ -207,7 +220,9 @@ def baseline(ctx, cfg):
     quality = math.tanh((batter - 72) / 28)
     x = ctx.extra
     faced = max(0, ctx.balls_faced)
-    settled = min(1.0, faced / 45)
+    weakness = batting_ability_deficit(batter, cfg)
+    # A long stay can improve familiarity but cannot replace technique.
+    settled = min(1.0, faced / 45) * (1 - 0.45 * weakness)
     fatigue = x["workload"].penalty
     stand = min(1.0, x.get("stand", 0) / 66)
     confidence = bounded((ctx.batter_runs - 0.73 * faced) / 25, -0.65, 0.65) * settled
@@ -235,8 +250,13 @@ def baseline(ctx, cfg):
                   - 0.051 * confidence + 0.028 * recent_wickets * (1 - settled)
                   - 0.068 * stand - 0.09 * fatigue + 0.045 * fielding
                   + 0.07 * tail - tail_relief - 0.03 * dew + 0.011 * dots)
-    runs = run_expectancy(base) * pitch_runs * cfg["phase_scoring"][ctx.phase] * math.exp(bounded(runs_log, -0.53, 0.43))
-    wicket = base["Wicket"] * pitch_wickets * math.exp(bounded(wicket_log, -0.72, 0.82))
+    # Keep the existing environmental bounds; apply a separate skill term so
+    # a specialist bowler opening the batting cannot escape ability risk.
+    mismatch = bounded((bowler - batter) / 45)
+    skill_risk = weakness * (1.0 + 0.35 * mismatch)
+    runs = (run_expectancy(base) * pitch_runs * cfg["phase_scoring"][ctx.phase]
+            * math.exp(bounded(runs_log, -0.53, 0.43) - 0.35 * weakness))
+    wicket = base["Wicket"] * pitch_wickets * math.exp(bounded(wicket_log, -0.72, 0.82) + skill_risk)
     extras = bounded(base["Extras"] * (1 + (74 - bowler) * 0.004 + 0.19 * dew + 0.12 * wind),
                      0.006, 0.13)
     historical_rotation = _rotation_profile(version, digest, ctx.innings, ctx.phase,
@@ -247,12 +267,13 @@ def baseline(ctx, cfg):
                     + 0.05 * edge - 0.22 * danger - 0.023 * stand, 0.15, 0.78)
     dist = _rate_shape(base, runs, runs * share, bounded(wicket, 0.004, 0.15), extras)
     # Pass derived environmental state to the 25 tactical evaluations without mutating BallContext.
-    return dist, node, dict(meta, window=index, danger=danger, dew=dew, edge=edge)
+    return dist, node, dict(meta, window=index, danger=danger, dew=dew, edge=edge,
+                            ability_deficit=weakness)
 
 
 def execution(ctx, meta, attack, difficulty):
     """Marginal delivery execution states, integrated into the outcome weights."""
-    settle = min(1.0, ctx.balls_faced / 40)
+    settle = min(1.0, ctx.balls_faced / 40) * (1 - 0.45 * meta.get("ability_deficit", 0))
     fatigue = ctx.extra["workload"].penalty
     edge = meta["edge"]
     danger = meta["danger"]
@@ -281,6 +302,10 @@ def tactical_weights(base, ctx, cfg, bat, bowl, meta, trait_hook):
         bat = bowl = "balanced"
     bat_run, bat_boundary, bat_risk = cfg["batting"][bat]
     bowl_run, bowl_boundary, bowl_risk = cfg["bowling"][bowl]
+    # Defensive intent reduces attacking risk, not the risk of being beaten.
+    # Preserve the full tactical benefit for skilled batters.
+    if bat_risk < 0:
+        bat_risk *= 1 - 0.60 * meta.get("ability_deficit", 0)
     attack = max(0.0, bat_risk)
     protection = max(0.0, -bat_risk)
     control = max(0.0, -bowl_risk)
