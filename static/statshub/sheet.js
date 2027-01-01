@@ -113,7 +113,7 @@
     const board = await HQ.private(`/api/me/team/${ov.tournament.id}/${id}`), team = HQ.teams[id];
     return [own.length > 1 && h("div", { class: "strip" }, own.map((m) => link(T("xi/" + m.id), { class: "chip" + (m.id === id ? " on" : "") }, m.name))),
       HQ.club.coat(team, "Your team for every match, until you change it"), editor(board, team, ov.tournament),
-      note("Right after the toss the bot takes the right team by itself: the Bat First XI when you bat first, the Bowl First XI when you bowl first. Nobody else can see it before. If someone is injured by then, one of your Impact options takes the place. Until Start Match you can still swap someone with an Impact option: send /change in the match group.")];
+      note("Right after the toss the bot takes the right team by itself: the Bat First XI when you bat first, the Bowl First XI when you bowl first. Nobody else can see it before. If someone is injured by then, one of your Impact options takes the place. Until Start Match you can still change it: send /change in the match group.")];
   };
   /* On My club: only when the team isn't named or can't play like that. */
   function reminder(own) {
