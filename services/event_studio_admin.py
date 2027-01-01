@@ -17,7 +17,8 @@ from models_events import (
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
 from services import event_studio_operations as operations
-from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_rerun as rerun, event_studio_seats as seats
+from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_report as reports
+from services import event_studio_rerun as rerun, event_studio_seats as seats
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -80,11 +81,32 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
             labels[item.id] = operations.STATUS_LABELS[label]
         if len(events) == 100:
             break
+    totals = reports.overview(db, [item.id for item in events]) if not event else {}
+    periods = {}
+    for item in events if not event else ():
+        rev = studio.revision(db, item, published=bool(item.published_number))
+        zone = rev.config["timezone"]
+        try:
+            periods[item.id] = [reports.local(value, zone) for value in (
+                (item.opens_at, item.closes_at) if item.published_number else
+                (rev.config["opens_at"], rev.config["closes_at"])) if value]
+        except ValueError:
+            periods[item.id] = []  # A draft may still hold dates that can not be read.
+        totals[item.id]["limit"] = (seats.limit(seats.current(db, item, rev.config)) if item.published_number else None)
     admin_state = operations.state(db, event) if event else None
     revision = studio.revision(db, event, published=bool(event.published_number)) if event else None
     current = config if config is not None else revision.config if revision else studio.defaults()
     if event and event.published_number:
         current = operations.public_config(db, event, current)
+    matches = report = None
+    if event and event.published_number:
+        view = request.values.get("matches")
+        if view not in reports.VIEWS:
+            stuck = reports.overview(db, [event.id])[event.id]["stuck"]
+            view = "stuck" if stuck else "open" if event.status in deletion.ACTIVE else "all"
+        matches = reports.matches(db, event, current, view, request.values.get("find"), now)
+        if request.args.get("report"):
+            report = reports.report(db, event, current)
     step = request.form.get("step") or request.args.get("step") or (
         (admin_state.resume_step or admin_state.last_step) if admin_state else "") or "event"
     incomplete = (admin_state.incomplete or {}).get(step, {}) if admin_state and event.status == "draft" else {}
@@ -103,13 +125,6 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                 "enrolled": db.scalar(select(func.count()).select_from(entries.subquery())),
                 "results": db.execute(select(StudioGame.status, func.count()).where(
                     StudioGame.enrollment_id.in_(entries)).group_by(StudioGame.status)).all(),
-                "recent_fixtures": db.execute(select(StudioGame.id, StudioGame.fixture_key, StudioGame.status,
-                                                     StudioGame.deadline, StudioGame.failure_type)
-                                             .where(StudioGame.enrollment_id.in_(entries))
-                                             .order_by(StudioGame.id.desc()).limit(25)).all(),
-                "editable_campaigns": db.scalars(select(StudioGame).where(
-                    StudioGame.enrollment_id.in_(entries), StudioGame.status.in_(("locked", "scheduled")),
-                    StudioGame.started_at.is_(None)).order_by(StudioGame.id).limit(50)).all(),
                 "claims": db.execute(select(StudioEntitlement.claimed_at.is_not(None), func.count()).where(
                     StudioEntitlement.enrollment_id.in_(entries)).group_by(
                         StudioEntitlement.claimed_at.is_not(None))).all(),
@@ -154,10 +169,6 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                 events_activity["award_art_ready"] = set(db.scalars(
                     select(StudioAwardMedia.competition_id).join(StudioCompetition)
                     .where(StudioCompetition.event_id == event.id, StudioAwardMedia.generated_at.is_not(None))))
-                events_activity["canonical"] = db.scalars(
-                    select(StudioFixture).join(StudioCompetition, StudioCompetition.id == StudioFixture.competition_id)
-                    .where(StudioCompetition.event_id == event.id)
-                    .order_by(StudioFixture.failure_at.is_(None), StudioFixture.id.desc()).limit(50)).all()
                 events_activity["delivery"] = db.scalars(select(StudioGroupNotice).join(StudioCompetition)
                     .where(StudioCompetition.event_id == event.id)
                     .order_by(StudioGroupNotice.id.desc()).limit(30)).all()
@@ -197,6 +208,8 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                            last_step=admin_state.last_step if admin_state else None,
                            saved_fixtures=bool(revision and revision.config.get("fixtures")),
                            squad_cards_json=json.dumps(_squad_cards(db, current), ensure_ascii=False),
+                           totals=totals, periods=periods, matches=matches, report=report,
+                           fixture_rows=(reports.schedule_rows(current) if event and event.status != "draft" else []),
                            step=step, checklist=checklist, steps=list(operations.STEP_TITLES.items()),
                            checklist_saved=not (preview or error),
                            leagues=db.scalars(select(ChallengeLeague).order_by(ChallengeLeague.name).limit(200)).all(),
@@ -569,6 +582,10 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     play.resolve_technical_failure(db, event, int(request.form["game_id"]), _actor(),
                                                    request.form.get("reason", ""), datetime.utcnow())
                     preview = None
+                elif action == "retry_match":
+                    play.retry_game(db, event, int(request.form["game_id"]), _actor(),
+                                    request.form.get("reason", ""), datetime.utcnow())
+                    preview = None
                 elif action in ("pause", "resume", "archive", "retry", "cancel", "extend_event"):
                     if action in ("cancel", "archive") and request.form.get("confirm") != "yes":
                         raise ValueError("Confirm this event operation.")
@@ -599,6 +616,9 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     flash("Event Studio changes saved.", "info")
                 if getattr(g, "studio_step_issue", None):
                     flash(g.studio_step_issue, "info")
+                if request.form.get("matches"):
+                    return redirect(url_for("admin_event_studio_detail", event_id=event_id, _anchor="matches",
+                                            matches=request.form["matches"], find=request.form.get("find") or None))
                 step = getattr(g, "studio_next_step", None) or request.form.get("step") or None
                 return redirect(url_for("admin_event_studio_detail", event_id=event_id, step=step))
             except studio.Conflict as exc:

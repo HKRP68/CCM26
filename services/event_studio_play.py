@@ -1376,6 +1376,26 @@ def extend_deadline(db, event, game_id, deadline, actor, reason, now):
     }))
 
 
+def retry_game(db, event, game_id, actor, reason, now):
+    """Let the worker try one failed match again from its last saved state."""
+    reason = reason.strip()
+    if not reason or len(reason) > 500:
+        raise ValueError("Enter a reason of up to 500 characters.")
+    if event.status not in ("scheduled", "live", "closing"):
+        raise ValueError("Matches can be retried while the event is running.")
+    entry = db.scalar(select(StudioEnrollment).join(StudioGame)
+                      .where(StudioGame.id == game_id, StudioEnrollment.event_id == event.id))
+    if entry is None:
+        raise ValueError("The match is outside this event.")
+    game = studio.lock(db, StudioGame, game_id)
+    if game.status not in PENDING or game.failure_at is None:
+        raise ValueError("This match is not stuck.")
+    db.add(StudioAudit(event_id=event.id, actor=actor, action="retry_match", detail={
+        "reason": reason, "game_id": game.id, "failure_type": game.failure_type}, created_at=now))
+    game.failure_at = game.failure_type = game.retry_at = None
+    game.version += 1
+
+
 def resolve_technical_failure(db, event, game_id, actor, reason, now):
     """Close verified failed official state without minting an innings or reward."""
     reason = reason.strip()

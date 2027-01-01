@@ -777,7 +777,7 @@ def _exercise_competition_routes():
     with client.session_transaction() as state:
         state["admin"] = True
     response = client.get(f"/events/studio/{event}")
-    assert response.status_code == 200 and b"Canonical fixtures and technical operations" in response.data
+    assert response.status_code == 200 and b"Manage match" in response.data
 
 
 @pytest.mark.parametrize("width", [375, 1200])

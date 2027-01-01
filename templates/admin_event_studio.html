@@ -263,12 +263,19 @@
         <button class="btn btn-ghost" type="submit">Filter</button>
       </form>
       {% if events %}
-      <div class="studio-scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Revision</th><th scope="col">Actions</th></tr></thead>
+      <div class="studio-scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Dates</th><th scope="col">Players</th><th scope="col">Stuck matches</th><th scope="col">Rewards claimed</th><th scope="col">Actions</th></tr></thead>
       <tbody>{% for item in events %}{% set url = url_for('admin_event_studio_detail', event_id=item.id) %}
-        <tr><td><a href="{{ url }}">{{ item.name }}</a></td><td>{{ event_labels[item.id] }}</td><td>{{ item.draft_number }}</td>
+        <tr><td><a href="{{ url }}">{{ item.name }}</a></td><td>{{ event_labels[item.id] }}</td>
+          {% set total = totals[item.id] %}{% set sent = item.published_number %}
+          <td>{{ periods[item.id]|join(' to ') or 'Not set' }}</td>
+          <td>{% if sent %}{{ total.players }}{{ ' of ' ~ total.limit if total.limit else '' }}{% else %}—{% endif %}</td>
+          <td>{% if sent and total.stuck %}<a href="{{ url }}?matches=stuck#matches"><strong class="studio-field-error">{{ total.stuck }}</strong></a>{% else %}{{ 0 if sent else '—' }}{% endif %}</td>
+          <td>{% if sent %}{{ total.claimed }} of {{ total.rewards }}{% else %}—{% endif %}</td>
           <td><details><summary aria-label="Manage {{ item.name }}">Manage</summary><div class="studio-toolbar">
             <a href="{{ url }}{% if item.status != 'draft' %}#edit-event{% endif %}">Edit</a>
             <a href="{{ url }}">View Details</a>
+            {% if item.published_number %}<a href="{{ url }}#run-again">Run Again</a>
+            <a href="{{ url }}?report=1#event-report">Report</a>{% endif %}
             <a href="{{ url_for('admin_event_studio', copy=item.id) }}#create-event">Duplicate</a>
             <a href="{{ url_for('admin_event_studio_deletion', event_id=item.id) }}">Delete</a>
             {% if item.status in ('scheduled','live','paused','closing') %}
@@ -1150,53 +1157,7 @@
         </form>
       </details>
       {% endif %}
-      {% if config.kind == 'live' and event.status in ('scheduled', 'live', 'paused') %}
-      {% if activity and (activity.editable_campaigns or activity.canonical) %}
-      <details><summary>Edit an unplayed fixture window</summary>
-        {% for scope, fixtures in (('campaign', activity.editable_campaigns), ('competition', activity.canonical or [])) %}
-          {% for fixture in fixtures if fixture.status in ('locked','scheduled') and not fixture.started_at %}
-            <details><summary>{{ scope|capitalize }} fixture {{ fixture.id }} · {{ fixture.fixture_key }}</summary>
-              <form method="post">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="scope" value="{{ scope }}">
-                <input type="hidden" name="target_id" value="{{ fixture.id }}">
-                <input type="hidden" name="fixture_version" value="{{ fixture.version }}">
-                <div class="studio-grid">
-                  <label>Opens (UTC) <input name="opens_at" required value="{{ fixture.opens_at.isoformat() }}+00:00"></label>
-                  <label>Deadline (UTC) <input name="deadline" required value="{{ fixture.deadline.isoformat() }}+00:00"></label>
-                </div>
-                <label>Reason <input name="reason" maxlength="500" required></label>
-                <button class="btn btn-ghost" name="action" value="edit_fixture_window">Save Fixture Window</button>
-              </form>
-            </details>
-          {% endfor %}
-        {% endfor %}
-      </details>
-      {% endif %}
-      <details><summary>Extend a personal fixture</summary>
-        <form method="post">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="studio-grid">
-            <label>Fixture ID <input type="number" name="game_id" min="1" required></label>
-            <label>New start deadline ({{ config.timezone }}) <input type="datetime-local" name="deadline" required></label>
-            <label>Reason <input name="reason" maxlength="500" required></label>
-          </div>
-          <div class="studio-toolbar"><button class="btn btn-ghost" name="action" value="extend">Extend deadline</button></div>
-        </form>
-      </details>
-      {% endif %}
       {% if event.status in ('scheduled', 'live', 'paused', 'closing') %}
-      <details><summary>Resolve a verified engine failure</summary>
-        <form method="post">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="studio-grid">
-            <label>Official game ID <input type="number" name="game_id" min="1" required></label>
-            <label>Verified incident reason <input name="reason" maxlength="500" required></label>
-          </div>
-          <p>Records a no-result for a Live Event or restores one standalone attempt through an audited technical void.</p>
-          <button class="btn btn-ghost" name="action" value="resolve_failure">Resolve technical failure</button>
-        </form>
-      </details>
       <details id="cancel-event"><summary>Cancel event</summary>
         <form method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -1212,7 +1173,75 @@
         </form>
       </details>
       {% endif %}
-      {% for entry in audit %}<p>{{ entry.created_at.strftime('%Y-%m-%d %H:%M') }} UTC · {{ entry.actor }} · {{ entry.action }} · {{ entry.detail.reason }}</p>{% endfor %}
+      {% for entry in audit %}<p>{{ entry.created_at.strftime('%Y-%m-%d %H:%M') }} UTC · {{ entry.actor }} · {{ entry.action|replace('_', ' ')|capitalize }}{% if entry.detail.reason %} · {{ entry.detail.reason }}{% endif %}</p>{% endfor %}
+    </section>
+    {% if matches %}
+    <section class="studio-panel" id="matches"><h3>Matches</h3>
+      <form method="get" action="#matches" class="studio-toolbar">
+        <label>Show <select name="matches">{% for key, title in matches.views.items() %}<option value="{{ key }}"{% if key == matches.view %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+        <label>Find <input type="search" name="find" value="{{ matches.search }}" placeholder="Player, Telegram ID or match ID"></label>
+        <button class="btn btn-ghost" type="submit">Show</button>
+      </form>
+      {% if matches.rows %}
+      <p class="studio-hint">{% if matches.total > matches.rows|length %}Showing {{ matches.rows|length }} of {{ matches.total }}. Search for a player to narrow it down.{% else %}{{ matches.total }} match{{ '' if matches.total == 1 else 'es' }}.{% endif %} Times are in {{ config.timezone }}.</p>
+      <div class="studio-scroll" tabindex="0" role="region" aria-label="Matches">
+        <table><thead><tr><th scope="col">ID</th><th scope="col">Match</th><th scope="col">Player or room</th><th scope="col">Status</th><th scope="col">Opens</th><th scope="col">Deadline</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{% for row in matches.rows %}
+          <tr><td>{{ row.id }}</td><td>{{ row.name }}{% if row.teams %}<br>{{ row.teams }}{% endif %}</td><td>{{ row.who }}</td>
+          <td>{% if row.stuck %}<strong class="studio-field-error">Stuck</strong> · {% endif %}{{ row.status }}{% if row.failure %}<br>{{ row.failure }}{% endif %}</td>
+          <td>{{ row.opens }}</td><td>{{ row.deadline }}</td>
+          <td>{% if row.can_move or row.can_extend or row.can_repair %}<details><summary aria-label="Manage match {{ row.id }}">Manage</summary>
+            {% macro hidden() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="matches" value="{{ matches.view }}"><input type="hidden" name="find" value="{{ matches.search }}">
+              <input type="hidden" name="{{ 'game_id' if row.scope == 'campaign' else 'target_id' }}" value="{{ row.id }}">{% endmacro %}
+            {% if row.can_repair %}
+            <form method="post">{{ hidden() }}
+              <label>Reason <input name="reason" maxlength="500" required></label>
+              <div class="studio-toolbar">
+                <button class="btn btn-primary btn-sm" name="action" value="{{ 'retry_match' if row.scope == 'campaign' else 'retry_fixture' }}">Retry</button>
+                <button class="btn btn-ghost btn-sm" name="action" value="{{ 'resolve_failure' if row.scope == 'campaign' else 'void_fixture' }}" onclick="return confirm('End this match without a result? This can not be undone.');">{{ 'No Result' if config.kind == 'live' else 'Give the Attempt Back' }}</button>
+              </div>
+            </form>
+            {% endif %}
+            {% if row.can_extend %}
+            <form method="post">{{ hidden() }}
+              <label>New deadline <input type="datetime-local" name="deadline" required value="{{ row.deadline_value }}"></label>
+              <label>Reason <input name="reason" maxlength="500" required></label>
+              <button class="btn btn-ghost btn-sm" name="action" value="{{ 'extend' if row.scope == 'campaign' else 'extend_fixture' }}">Extend</button>
+            </form>
+            {% endif %}
+            {% if row.can_move %}
+            <form method="post">{{ hidden() }}
+              <input type="hidden" name="scope" value="{{ row.scope }}">{% if row.scope == 'campaign' %}<input type="hidden" name="target_id" value="{{ row.id }}">{% endif %}
+              <input type="hidden" name="fixture_version" value="{{ row.version }}">
+              <label>Opens <input type="datetime-local" name="opens_at" required value="{{ row.opens_value }}"></label>
+              <label>Deadline <input type="datetime-local" name="deadline" required value="{{ row.deadline_value }}"></label>
+              <label>Reason <input name="reason" maxlength="500" required></label>
+              <button class="btn btn-ghost btn-sm" name="action" value="edit_fixture_window">Save Times</button>
+            </form>
+            {% endif %}
+          </details>{% else %}—{% endif %}</td></tr>
+        {% endfor %}</tbody></table>
+      </div>
+      {% else %}<p>{{ 'No stuck matches.' if matches.view == 'stuck' and not matches.search else 'No matches found.' }}</p>{% endif %}
+    </section>
+    {% endif %}
+    <section class="studio-panel" id="event-report"><h3>Event report</h3>
+      {% if report %}
+      <div class="studio-scroll" tabindex="0" role="region" aria-label="How far players got">
+        <table><thead><tr><th scope="col">Players who</th><th scope="col">Count</th><th scope="col">Of all who joined</th></tr></thead>
+        <tbody>{% for row in report.steps %}<tr><td>{{ row.label }}</td><td>{{ row.count }}</td><td>{{ '—' if row.share is none else row.share ~ '%' }}</td></tr>{% endfor %}</tbody></table>
+      </div>
+      <div class="studio-scroll" tabindex="0" role="region" aria-label="Rewards paid">
+        <table><thead><tr><th scope="col">Rewards claimed</th><th scope="col">Paid</th><th scope="col">Budget</th></tr></thead>
+        <tbody>{% for row in report.paid %}<tr><td>{{ row.name }}</td><td>{{ '{:,}'.format(row.paid) }}</td><td>{{ '{:,}'.format(row.budget) }}</td></tr>{% endfor %}
+          <tr><td>Packs and cards</td><td>{{ report.extras }}</td><td>—</td></tr></tbody></table>
+      </div>
+      <p class="studio-hint">Counted just now. Each player counts once.</p>
+      {% else %}
+      <p>How many players joined, played, finished and claimed, and what was paid.</p>
+      <a class="btn btn-ghost" href="{{ url_for('admin_event_studio_detail', event_id=event.id, report=1) }}#event-report">Show Report</a>
+      {% endif %}
     </section>
     <section class="studio-panel"><h3>Activity</h3>
       <p>{{ activity.enrolled }} enrolled · {{ config.fixtures|length }} fixtures per campaign</p>
@@ -1231,27 +1260,18 @@
         {% for room, seats, humans, host in activity.competitions %}
         <p>Room {{ room.id }}{% if room.command_code %} · {{ room.command_code }}{% endif %} · {{ room.kind|title }} · {{ room.status|title }} · {{ host }} · {{ humans }} human / {{ seats - humans }} AI
            {% if room.id in activity.award_art_ready %} · <a href="{{ url_for('admin_event_award_art', event_id=event.id, room_id=room.id, name='champion') }}">Champion graphic</a>{% endif %}
-           {% if room.status == 'lobby' %} · closes {{ room.join_until.isoformat() }} UTC{% endif %}</p>
-        {% else %}<p>No competitions have been created.</p>{% endfor %}
-      </details>
-      <details><summary>Canonical fixtures and technical operations</summary>
-        {% for fixture in activity.canonical %}
-        <p>#{{ fixture.id }} · Room {{ fixture.competition_id }} · {{ fixture.fixture_key }} · {{ fixture.status }} · {{ fixture.deadline.isoformat() }} UTC{% if fixture.failure_type %} · {{ fixture.failure_type }}{% endif %}</p>
-        {% endfor %}
-        {% if event.status in ('scheduled','live','paused','closing') %}
-        <form method="post">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="studio-grid">
-            <label>Room or fixture ID <input name="target_id" type="number" min="1" required></label>
+           {% if room.status == 'lobby' %} · closes {{ room.join_until.strftime('%d %b %Y, %H:%M') }} UTC{% endif %}</p>
+        {% if room.status == 'lobby' and event.status in ('scheduled','live','paused','closing') %}
+        <details><summary aria-label="Close room {{ room.id }}">Close this lobby</summary>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="target_id" value="{{ room.id }}">
             <label>Reason <input name="reason" maxlength="500" required></label>
-            <label>New deadline for extensions <input name="deadline" type="datetime-local"></label>
-          </div>
-          <button class="btn btn-ghost" name="action" value="close_lobby">Close pre-start lobby</button>
-          <button class="btn btn-ghost" name="action" value="extend_fixture">Extend fixture</button>
-          <button class="btn btn-ghost" name="action" value="retry_fixture">Retry engine checkpoint</button>
-          <button class="btn btn-ghost" name="action" value="void_fixture">Record technical no-result</button>
-        </form>
+            <button class="btn btn-ghost btn-sm" name="action" value="close_lobby">Close Lobby</button>
+          </form>
+        </details>
         {% endif %}
+        {% else %}<p>No competitions have been created.</p>{% endfor %}
       </details>
       {% if news_preview %}
       <details><summary>Tournament news</summary>
@@ -1276,28 +1296,16 @@
         {% endfor %}
       </details>
       {% endif %}
-      {% if activity.recent_fixtures %}
-      <details><summary>Recent personal fixture records</summary>
-        <div class="studio-scroll" tabindex="0" role="region" aria-label="Recent fixtures">
-          <table><thead><tr><th scope="col">ID</th><th scope="col">Fixture</th><th scope="col">Status</th><th scope="col">Deadline UTC</th><th scope="col">Last engine failure</th></tr></thead>
-          <tbody>{% for id, key, status, cutoff, failure in activity.recent_fixtures %}
-          <tr><td>{{ id }}</td><td>{{ key }}</td><td>{{ status|replace('_', ' ') }}</td><td>{{ cutoff.isoformat() }}</td><td>{{ failure or "—" }}</td></tr>
-          {% endfor %}</tbody></table>
-        </div>
-      </details>
-      {% endif %}
     </section>
     {% endif %}
     {% if config.fixtures and event.status != 'draft' %}
     <section class="studio-panel"><h3>Fixture schedule</h3>
+      <p class="studio-hint">As published. Times are in {{ config.timezone }}.</p>
       <div class="studio-scroll" tabindex="0" role="region" aria-label="Fixture schedule">
-        <table><thead><tr><th scope="col">Fixture</th><th scope="col">Round</th><th scope="col">Home</th><th scope="col">Away</th><th scope="col">Opens</th><th scope="col">Deadline</th><th scope="col">Pitch</th><th scope="col">Venue</th><th scope="col">Weather</th></tr></thead>
-        <tbody>{% for row in config.fixtures %}
-          {% set ground = config.fixture_overrides.get(row.key) or {} %}
-          <tr><td>{{ row.key }}</td><td>{{ row.round }}</td><td>{{ row.home }}</td><td>{{ row.away }}</td><td>{{ stamp(row.opens_at) }}</td><td>{{ stamp(row.deadline) }}</td>
-          <td>{{ ground.pitch or row.pitch or config.pitch }}</td>
-          <td>{{ ground.venue or row.venue or config.venue or "—" }}</td>
-          <td>{{ ground.weather or row.weather or config.weather or "—" }}</td></tr>{% endfor %}</tbody></table>
+        <table><thead><tr><th scope="col">Match</th><th scope="col">Round</th><th scope="col">Home</th><th scope="col">Away</th><th scope="col">Opens</th><th scope="col">Deadline</th><th scope="col">Pitch</th><th scope="col">Venue</th><th scope="col">Weather</th></tr></thead>
+        <tbody>{% for row in fixture_rows %}
+          <tr><td>{{ row.name }}</td><td>{{ row.round }}</td><td>{{ row.home }}</td><td>{{ row.away }}</td><td>{{ row.opens }}</td><td>{{ row.deadline }}</td>
+          <td>{{ row.pitch }}</td><td>{{ row.venue }}</td><td>{{ row.weather }}</td></tr>{% endfor %}</tbody></table>
       </div>
     </section>
     {% endif %}
