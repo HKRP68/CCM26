@@ -15,9 +15,9 @@ captain can reorder the batting or swap with the five named Impact options, nobo
 
 **Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_team_sheet` 49, `test_match_ready` 23, 43 files in all with only the failures above. Not tried with a live bot.
 
-**Pending**: a pull request, when the user asks for one; then the owner deploys the main bot (Stats HQ only has a new note).
+**Pending**: pull request #738 is merged into `main`; the owner deploys the main bot (Stats HQ only has a new note).
 
-**Next step**: ask the user whether to open and merge the pull request.
+**Next step**: nothing is open. After the deploy, `/change` should be tried once in a warm-up match.
 
 ## 2026-12-31 (7): World Tour, stronger opponents (COMPLETE on the branch, not on `main`)
 
