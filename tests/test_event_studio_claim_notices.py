@@ -14,7 +14,7 @@ import models_events  # noqa: F401
 from database import Base
 from models import User
 from models_events import (StudioClaimNotice, StudioCompetition, StudioCompetitionReward, StudioEnrollment,
-                           StudioEntitlement, StudioEvent, StudioParticipant, StudioRevision)
+                           StudioEntitlement, StudioEvent, StudioGame, StudioParticipant, StudioResult, StudioRevision)
 from services import event_studio as studio, event_studio_claim_notices as notices
 
 CLOSE = datetime(2026, 12, 10, 12)
@@ -60,7 +60,13 @@ def _seed(session, **settings):
                                      revision=1, roster=[])
             db.add(entry)
             db.flush()
-            db.add(StudioEntitlement(enrollment_id=entry.id, source="x", game_id=n + 1, tier="free",
+            game = StudioGame(enrollment_id=entry.id, fixture_key="challenge", status="completed", home="a", away="b",
+                              opens_at=CLOSE - timedelta(days=1), deadline=CLOSE, due_at=CLOSE)
+            db.add(game)
+            db.flush()
+            db.add(StudioResult(game_id=game.id, kind="completed", winner="a", detail={}, recorded_at=CLOSE))
+            db.flush()
+            db.add(StudioEntitlement(enrollment_id=entry.id, source="x", game_id=game.id, tier="free",
                                      assets={} if n == 2 else {"coins": 5}, expires_at=EXPIRES,
                                      claimed_at=CLOSE if n == 3 else None))
         room = StudioCompetition(event_id=event.id, revision=1, kind="solo", status="completed",

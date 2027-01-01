@@ -10,7 +10,7 @@ from database import Base
 from models import User
 from models_events import (StudioAudit, StudioCompetition, StudioCompetitionReward, StudioContribution,
                            StudioEnrollment, StudioEntitlement, StudioEvent, StudioFixture, StudioFixtureResult,
-                           StudioGame, StudioParticipant, StudioRevision)
+                           StudioGame, StudioParticipant, StudioResult, StudioRevision)
 from services import event_studio as studio, event_studio_play as play, event_studio_report as reports
 
 NOW = datetime(2026, 12, 5, 12)
@@ -62,6 +62,8 @@ def _seed(db, slug="cup"):
     db.add_all(games)
     db.flush()
     games[4].failure_at, games[4].failure_type, games[4].retry_at = NOW, "KeyError", NOW + timedelta(hours=1)
+    db.add_all(StudioResult(game_id=games[n].id, kind="completed", winner="a", detail={}, recorded_at=NOW) for n in (0, 3))
+    db.flush()
     db.add(StudioEntitlement(enrollment_id=games[0].enrollment_id, source="x", game_id=games[0].id, tier="free",
                              assets={"coins": 120}, expires_at=NOW, claimed_at=NOW))
     db.add(StudioEntitlement(enrollment_id=games[3].enrollment_id, source="x", game_id=games[3].id, tier="free",

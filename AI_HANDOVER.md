@@ -10,7 +10,7 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 5. Run it again with new dates: DONE
 6. Better events list: DONE
 7. Buttons on each match: DONE
-8. Less code-like text: blackout dates, venue countries reminder hours and published fixtures DONE
+8. Less code-like text: blackout dates, venue countries, reminder hours and published fixtures DONE
 9. Event report: DONE
 10. Player preview: DONE
 
@@ -29,11 +29,13 @@ The owner asked what would make CMU Event Studio better, got a list of ten, and 
 - Tournament awards were never part of the budget check. Review now says what they can add; the check itself is unchanged, so old drafts still publish.
 
 **Modified files**
-- New `services/event_studio_seats.py` (limit, places left, check, change). `event_studio.py`, `_play.py`, `_competition.py`, `_operations.py`, `_awards.py` (`liability`), `_admin.py`, `competition_universe.py`, `handlers/event_competitions.py`, `static/js/events_hub.js`, `static/js/event_studio_admin.js`, `templates/admin_event_studio.html`, `docs/events-studio.md`, test files. New `services/event_studio_announce.py`, `tests/test_event_studio_announce.py`; `models_events.py`, `event_studio_worker.py`, `event_studio_deletion.py`.
+- New `services/event_studio_seats.py` (limit, places left, check, change). `event_studio.py`, `_play.py`, `_competition.py`, `_operations.py`, `_awards.py` (`liability`), `_admin.py`, `competition_universe.py`, `handlers/event_competitions.py`, `static/js/events_hub.js`, `static/js/event_studio_admin.js`, `templates/admin_event_studio.html`, `docs/events-studio.md`, test files. New `services/event_studio_announce.py`, `tests/test_event_studio_announce.py`; `models_events.py`, `event_studio_worker.py` (launch posts and reminders; a failure in one does not stop the other jobs), `event_studio_deletion.py`. New `event_studio_claim_notices.py`, `event_studio_rerun.py`, `event_studio_report.py`, `event_studio_preview.py`, `templates/event_studio_preview.html` and a test file for each; `event_studio_commands.py` (`free_ids`).
 
-**Tests** (`python -m pytest -q --asyncio-mode=auto tests/<file>`, each file alone): `test_event_studio`, `test_event_competitions`, `_wizard`, `_awards`, `_star_shop`, `_entry`, `test_competition_universe`, `test_event_rich_ui`, `test_live_event_gameplay_registration` pass but for the old failures.
+**Tests** (`python -m pytest -q --asyncio-mode=auto tests/<file>`, each file alone): all 32 files `test_event*`, `test_live_event*`, `test_competition*`, `test_cricket_portal_competitions`, `test_match_card_event_identity`, `test_button_access`, `test_bot_menu_commands` pass but for the old failures below. Twelve browser tests skip unless `chromium` is on the PATH (`PATH=$PATH:/opt/pw-browsers` here, and the launch needs `--no-sandbox`); run that way, all twelve pass.
 
 **Known bugs, not ours** (the same four fail in a clean worktree of `7adbd33`): `test_event_studio_entry::test_a_membership_requirement_admits_only_that_tier_and_above`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_event_studio::test_tied_odi_and_t20_use_competition_points`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
+
+**PostgreSQL check** (throwaway PostgreSQL 16, UTF-8, each test in its own schema): announce, claim notices, rerun, report, preview, wizard, deletion, awards, star shop, competitions and `test_event_studio` pass there, except the known `test_tied_odi_and_t20_use_competition_points`. Use a UTF-8 database: with the C locale two deletion tests fail on an emoji.
 
 **Next step**: nothing is left from the ten. Not merged and no pull request: the owner decides. After a deploy, check one real post of a launch announcement; only a stand-in for Telegram was used here.
 
