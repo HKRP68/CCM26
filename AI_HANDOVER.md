@@ -2,7 +2,7 @@
 
 **Owner feedback**: did not like "The Seventh Ball", and said the commentary sounded like train announcements. Do not use a synthetic voice again.
 
-**In progress**: the opening shot is still rendering; final assembly and a visual check follow. It is a 9-second sample in a new style: no-ball step, rewind, "23 needed", then hero cards for Taylor, Nortje and Sammy. Source is in `tools/two_white_lines/`. No bot code changed, so the bot test suites were not run.
+**Completed and sent to the owner**: a 9-second sample (1080x1920, 30 fps, 270 frames, 17 MB, -13.6 LUFS; frames checked by eye) in a new style: no-ball step, rewind, "23 needed", then hero cards for Taylor, Nortje and Sammy. Source is in `tools/two_white_lines/`. No bot code changed, so the bot test suites were not run.
 
 **Pending**: the owner's verdict on the sample, whether the names match the photos, and then the rest of the film (30 seconds in all).
 
