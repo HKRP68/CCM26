@@ -5,7 +5,7 @@ Pull request #737 (the first small rise) is merged. The owner then said: "make m
 **Why it was easy**: #737 was measured with an XI of 88. Regular players have stronger XIs with trait cards. An XI of 93 with level 3 traits, played by the coach, won 74% of the T20 ladder and all its matches against the first four sides.
 
 **Completed**
-- Levels up again by 2 to 7. T20 82, 86, 88, 90, 91, 92, 94, 95, 96, 98; ODI 82, 86, 90, 91, 93, 95, 97, 98; Test 80, 85, 89, 92, 94, 96, 97. Nobody is above 99. Traits of a side follow its level, so they are stronger too.
+- Levels up again by 2 to 6. T20 82, 86, 88, 90, 91, 92, 94, 95, 96, 98; ODI 82, 86, 90, 91, 93, 95, 97, 98; Test 80, 85, 89, 92, 94, 96, 97. Nobody is above 99. Traits of a side follow its level, so they are stronger too.
 - Their captains are sharper (`Stage.difficulty`): "normal" for the first side of each ladder, "hard" for all others.
 
 **Modified files**: `services/world_tour/teams.py` (levels and difficulty only), `docs/world-tour.md`.
