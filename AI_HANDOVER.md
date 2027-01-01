@@ -1,3 +1,25 @@
+## 2027-01-01: World Tour, much stronger opponents (COMPLETE on the branch, not on `main`)
+
+Pull request #737 (the first small rise) is merged. The owner then said: "make more harder. Users are winning so easily".
+
+**Why it was easy**: #737 was measured with an XI of 88. Regular players have stronger XIs with trait cards. An XI of 93 with level 3 traits, played by the coach, won 74% of the T20 ladder and all its matches against the first four sides.
+
+**Completed**
+- Levels up again by 2 to 6. T20 82, 86, 88, 90, 91, 92, 94, 95, 96, 98; ODI 82, 86, 90, 91, 93, 95, 97, 98; Test 80, 85, 89, 92, 94, 96, 97. Nobody is above 99. Traits of a side follow its level, so they are stronger too.
+- Their captains are sharper (`Stage.difficulty`): "normal" for the first side of each ladder, "hard" for all others.
+
+**Modified files**: `services/world_tour/teams.py` (levels and difficulty only), `docs/world-tour.md`.
+
+**Measured** (XI of 93, level 3 traits on five players, coach in charge, average over the ladder, before to now): T20 74% to 48% (136 and 135 matches), ODI 60% to 47% (145 and 144), Test 49% to 37% (175 each). About 14 to 25 matches a side, so a single side can be 20 points off. A beginner's XI of 80 without traits wins about 26 to 35% against the first side; a stop may be tried again without limit.
+
+**Left alone**: weekly bosses, daily chase, great moments, CMU champions (the ratings of the real finals, captain already "hard").
+
+**Known limit**: a challenge between friends that is half played at the deploy gives the second captain the stronger side.
+
+**Tests** (`python -m pytest -q --asyncio-mode=auto <file>`): `test_world_tour_champions` 16, `test_world_tour_game` 34, `test_world_tour_heritage`, `_store` and `test_tournament_only_guard` 71, `test_world_tour_telegram` and `test_button_access` 59, all pass. Not tried on a live Telegram chat.
+
+**Next step**: a pull request when the owner says yes, then deploy the main bot.
+
 ## 1 Jan 2027 (2): /change with every player, as rich text
 
 After #738 the user said that all players should be there in text to make changes, as in the rich texts. So the limit to the five
