@@ -378,3 +378,40 @@ def test_delete_restore_and_permanently_delete_in_the_dashboard(studio_page, wid
     page.get_by_role("button", name="Permanently Delete Event").click()
     assert page.get_by_text("No events in Recently Deleted.").is_visible()
     assert page.request.get(detail_url).status == 404
+
+
+def test_choosing_a_launch_post_does_not_block_publishing(studio_page):
+    """The choice is part of publishing, not of the draft, so it is no unsaved edit."""
+    with patch("services.event_studio_announce.official_group_id", return_value=-100777):
+        page = studio_page()
+        page.click('[data-step-to="publish"]')
+        page.select_option('[name="announce"]', "open")
+        assert page.locator("[data-studio-save-status]").inner_text() == "Saved"
+
+
+def test_reminder_hours_are_plain_numbers(studio_page):
+    page = studio_page()
+    page.click('[data-step-to="timing"]')
+    field = page.locator('[data-config-path="notifications.reminders_hours"]')
+    assert field.input_value() == "6, 1"
+    field.fill("24, 3")
+    assert _config(page)["notifications"]["reminders_hours"] == [24, 3]
+    field.fill("24, soon")
+    assert field.get_attribute("aria-invalid") == "true"
+    assert _config(page)["notifications"]["reminders_hours"] == [24, 3]
+
+
+def test_days_and_countries_are_picked_not_typed_as_json(studio_page):
+    page = studio_page()
+    page.click('[data-step-to="schedule"]')
+    page.locator('[data-list-add="schedule.blackouts"]').evaluate(
+        """(picker) => { for (const day of ["2026-12-25", "2026-12-08", "2026-12-25"]) {
+             picker.value = day; picker.dispatchEvent(new Event("change", {bubbles: true})); } }""")
+    field = page.locator('[data-config-path="schedule.blackouts"]')
+    assert field.evaluate("(node) => node.value") == "2026-12-08, 2026-12-25"
+    assert _config(page)["schedule"]["blackouts"] == ["2026-12-08", "2026-12-25"]
+    countries = page.locator('[data-list-add="schedule.venue_countries"] option').all_text_contents()
+    page.locator('[data-list-add="schedule.venue_countries"]').evaluate(
+        """(picker, name) => { picker.value = name; picker.dispatchEvent(new Event("change", {bubbles: true})); }""", countries[1])
+    assert _config(page)["schedule"]["venue_countries"] == [countries[1]]
+    assert page.locator("[data-studio-save-status]").inner_text() == "Unsaved Changes"

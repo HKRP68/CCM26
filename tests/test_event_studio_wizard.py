@@ -196,7 +196,7 @@ PREVIOUSLY_BOUND = [
     "competition.news_upset_gap", "competition.predictor_samples", "competition.rating_k",
     "competition.registration_minutes", "description", "difficulty", "featured",
     "fixture_overrides", "fixtures", "format", "impact_player", "kind", "ladder_generator",
-    "max_users", "milestones", "mode", "moment.checkpoint", "moment.goal", "moment.goal_type",
+    "max_users", "unlimited_players", "notifications.claim_hours", "milestones", "mode", "moment.checkpoint", "moment.goal", "moment.goal_type",
     "moment.objective_baseline", "moment.overs", "moment.seed", "moment.side", "moment.start_over",
     "notifications.enabled", "notifications.reminders_hours", "objective_ladders",
     "objective_preset", "objective_scope", "objectives", "objectives_locked", "opens_at",

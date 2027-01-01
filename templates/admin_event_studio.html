@@ -65,6 +65,10 @@
 .studio-panel h3 + p, .studio-panel h4 + p {margin-top: .2rem}
 .studio-panel h3:not(:first-child), .studio-panel h4 {margin-top: 1.6rem}
 .studio-panel fieldset {margin-block: 1rem; padding: .8rem; border: 1px solid var(--border); border-radius: 8px}
+.studio-launch {max-width: 26rem; margin-block: .6rem; border: 1px solid var(--studio-control-border); border-radius: 8px; overflow: hidden}
+.studio-launch img {display: block; width: 100%; max-height: 14rem; object-fit: cover}
+.studio-launch > div {padding: .8rem 1rem; white-space: pre-line; overflow-wrap: anywhere}
+.studio-launch > span {display: block; padding: .6rem; text-align: center; font-weight: 600; border-top: 1px solid var(--studio-control-border)}
 .studio-checklist {margin-block: 1rem; padding: .8rem 1rem; border: 1px solid var(--studio-control-border); border-radius: 8px}
 .studio-checklist h4 {margin-top: 0}
 .studio-checklist ol {margin: .5rem 0; padding-inline-start: 1.3rem}
@@ -88,6 +92,14 @@
 {#- A fixture stamp without its seconds, so the conditions columns stay on screen. A
     generated row is UTC; a manually authored one is in the event timezone. -#}
 {% macro stamp(value) %}{{ value[:16]|replace('T', ' ') }}{{ ' UTC' if value.endswith('+00:00') }}{% endmacro %}
+{#- The launch post as the group will see it. compose() escapes every value in the text. -#}
+{% macro launch_post(post) %}
+<div class="studio-launch" data-launch-preview>
+  {% if post.photo %}<img src="{{ post.photo }}" alt="Event banner" loading="lazy">{% endif %}
+  <div>{{ post.text|safe }}</div>
+  {% if post.button %}<span>Join</span>{% endif %}
+</div>
+{% endmacro %}
 {#- Back and Next for one step. The buttons are the same control the nav uses. -#}
 {% macro step_nav(back='', forward='') %}
 <div class="studio-toolbar studio-step-nav">
@@ -443,10 +455,14 @@
             fixture deadline, because a campaign's fixtures are written when someone joins and a
             later joiner would get one they could never play. A Moment or Boss Battle has no
             fixtures, so it takes players right up to the end date.</p>
-          <h4>Deadline reminders</h4>
-          <label class="inline"><input type="checkbox" data-config-path="notifications.enabled"> Remind eligible enrolled players before a deadline</label>
-          <label>Hours before the deadline<textarea data-config-path="notifications.reminders_hours" data-value-type="json" class="short" spellcheck="false"></textarea></label>
-          {{ json_example('[6, 1]', 'Up to four distinct offsets, each 1 to 168 hours before a fixture deadline.') }}
+          <h4>Reminders</h4>
+          <label class="inline"><input type="checkbox" data-config-path="notifications.enabled"> Send players private reminders</label>
+          <div class="studio-grid">
+            <label>Hours before a match deadline <input data-config-path="notifications.reminders_hours" data-value-type="numbers" inputmode="numeric" placeholder="6, 1" aria-describedby="studio-reminder-help"></label>
+            <label>Hours before unclaimed rewards expire <input type="number" min="0" max="168" data-config-path="notifications.claim_hours" aria-describedby="studio-reminder-help"></label>
+          </div>
+          <p class="studio-hint" id="studio-reminder-help">Match reminders: up to four different numbers from 1 to 168, separated by commas.
+            Reward reminder: 12 to 168, or 0 to turn it off. Players who switched notifications off get none, and none go out at night.</p>
           <details><summary>Repeat this event on a schedule</summary>
             <div class="studio-grid">
               <label>Rotation<select data-config-path="rotation.cadence">
@@ -555,12 +571,16 @@
               {{ json_example('[1, 2, 3, 4, 5, 6, 7]', 'Monday is 1 through Sunday 7. At least one day is required.') }}
             </details>
           </fieldset>
-          <label>Blackout dates<textarea data-config-path="schedule.blackouts" data-value-type="json" class="short" spellcheck="false"></textarea></label>
-          {{ json_example('["2026-12-25", "2027-01-01"]', 'Local YYYY-MM-DD dates no fixture may open on.') }}
-          <label>Venue countries<textarea data-config-path="schedule.venue_countries" data-value-type="json" class="short" spellcheck="false"></textarea></label>
-          {{ json_example('["India", "Australia"]',
-             'Narrows the grounds a fixture may be drawn from. Leave it as [] for every ground in Stadium Data.'
-             ~ (' In use today: ' ~ stadium_countries|join(', ') ~ '.' if stadium_countries else '')) }}
+          <div class="studio-grid">
+            <label>Days without matches <input data-config-path="schedule.blackouts" data-value-type="dates" placeholder="None" spellcheck="false"></label>
+            <label>Add a day <input type="date" data-list-add="schedule.blackouts"></label>
+          </div>
+          <div class="studio-grid">
+            <label>Countries to play in <input data-config-path="schedule.venue_countries" data-value-type="names" placeholder="Every country" spellcheck="false"></label>
+            <label>Add a country <select data-list-add="schedule.venue_countries"><option value="">Choose a country</option>
+              {% for country in stadium_countries %}<option>{{ country }}</option>{% endfor %}</select></label>
+          </div>
+          <p class="studio-hint">Venues are drawn from Stadium Data for these countries. Leave it empty to use every ground.</p>
 
           <details><summary>Live Event template</summary>
             <div class="studio-grid">
@@ -981,10 +1001,19 @@
             <strong>{{ maximum.gems }}</strong> gems, <strong>{{ maximum.quest_points }}</strong>
             Quest Points, {{ inventory_maximum.packs }} packs and {{ inventory_maximum.cards }}
             cards. Publishing freezes the saved revision's squads, schedule and rules.</p>
+          <section aria-labelledby="studio-launch">
+            <h4 id="studio-launch">Launch announcement</h4>
+            {{ launch_post(launch) }}
+            <label>Post this in the Official GC
+              <select name="announce" data-launch-when{% if not launch.group %} disabled{% endif %}>
+                {% for key, title in launch_when.items() %}<option value="{{ key }}">{{ title }}</option>{% endfor %}
+              </select></label>
+            <p class="studio-hint">{% if launch.group %}This is the last saved draft. The bot sends the post once; repeated editions of a Moment are not announced.{% else %}Set the Official GC chat ID on the Branding page to use this.{% endif %}</p>
+          </section>
           <div class="studio-toolbar">
             <button class="btn btn-ghost" name="action" value="validate">Validate Event</button>
             {% if publish_enabled and not preview %}
-              <button class="btn btn-primary" name="action" value="publish" onclick="return confirm('Publish the last saved revision of this event?');">Publish Event</button>
+              <button class="btn btn-primary" name="action" value="publish" onclick="return confirm('Publish the last saved revision of this event?' + ({open: ' It will be announced in the Official GC when it opens.', now: ' It will be announced in the Official GC right away.'}[this.form.elements.announce.value] || ''));">Publish Event</button>
             {% elif not publish_enabled %}<span role="status">Publishing is disabled for this event type or format.</span>{% endif %}
           </div>
           <p class="studio-hint">Validate checks team and squad eligibility, schedule conflicts,
@@ -1024,6 +1053,29 @@
         </form>
       </details>
     </section>
+    {% if launch and (launch_open or launch.status) %}
+    <section class="studio-panel" id="launch-announcement"><h3>Launch announcement</h3>
+      <p role="status">{% if launch.status == 'sent' %}Posted in the Official GC on {{ launch.sent_at.strftime('%d %b %Y, %H:%M') }} UTC.
+        {% elif launch.status == 'sending' %}The bot is posting this now.
+        {% elif launch.status == 'queued' %}{{ 'Waiting for the event to open.' if launch.at_open and event.opens_at > now else 'Waiting for the bot. This takes up to a minute.' }}
+        {% elif launch.status == 'failed' %}Not posted. {{ launch.failure }}
+        {% elif launch.status == 'cancelled' %}Cancelled. Nothing was posted.
+        {% else %}Not posted yet.{% endif %}</p>
+      {% if launch_open and launch.status not in ('sent', 'sending') %}
+      {{ launch_post(launch) }}
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="studio-toolbar">
+          {% if launch.group %}
+          <button class="btn btn-primary" name="action" value="announce_now" onclick="return confirm('Post this in the Official GC now?');">{{ 'Post Again' if launch.status == 'failed' else 'Post Now' }}</button>
+          {% if event.status == 'scheduled' and launch.status != 'queued' %}<button class="btn btn-ghost" name="action" value="announce_open">Post When It Opens</button>{% endif %}
+          {% else %}<span>Set the Official GC chat ID on the Branding page to post this.</span>{% endif %}
+          {% if launch.status == 'queued' %}<button class="btn btn-ghost" name="action" value="announce_cancel">Cancel Post</button>{% endif %}
+        </div>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
     <section class="studio-panel"><h3>Operations</h3>
       {% if activity and (activity.card_failures or activity.lobby_card_failures) %}
       <details><summary>Telegram card delivery incidents</summary>

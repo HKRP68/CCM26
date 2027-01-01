@@ -17,7 +17,7 @@ from models_events import (
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
 from services import event_studio_operations as operations
-from services import event_studio_deletion as deletion, event_studio_seats as seats
+from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_seats as seats
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -204,6 +204,9 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                            inventory_maximum=inventory_liability(current),
                            shop_maximum=shop_liability(current), award_maximum=award_liability(current),
                            activity=events_activity, audit=audit, maximum=liability(current),
+                           launch=announce.view(db, event, current) if event else None, launch_when=announce.WHEN,
+                           launch_open=bool(event and event.status in announce.POSTABLE),
+                           now=datetime.utcnow(),
                            seat_limit=seats.limit(current),
                            seats_taken=seats.taken(db, event) if event and event.published_number else 0,
                            pitches=[pitch for pitch in studio.PITCHES if pitch not in studio.LEGACY_PITCHES],
@@ -279,10 +282,16 @@ def _change(db, event, expected, action):
         saved = operations.state(db, event)
         if saved and saved.incomplete:
             raise ValueError("Complete saved fields on " + ", ".join(saved.incomplete) + " before publishing.")
-        found = studio.publish_problems(db, studio.revision(db, event).config, datetime.utcnow())
+        now = datetime.utcnow()
+        found = studio.publish_problems(db, studio.revision(db, event).config, now)
         if found:
             raise Unfinished(found)
-        studio.publish(db, event, expected, _actor(), datetime.utcnow())
+        when = request.form.get("announce") or "no"
+        if when != "no":
+            announce.require_group()
+        studio.publish(db, event, expected, _actor(), now)
+        if when != "no":
+            announce.queue(db, event, when, _actor(), now)
         return None
     if action == "restore":
         old = db.get(StudioRevision, (event.id, int(request.form["restore_number"])))
@@ -449,6 +458,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 config = prepare(studio.defaults(), copied, form.getlist("order"), form.get("mode"),
                                  form.get("schedule", ""), form.get("format"), difficulty=form.get("difficulty"),
                                  cards=cards, event_goals=event_goals)
+                config["notifications"]["enabled"] = True
                 config = studio.generate(studio.normalize(config), "schedule")
                 if len(json.dumps(config)) > MAX_CONFIG:
                     raise ValueError("Tour exceeds the editor size limit. Try fewer matches.")
@@ -503,6 +513,13 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                         "banner_url": request.form.get("banner_url", ""),
                         "featured": request.form.get("featured") == "yes",
                     }, request.form.get("name"), _actor(), datetime.utcnow())
+                    preview = None
+                elif action in ("announce_now", "announce_open", "announce_cancel"):
+                    if action == "announce_cancel":
+                        announce.cancel(db, event, _actor(), datetime.utcnow())
+                    else:
+                        announce.require_group()
+                        announce.queue(db, event, action.removeprefix("announce_"), _actor(), datetime.utcnow())
                     preview = None
                 elif action == "player_limit":
                     seats.change(db, event, int(request.form["revision"]), int(request.form["max_users"]),

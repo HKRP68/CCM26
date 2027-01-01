@@ -44,7 +44,7 @@
 
   form.addEventListener('input', (event) => {
     const step = event.target.closest('[data-step]')?.dataset.step;
-    if (step && !event.target.matches('[name="overwrite"], [name="replace_schedule"], [type="file"]')) {
+    if (step && !event.target.matches('[name="overwrite"], [name="replace_schedule"], [name="announce"], [type="file"]')) {
       noteChanged(step);
     }
   });
@@ -1420,8 +1420,37 @@
 
   /* ---- Field binding ----------------------------------------------------- */
 
+  // Short lists are typed with commas, never as JSON.
+  const LISTS = {
+    numbers: [/^\d+$/, 'Enter whole numbers separated by commas.'],
+    dates: [/^\d{4}-\d{2}-\d{2}$/, 'Enter dates as YYYY-MM-DD separated by commas, or use the date picker.'],
+    names: [/./, ''],
+  };
+
+  function readList(type, text) {
+    const entries = [...new Set(text.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean))];
+    const [shape, message] = LISTS[type];
+    if (!entries.every((entry) => shape.test(entry))) fail(message);
+    return type === 'numbers' ? entries.map(Number) : entries;
+  }
+
+  for (const control of form.querySelectorAll('[data-list-add]')) {
+    control.addEventListener('change', () => {
+      const field = form.querySelector(`[data-config-path="${control.dataset.listAdd}"]`);
+      if (!control.value || !field) return;
+      const entries = field.value.split(',').map((entry) => entry.trim()).filter(Boolean);
+      if (!entries.includes(control.value)) entries.push(control.value);
+      if (field.dataset.valueType === 'dates') entries.sort();
+      field.value = entries.join(', ');
+      control.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
   function display(field, value, config) {
     switch (field.dataset.valueType) {
+      case 'numbers': case 'dates': case 'names':
+        return Array.isArray(value) ? value.join(', ') : '';
       case 'team-details':
         return JSON.stringify(teamList(config).map(({players, xi, ...rest}) => rest), null, 2);
       case 'team-squads': {
@@ -1498,6 +1527,7 @@
             ? mergedDetails(config, parsed) : mergedSquads(config, parsed);
         } else {
           if (type === 'json') value = JSON.parse(value);
+          else if (type in LISTS) value = readList(type, value);
           else if (type === 'nullable') value = value || null;
           else if (type === 'number') value = Number(value);
           if (field.type === 'number')

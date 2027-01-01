@@ -591,3 +591,33 @@ def _assign_sqlite_id(mapper, connection, row):
 
 for _model in STUDIO_EXTERNAL_IDS:
     sqlalchemy_event.listen(_model, "before_insert", _assign_sqlite_id)
+
+
+class StudioAnnouncement(Base):
+    """The one launch post of an event. The website queues it and the bot sends it."""
+    __tablename__ = "studio_announcements"
+
+    event_id = Column(Integer, ForeignKey("studio_events.id"), primary_key=True, autoincrement=False)
+    status = Column(String(12), nullable=False, default="queued")  # queued, sending, sent, failed, cancelled
+    at_open = Column(Integer, nullable=False, default=0)
+    due_at = Column(DateTime, nullable=False, index=True)
+    leased_until = Column(DateTime)
+    attempts = Column(Integer, nullable=False, default=0)
+    chat_id = Column(BigInteger)
+    message_id = Column(BigInteger)
+    failure = Column(String(40))
+    requested_by = Column(String(100), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    sent_at = Column(DateTime)
+
+
+class StudioClaimNotice(Base):
+    """One "your rewards expire soon" message per player and event."""
+    __tablename__ = "studio_claim_notices"
+
+    event_id = Column(Integer, ForeignKey("studio_events.id"), primary_key=True, autoincrement=False)
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True, autoincrement=False)
+    due_at = Column(DateTime, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    completed_at = Column(DateTime)
+    outcome = Column(String(12))

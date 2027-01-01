@@ -118,6 +118,9 @@ def _stop_jobs(db, rows, now):
                .values(failure="event_deleted"))
     lifecycle = records.StudioLifecycleNotice
     db.execute(delete(lifecycle).where(lifecycle.event_id == rows.event_id, lifecycle.sent_at.is_(None)))
+    launch = records.StudioAnnouncement
+    db.execute(update(launch).where(launch.event_id == rows.event_id, launch.status == "queued")
+               .values(status="cancelled"))
     lobby = records.StudioLobbyCard
     db.execute(update(lobby).where(lobby.competition_id.in_(rows.rooms)).values(failure="event_deleted"))
     predictor = records.StudioQualificationJob
@@ -188,7 +191,8 @@ def _purge(db, event, rows):
     db.execute(update(CompetitionRotation).where(CompetitionRotation.draft_id == event.id).values(draft_id=None))
     for table in (records.StudioCompetition, records.StudioEnrollment, records.StudioRemovedEvent,
                   records.StudioAdminState, records.StudioAudit, records.StudioRevision,
-                  records.StudioEntryReceipt, records.StudioLifecycleNotice):
+                  records.StudioEntryReceipt, records.StudioLifecycleNotice, records.StudioAnnouncement,
+                  records.StudioClaimNotice):
         db.execute(delete(table).where(table.event_id == event.id).execution_options(synchronize_session=False))
     db.delete(event)
 

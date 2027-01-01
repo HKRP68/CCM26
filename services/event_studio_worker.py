@@ -196,6 +196,10 @@ async def _tick(context):
     await _send_lifecycle_notices(context.bot)
     from services.event_studio_group import send_due
     await send_due(context.bot)
+    from services import event_studio_announce
+    await event_studio_announce.send_due(context.bot)
+    from services import event_studio_claim_notices
+    await event_studio_claim_notices.send_due(context.bot, state=context.bot_data)
     await event_studio_broadcast.send_due(context.bot)
     from services import competition_collection, competition_operations, competition_rankings
     await asyncio.to_thread(competition_rankings.sweep)

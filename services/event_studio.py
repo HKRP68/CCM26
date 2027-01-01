@@ -87,7 +87,7 @@ def defaults():
         "points": {"win": 2, "loss": 0, "tie": 1, "no_result": 1},
         "community": {"completion_xp": 0, "daily_limit": 3, "boss_goal": 0},
         "chapter": {"name": "", "position": 1, "prerequisite_slug": "", "min_stars": 1},
-        "notifications": {"enabled": False, "reminders_hours": [6, 1]},
+        "notifications": {"enabled": False, "reminders_hours": [6, 1], "claim_hours": 24},
         "rotation": {"cadence": "none", "periods": 1, "series_budget": {}},
         "schedule": {"preset": "round_robin", "legs": 2, "games": 3, "playoffs": "top4",
                      "round_spacing_days": 1, "window_hours": 20, "grace": 30,
@@ -206,6 +206,9 @@ def normalize(raw):
         raise ValueError("Choose up to four fixture reminder offsets.")
     for value in notices["reminders_hours"]:
         rules.integer(value, "Reminder hours", 1, 168)
+    if notices["claim_hours"] != 0 or type(notices["claim_hours"]) is not int:
+        # Shorter than this could fall entirely in the quiet hours of the night.
+        rules.integer(notices["claim_hours"], "Reward reminder hours (0 turns it off)", 12, 168)
     if len(set(notices["reminders_hours"])) != len(notices["reminders_hours"]):
         raise ValueError("Reminder offsets must be distinct.")
     rotation = config["rotation"]
@@ -793,6 +796,7 @@ def create(db, name, slug, actor, initial=None, *, command_id=None):
         initial["objective_scope"] = "tournament"
         initial["entry"]["refund_policy"] = "full"
         initial["competition"]["lobby_v2"] = True
+        initial["notifications"]["enabled"] = True
     _record(db, event, actor, "create", normalize(initial))
     return event
 
