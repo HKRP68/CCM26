@@ -301,7 +301,7 @@ def test_miniapp_pass_and_private_lobby_layout(width):
             assert page.get_by_text("50% ±5 pp", exact=True).is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.evaluate("EventHub.open(2)")
-            page.get_by_text("Join Multi", exact=True).click()
+            page.get_by_text("Play with friends", exact=True).click()
             page.get_by_label("Lobby visibility").select_option("private")
             page.get_by_text("North", exact=True).click()
             page.get_by_role("button", name="Confirm North").click()

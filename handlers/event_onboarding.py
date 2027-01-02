@@ -4,8 +4,8 @@ from services import event_studio_cricket as cricket, event_studio_objectives as
 from services import event_studio_missions as missions, event_studio_rules as rules
 
 MODES = {
-    "solo": ("Solo", "Manage a published franchise while AI manages the other teams."),
-    "multi": ("Team Multiplayer", "Host a tournament and invite other franchise managers."),
+    "solo": ("Solo", "Pick your team. AI plays the other teams."),
+    "multi": ("Play with Friends", "Pick your team, then invite friends to take the others. AI plays any team nobody takes."),
     "tournament_team": ("Tournament Team", "Play the campaign with a published franchise squad."),
     "own_roster": ("Own Roster", "Replace a franchise’s squad with your eligible player cards."),
 }
@@ -30,6 +30,23 @@ def rewards(config):
     prizes = [E.assets(bundle) for bundle in rewards.values() if isinstance(bundle, dict)
               and all(isinstance(value, int) for value in bundle.values()) and any(bundle.values())]
     return E.label("Featured rewards", " · ".join(dict.fromkeys(prizes)) or "Check the event’s Rewards screen")
+
+
+def calendar(config, now, limit=8):
+    """The matches still to come of a real series, so a player sees them before joining."""
+    from services import event_studio_series as series
+    from services.event_studio_schedule import utc_instant
+
+    rows = series.calendar(config, config.get("real_results"))
+    coming = [row for row in rows if utc_instant(row["opens_at"], config["timezone"]) >= now] or rows[-1:]
+    if not coming:
+        return []
+    table = [[f'{E.name(row["home"], 20)} v {E.name(row["away"], 20)}', E.date(row["opens_at"], config["timezone"]),
+              row["venue"] or "—"] for row in coming[:limit]]
+    blocks = [E.grid(["Match", "Opens", "Stadium"], table)]
+    if coming[limit:]:
+        blocks.append(R.paragraph(f"and {len(coming) - limit} more"))
+    return [R.details("Schedule", blocks, is_open=True)]
 
 
 def available_teams(config):

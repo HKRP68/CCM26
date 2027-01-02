@@ -41,6 +41,13 @@ def _status(row):
     return row["status"].replace("_", " ").title()
 
 
+def _real_life(row):
+    text = f'In real life: {row["real"]}'
+    if "changed" not in row:
+        return text
+    return text + (" · You changed history!" if row["changed"] else " · Same as real life")
+
+
 def _matchup(row, *, show_managers=True):
     managers = row.get("managers") or {}
     sides = []
@@ -87,6 +94,8 @@ def _fixtures(view, section, page, controls):
             body.append(E.grid(["Status", "Venue", "Pitch"], [[_status(row), row.get("venue"), row.get("pitch")]]))
             dates = _fixture_info(row, view["timezone"])[2:]
             body.append(R.paragraph(" · ".join(f"{label} {value}" for label, value in dates)))
+            if row.get("real"):
+                body.append(R.paragraph(_real_life(row)))
             if section == "fxplay":
                 seeds = []
                 for slot in row["dependencies"]:
@@ -364,6 +373,11 @@ def _home(view, controls):
         more.append(("Franchise History", "history"))
     for start in range(0, len(more), 2):
         controls.rows.append([controls.nav(label, section) for label, section in more[start:start + 2]])
+    history = view.get("history")
+    if history:
+        real = " · ".join(f'{row["team"]} {row["won"]}' for row in history["real"])
+        told = f'{history["changed"]} changed · {history["same"]} the same'
+        blocks.append(E.label("You against history", told + (f" · Real series: {real}" if real else "")))
     if view.get("trophy"):
         blocks.append(R.paragraph(R.bold(view["trophy"])))
     return blocks

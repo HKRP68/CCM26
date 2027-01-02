@@ -86,8 +86,8 @@ def test_shared_group_message_survives_lobby_restart_claim_race_and_expiry(sessi
     assert [button.text for button in browser[1][1]] == ["Previous", "Next"]
     tutorial = host_press(control(browser, "Join Event"))
     menu = host_press(control(tutorial, "Skip"))
-    assert [row[0].text for row in menu[1][:3]] == ["Solo", "Team Multiplayer", "Join Existing Lobby"]
-    teams = host_press(control(menu, "Team Multiplayer"))
+    assert [row[0].text for row in menu[1][:3]] == ["Solo", "Play with Friends", "Join Existing Lobby"]
+    teams = host_press(control(menu, "Play with Friends"))
     selected = host_press(control(teams, "Select Team"))
     confirm = host_press(control(selected, "Confirm Team"))
     host_press(control(confirm, "Confirm Enrollment"))

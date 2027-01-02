@@ -114,6 +114,7 @@ def defaults():
         "ai_managers": {"enabled": False, "blend": .12, "allowlist": [], "franchises": {}},
         "pass_inventory": {"packs": 0, "cards": 0, "auto_free": [], "auto_diamond": []},
         "budget": {"coins": 0, "gems": 0, "quest_points": 0}, "generation": {},
+        "real_results": {},
     }
 
 
@@ -289,6 +290,9 @@ def normalize(raw):
     star_shop.validate(config)
     _validate_team_inputs(config["teams"])
     _validate_fixture_fields(config["fixtures"])
+    if config["real_results"]:
+        from services.event_studio_series import validate_results
+        validate_results(config["real_results"], config["teams"])
     if config["objective_ladders"] is not None and not isinstance(config["objective_ladders"], dict):
         raise ValueError("Objective ladders must be a versioned object.")
     from services import competition_ai
@@ -304,7 +308,7 @@ def normalize(raw):
         modes = settings["modes"]
         if not isinstance(modes, list) or not modes or any(mode not in ("solo", "multi") for mode in modes) or len(set(modes)) != len(modes):
             raise ValueError("Enable Solo, Multiplayer, or both.")
-        rules.integer(settings["registration_minutes"], "Registration minutes", 60, 60)
+        rules.integer(settings["registration_minutes"], "Registration minutes", 60, 7 * 24 * 60)
         rules.integer(settings["min_humans"], "Minimum humans", 1, 16)
         rules.integer(settings["max_humans"], "Maximum humans", 0, 16)
         if settings["max_humans"] and settings["max_humans"] < settings["min_humans"]:

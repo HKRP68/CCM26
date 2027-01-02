@@ -995,7 +995,9 @@ const EventHub = (() => {
       } else if (event.registration_open) {
         if (event.places) intro.append(element('p', `${event.places.left} of ${event.places.limit} places left`, 'ev-meta'));
         for (const mode of event.modes) {
-          const choices = detailsCard(mode === 'solo' ? 'Join Solo' : 'Join Multi', root);
+          const choices = detailsCard(mode === 'solo' ? 'Play solo' : 'Play with friends', root);
+          choices.append(element('p', mode === 'solo' ? 'Pick your team. AI plays the other teams.'
+            : 'Pick your team, then invite friends to take the others. AI plays any team nobody takes.', 'ev-meta'));
           let visibility;
           if (mode === 'multi' && event.lobby_v2) {
             const control = select([{value: 'private', text: 'Private · invite required'},
@@ -1031,6 +1033,17 @@ const EventHub = (() => {
         }
       } else intro.append(element('p', event.join_reason || 'Enrollment is closed.'));
       lobbyEntry(root);
+      if (event.calendar?.length) {
+        const calendar = detailsCard(`Schedule · ${event.calendar.length} match${event.calendar.length === 1 ? '' : 'es'}`, root);
+        for (const match of event.calendar) {
+          const row = element('div', null, 'ev-row');
+          const when = element('p', null, 'ev-meta');
+          when.append(timeNode(match.opens_at, event.timezone), match.venue ? ' · ' + match.venue : '');
+          row.append(element('h3', `${match.home} v ${match.away}`), when);
+          if (match.real) row.append(element('p', 'In real life: ' + match.real + '. Can you change it?', 'ev-meta'));
+          calendar.append(row);
+        }
+      }
       const objectives = detailsCard(`Tournament objectives · ${event.maximum} stars`, root);
       for (const obj of event.objectives) objectives.append(element('p', `${obj.title} ${obj.comparator || '≥'} ${obj.target} · ${obj.stars} ★`));
       renderRewardRoad(event, 0);
@@ -1047,6 +1060,11 @@ const EventHub = (() => {
       element('p', `${event.my_standing.points} points · NRR ${event.my_standing.nrr.toFixed(3)} · ${event.remaining} fixtures left`));
     if (event.form.length) panel.append(element('p', 'Recent form · ' + event.form.join(' '), 'ev-meta'));
     if (event.trophy) panel.append(element('p', '🏆 ' + event.trophy));
+    if (event.history) {
+      const {changed, same, real} = event.history;
+      panel.append(element('p', `You against history · ${changed} changed · ${same} the same`, 'ev-status'));
+      if (real.length) panel.append(element('p', 'Real series · ' + real.map(row => `${row.team} ${row.won}`).join(' · '), 'ev-meta'));
+    }
     const scheduled = event.fixtures.filter(f => f.personal && !f.result);
     const next = scheduled.find(f => f.status === 'in_progress') || scheduled.find(f => f.can_start) || scheduled[0];
     if (next) renderFixture(panel, next, event, {next: true});
@@ -1266,6 +1284,10 @@ const EventHub = (() => {
     panel.append(element('h3', `Round ${fixture.round} · ${side(fixture.home, fixture.home_key)} vs ${side(fixture.away, fixture.away_key)}`));
     if (fixture.command) panel.append(element('code', fixture.command));
     panel.append(element('p', fixture.result?.winner ? fixture.result.winner + ' won' : title(fixture.status), 'ev-meta'));
+    if (fixture.venue) panel.append(element('p', '🏟 ' + fixture.venue, 'ev-meta'));
+    if (fixture.real) panel.append(element('p', `In real life: ${fixture.real}` +
+      (fixture.changed === undefined ? '' : fixture.changed ? ' · You changed history!' : ' · Same as real life'),
+    fixture.changed ? 'ev-status' : 'ev-meta'));
     if (!fixture.result) panel.append(element('p',
       `Opens ${date(fixture.opens_at, event.timezone)} · Deadline ${date(fixture.deadline, event.timezone)}`, 'ev-meta'));
     if (fixture.personal && fixture.status === 'in_progress') {
@@ -1410,6 +1432,14 @@ const EventHub = (() => {
     } catch (error) { say(error.message, true); }
   }
 
+  function invitation(lobby) {
+    const mine = lobby.teams.find(team => team.key === lobby.my_team);
+    const free = lobby.teams.filter(team => !team.owner);
+    if (!mine || !free.length) return `Play ${lobby.name} with me`;
+    return `I am ${mine.name} in ${lobby.name}. ` + (free.length === 1
+      ? `Take ${free[0].name} and play me!` : 'Pick your team and play me!');
+  }
+
   function mountLobby(initial, invite = null) {
     let lobby = initial;
     const panel = element('section', null, 'ev-panel');
@@ -1446,7 +1476,7 @@ const EventHub = (() => {
       if (lobby.invite) {
         panel.append(element('p', 'Lobby code ' + lobby.invite));
         if (navigator.clipboard) panel.append(button('Copy code', () => navigator.clipboard.writeText(lobby.invite)));
-        if (navigator.share) panel.append(button('Invite Players', () => navigator.share(lobby.invite_url ? {url: lobby.invite_url, title: lobby.name} : {text: 'Join my CCM26 Live Event with lobby code ' + lobby.invite})));
+        if (navigator.share) panel.append(button('Invite Players', () => navigator.share(lobby.invite_url ? {url: lobby.invite_url, title: lobby.name, text: invitation(lobby)} : {text: 'Join my CCM26 Live Event with lobby code ' + lobby.invite})));
         else if (lobby.invite_url && navigator.clipboard) panel.append(button('Copy invitation link', () => navigator.clipboard.writeText(lobby.invite_url)));
       }
       const op = (text, action, team, confirm = false, consent = false) => liveAction(text, async () => {

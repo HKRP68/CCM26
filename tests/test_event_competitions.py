@@ -705,8 +705,8 @@ def test_telegram_browser_is_owned_and_group_lobby_is_shared(sessions, monkeypat
         screen(guest_id, "browser", host_id, 1)
     tutorial = tap(host_id, browser, "Join Event")
     menu = tap(host_id, tutorial, "Skip")
-    assert [row[0].text for row in menu[1][:3]] == ["Solo", "Team Multiplayer", "Join Existing Lobby"]
-    team = tap(host_id, menu, "Team Multiplayer")
+    assert [row[0].text for row in menu[1][:3]] == ["Solo", "Play with Friends", "Join Existing Lobby"]
+    team = tap(host_id, menu, "Play with Friends")
     selected = tap(host_id, team, "Select Team")
     review = tap(host_id, selected, "Confirm Team")
     welcome = tap(host_id, review, "Confirm Enrollment")
@@ -823,7 +823,7 @@ def test_miniapp_mobile_and_desktop_join_solo(width):
             """)
             page.add_script_tag(path=root / "static/js/events_hub.js")
             page.evaluate("EventHub.open(1)")
-            page.get_by_text("Join Solo", exact=True).click()
+            page.get_by_text("Play solo", exact=True).click()
             page.get_by_text("North", exact=True).click()
             page.get_by_role("button", name="Confirm North").click()
             page.get_by_text("0 points · NRR 0.000 · 1 fixtures left", exact=True).wait_for()

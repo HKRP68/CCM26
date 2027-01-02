@@ -1,3 +1,24 @@
+## 2027-01-02: Event Studio, Real Series (on the branch, not merged)
+
+The owner wants live events as in cricket games, "very simple": enter two or more teams, a real schedule by date in JSON with stadiums, and players join solo or ask friends to take the other teams. "Something better interesting".
+
+**Completed**
+- Real Series form on the events page: league, pasted schedule, check, create. `services/event_studio_series.py`, `static/js/event_series.js`, route `admin_event_series` (`teams`, `check`, `create`). It makes an ordinary tournament draft (`schedule.preset` `json`, playoffs as `custom_playoffs`).
+- Friends can join until the first match opens (`competition.registration_minutes` now 60 to 10080; `_registration_until` in `event_studio_competition.py`). At 60 everything works as before.
+- "Change history": new config key `real_results` (default empty), edited after publishing through `StudioAdminState.presentation`, compared in `series.history`. Display only.
+- Players see the schedule before joining, in the Mini App and Telegram. "Solo / Team Multiplayer" reads "Play solo / Play with friends". The invitation names the free team.
+- The Matches panel field and query `matches` is now `show`: a form field with that name hides the browser's `form.matches()`.
+
+**Decisions to keep**
+- Rounds are match days over the whole schedule, not per team: `_round_open` needs every match of an earlier round to be settled, so each round has to close before the next opens.
+- Group tables (Group A, Group B) are not supported in this form. "1st" means the one table of the event.
+
+**Pending, offered to the owner**: joining or taking an AI team after the series has started; results posts to the Official GC; festival tokens and shop.
+
+**Tests**: `tests/test_event_studio_series.py` (29). See the entry below for how to run the rest and for the four old failures.
+
+**Next step**: the owner tries one series. Friends need `EVENT_STUDIO_MULTIPLAYER=1` on the server (and `EVENT_STUDIO_MULTIPLAYER_ODI=1` for ODI).
+
 ## 2027-01-01: Event Studio, ten improvements
 
 The owner asked what would make CMU Event Studio better, got a list of ten, and said: start with the player cap, the checklist and the launch announcement, then "fix all".

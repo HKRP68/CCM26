@@ -109,7 +109,7 @@ def active(db, user_id, now):
 def _summary(event, config, seat, rows, *, room=None):
     fixtures = [result for fixture, result in rows if seat.team_key in (fixture.home, fixture.away)]
     return {'event': event.name, 'event_id': event.id, 'team': config['snapshot'][seat.team_key]['name'],
-            'mode': ('Team Multiplayer' if room.kind == 'multi' else 'Solo Tournament') if room else
+            'mode': ('Play with Friends' if room.kind == 'multi' else 'Solo Tournament') if room else
                     ('Own Roster' if seat.mode == 'own_roster' else 'Live Event'),
             'status': 'Paused' if event.status == 'paused' else
                       ('Registration' if room and room.status == 'lobby' else 'Active'),

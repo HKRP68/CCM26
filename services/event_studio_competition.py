@@ -26,7 +26,7 @@ from services import event_studio_group as group, event_studio_insights as insig
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
 from services import event_studio_awards as awards, event_studio_entry as paid_entry
 from services import event_studio_participation as participation, event_studio_seats as event_seats
-from services import event_studio_commands as commands
+from services import event_studio_commands as commands, event_studio_series as real_series
 from services import event_studio_star_shop as star_shop, event_studio_stats as cricket_stats
 from services import event_studio_objectives as goals, event_studio_pass as event_pass, event_studio_play as legacy
 from services import event_studio_progress as progression, event_studio_rules as rules, event_studio_schedule as schedule
@@ -181,7 +181,7 @@ def create(db, user, event_id, mode, team, now, *, chat_id=None, visibility=None
     if reason or not _registration_open(event, config, now):
         raise ValueError(reason or "Enrollment is closed.")
     user = participation.check(db, user, event.id, now)
-    until = now + timedelta(minutes=config["competition"]["registration_minutes"]) if mode == "multi" else now
+    until = _registration_until(event, config, now) if mode == "multi" else now
     if mode == "multi" and until + FIRST_FIXTURE_BUFFER > legacy._cutoff(event, config):
         raise ValueError("There is not enough time for the full registration hour and first fixture.")
     use_policy = mode == "multi" and config["competition"].get("lobby_v2")
@@ -222,6 +222,16 @@ def _room(db, room_id, *, write=False):
         if row.kind == "multi" and row.chat_id and row.status == "lobby" and not db.get(StudioLobbyCard, row.id):
             db.add(StudioLobbyCard(competition_id=row.id, due_at=row.created_at))
     return row, event, _config(db, row)
+
+
+def _registration_until(event, config, now):
+    """When a new lobby stops waiting for friends. A longer wait ends when the first match opens."""
+    hour = now + timedelta(minutes=60)
+    wanted = now + timedelta(minutes=config["competition"]["registration_minutes"])
+    if wanted <= hour:
+        return wanted
+    first = min(schedule.utc_instant(row["opens_at"], config["timezone"]) for row in config["fixtures"])
+    return min(wanted, max(hour, first + timedelta(seconds=event.delay_seconds)))
 
 
 def _invite_hash(code):
@@ -1531,6 +1541,7 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
             "milestones": sorted(config["milestones"], key=lambda m: m["stars"]),
             "teams": [team_cards(config, key) for key in config["snapshot"]]}
     if entrant is None:
+        view["calendar"] = real_series.calendar(config, presentation.get("real_results"))
         view["participation_block"] = next((entry for entry in participation.active(db, user.id, now)
                                            if entry["event_id"] != event.id), None)
         return view
@@ -1556,6 +1567,9 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
                                       rules.fixture_rows(config)[fixture.fixture_key]["round"] <= current_round,
                                       managers={key: managers[key] for key in (fixture.home, fixture.away) if key})
                         for fixture, res in rows]
+    history = real_series.history(config, presentation.get("real_results"), view["fixtures"])
+    if history:
+        view["history"] = history
     view["standings"] = board
     view["my_standing"] = next(item for item in board if item["team"] == entrant.team_key)
     view["remaining"] = sum(item["personal"] and item["result"] is None for item in view["fixtures"])

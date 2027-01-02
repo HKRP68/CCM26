@@ -76,6 +76,14 @@ def _when(stamp, zone):
     return display_time(stamp, zone)
 
 
+def _left(seconds):
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 120:
+        return f"{minutes}m {seconds}s"
+    hours = minutes // 60
+    return f"{hours // 24}d {hours % 24}h" if hours >= 48 else f"{hours}h {minutes % 60}m"
+
+
 def _browser(db, user, telegram_id, index, now, private, *, event_id=None):
     rows = play.browser(db, user, now)
     if event_id and all(event.id != event_id for event, _ in rows):
@@ -110,6 +118,7 @@ def _browser(db, user, telegram_id, index, now, private, *, event_id=None):
              f"This event is {event.status}.")))
     if summary["description"]:
         blocks.append(rich.paragraph(summary["description"][:240]))
+    blocks.extend(onboarding.calendar(config, now))
     blocks.extend([onboarding.rewards(config), rich.footer(f"Live Events · {idx + 1}/{len(rows)}")])
     if config.get("banner_url"):
         blocks.insert(0, ER.photo(config["banner_url"]))
@@ -311,6 +320,15 @@ def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
     return ER.panel(blocks, rows)
 
 
+def _invitation(lobby):
+    mine = next((team["name"] for team in lobby["teams"] if team["key"] == lobby["my_team"]), None)
+    free = [team["name"] for team in lobby["teams"] if not team["owner"]]
+    if not mine or not free:
+        return f'Play {lobby["name"]} with me'
+    return (f'I am {mine} in {lobby["name"]}. Take {free[0]} and play me!' if len(free) == 1
+            else f'I am {mine} in {lobby["name"]}. Pick your team and play me!')
+
+
 def _lobby_panel(lobby, now, private, invite=None, *, shared=False):
     from services.event_studio_schedule import utc_instant
 
@@ -320,7 +338,7 @@ def _lobby_panel(lobby, now, private, invite=None, *, shared=False):
     rows = []
     if lobby["status"] == "lobby":
         left = max(0, int((utc_instant(lobby["join_until"], "UTC") - now).total_seconds()))
-        blocks.append(ER.label("Registration deadline", f'{ER.date(lobby["join_until"], lobby["timezone"])} · {left // 60}m {left % 60}s left'))
+        blocks.append(ER.label("Registration deadline", f'{ER.date(lobby["join_until"], lobby["timezone"])} · {_left(left)} left'))
         filled = sum(bool(t["owner"]) for t in lobby["teams"])
         blocks.append(ER.label("Seats", f'{filled}/{lobby["maximum"]} human managers · {len(lobby["teams"]) - filled} unclaimed'))
         blocks.append(ER.label("AI slots", lobby["ai_count"] if lobby["ai_fill"] else "Disabled"))
@@ -369,7 +387,7 @@ def _lobby_panel(lobby, now, private, invite=None, *, shared=False):
                 blocks.append(rich.paragraph([rich.bold("Lobby code "), rich.code(lobby["invite"])]))
             if lobby["invite_url"]:
                 from urllib.parse import urlencode
-                share = urlencode({"url": lobby["invite_url"], "text": "Join my CCM26 Live Event"})
+                share = urlencode({"url": lobby["invite_url"], "text": _invitation(lobby)})
                 rows.append([InlineKeyboardButton("Invite Players", url=f"https://t.me/share/url?{share}")])
             else:
                 rows.append([_button("Invite Players", "invite_code", room, access)])

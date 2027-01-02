@@ -2,6 +2,7 @@
 
 from datetime import datetime
 import json
+from secrets import token_hex
 
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
 from sqlalchemy import and_, case, func, or_, select
@@ -19,6 +20,7 @@ from services import event_studio_competition as competitions, event_studio_obje
 from services import event_studio_operations as operations
 from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_report as reports
 from services import event_studio_preview as player_preview, event_studio_rerun as rerun, event_studio_seats as seats
+from services import event_studio_series as series
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -100,7 +102,7 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
         current = operations.public_config(db, event, current)
     matches = report = None
     if event and event.published_number:
-        view = request.values.get("matches")
+        view = request.values.get("show")
         if view not in reports.VIEWS:
             stuck = reports.overview(db, [event.id])[event.id]["stuck"]
             view = "stuck" if stuck else "open" if event.status in deletion.ACTIVE else "all"
@@ -210,6 +212,9 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                            squad_cards_json=json.dumps(_squad_cards(db, current), ensure_ascii=False),
                            totals=totals, periods=periods, matches=matches, report=report,
                            fixture_rows=(reports.schedule_rows(current) if event and event.status != "draft" else []),
+                           real_rows=([(row, {"match": f'{shown["home"]} v {shown["away"]}', "opens": shown["opens"]})
+                                       for row, shown in zip(current["fixtures"], reports.schedule_rows(current))]
+                                      if event and event.published_number else []),
                            step=step, checklist=checklist, steps=list(operations.STEP_TITLES.items()),
                            checklist_saved=not (preview or error),
                            leagues=db.scalars(select(ChallengeLeague).order_by(ChallengeLeague.name).limit(200)).all(),
@@ -435,7 +440,6 @@ def install(app, login_required, csrf_exempt, webapp_auth):
     @app.route("/events/studio/quick-tour", methods=["POST"])
     @login_required
     def admin_event_quick_tour():
-        from secrets import token_hex
         from services.event_quick_tour import prepare
 
         if request.content_length and request.content_length > MAX_CONFIG * 4:
@@ -484,6 +488,44 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             except (ValueError, IntegrityError) as exc:
                 db.rollback()
                 return {"error": str(exc) if isinstance(exc, ValueError) else "Could not save this draft."}, 400
+
+    @app.route("/events/studio/series", methods=["POST"])
+    @login_required
+    def admin_event_series():
+        """A real series from its schedule: list the teams, check the schedule, or make the draft."""
+        if request.content_length and request.content_length > MAX_CONFIG * 4:
+            abort(413)
+        form, now = request.form, datetime.utcnow()
+        with get_session() as db:
+            try:
+                league = form.get("league", type=int)
+                if not league or not 0 < league <= 2147483647:
+                    raise ValueError("Choose the league your teams are in.")
+                copied = studio.copied_teams(db, league)
+                if len(copied["teams"]) < 2:
+                    raise ValueError("This league needs at least two active teams.")
+                if form.get("action") == "teams":
+                    return {"teams": [{"name": team["name"], "players": len(team["players"])} for team in copied["teams"]]}
+                config, rows, notes = series.prepare(
+                    copied, form.get("schedule"), form.get("format"), now, first_day=form.get("first_day") or None,
+                    prize=form.get("prize", type=int) or 0)
+                if len(json.dumps(config)) > MAX_CONFIG:
+                    raise ValueError("This schedule is too long for one event. Split it into two.")
+                if form.get("action") != "create":
+                    return series.summary(config, rows, notes)
+                # Sending the same form twice opens the first draft again.
+                submission = form.get("submission", "")
+                slug = "series-" + (studio.digest({"submission": submission, "actor": _actor()})[:20]
+                                    if submission else token_hex(10))
+                saved = db.scalar(select(StudioEvent).filter_by(slug=slug))
+                if saved is None:
+                    saved = studio.create(db, form.get("name"), slug, _actor(), config)
+                target = url_for("admin_event_studio_detail", event_id=saved.id, step="publish")
+                db.commit()
+                return {"url": target}
+            except (ValueError, IntegrityError) as exc:
+                db.rollback()
+                return {"error": str(exc) if isinstance(exc, ValueError) else "Could not save this event. Try again."}, 400
 
     @app.route("/events/studio/players")
     @login_required
@@ -541,6 +583,10 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     else:
                         announce.require_group()
                         announce.queue(db, event, action.removeprefix("announce_"), _actor(), datetime.utcnow())
+                    preview = None
+                elif action == "real_results":
+                    series.save_results(db, event, {key[5:]: value for key, value in request.form.items()
+                                                    if key.startswith("real:")}, _actor(), datetime.utcnow())
                     preview = None
                 elif action == "player_limit":
                     seats.change(db, event, int(request.form["revision"]), int(request.form["max_users"]),
@@ -616,9 +662,9 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     flash("Event Studio changes saved.", "info")
                 if getattr(g, "studio_step_issue", None):
                     flash(g.studio_step_issue, "info")
-                if request.form.get("matches"):
+                if request.form.get("show"):
                     return redirect(url_for("admin_event_studio_detail", event_id=event_id, _anchor="matches",
-                                            matches=request.form["matches"], find=request.form.get("find") or None))
+                                            show=request.form["show"], find=request.form.get("find") or None))
                 step = getattr(g, "studio_next_step", None) or request.form.get("step") or None
                 return redirect(url_for("admin_event_studio_detail", event_id=event_id, step=step))
             except studio.Conflict as exc:

@@ -166,6 +166,40 @@
       </form>
     </section>
   {% elif not event %}
+    <form class="studio-panel" id="real-series" method="post" action="{{ url_for('admin_event_series') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h3>Real Series</h3>
+      <p>Paste a real schedule. Players join solo, or take one team and ask friends to take the others.</p>
+      <div class="studio-grid">
+        <label>Name<input name="name" required maxlength="120" placeholder="India v Australia 2027"></label>
+        <label>League the teams are in<select name="league" required>
+          <option value="">Choose a league</option>
+          {% for league in leagues %}<option value="{{ league.id }}">{{ league.name }}</option>{% endfor %}
+        </select></label>
+        <label>Format<select name="format"><option>T20</option><option>ODI</option></select></label>
+      </div>
+      <fieldset data-teams hidden><legend>Teams that play</legend><div class="studio-toolbar"></div>
+        <button type="button" class="btn btn-ghost" data-example>Write an example for these teams</button></fieldset>
+      <label>Schedule (JSON)<textarea name="schedule" required spellcheck="false" maxlength="300000"
+        placeholder='[{"date": "2027-02-10", "time": "19:30", "home": "India", "away": "Australia", "stadium": "Wankhede Stadium"}]'></textarea></label>
+      <label>or open a file<input type="file" accept=".json,application/json"></label>
+      <details><summary>More options</summary>
+        <div class="studio-grid">
+          <label>Move the first match to<input type="date" name="first_day"></label>
+          <label>Coins for the champion<input type="number" name="prize" min="0" max="1000000" value="0"></label>
+        </div>
+        <p>Times are India time. Without a time a match opens at 10:00. Each match stays open until just before the next match day.</p>
+        <p>For a final write <code>"home": "1st", "away": "2nd"</code> or <code>"winner of 5"</code>.
+          If the real match is over, add <code>"winner": "India"</code>: players then see if they changed history.</p>
+      </details>
+      <div class="studio-toolbar">
+        <button class="btn btn-primary" type="submit">Check schedule</button>
+        <button class="btn btn-primary" type="button" data-create hidden>Create event</button>
+      </div>
+      <p role="status" aria-live="polite"></p>
+      <div data-result hidden></div>
+    </form>
+    <script defer src="{{ url_for('static', filename='js/event_series.js', v='1') }}"></script>
     <form class="studio-panel" id="quick-tour" method="post" action="{{ url_for('admin_event_quick_tour') }}" hidden>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Quick Tour</h3>
@@ -269,7 +303,7 @@
           {% set total = totals[item.id] %}{% set sent = item.published_number %}
           <td>{{ periods[item.id]|join(' to ') or 'Not set' }}</td>
           <td>{% if sent %}{{ total.players }}{{ ' of ' ~ total.limit if total.limit else '' }}{% else %}—{% endif %}</td>
-          <td>{% if sent and total.stuck %}<a href="{{ url }}?matches=stuck#matches"><strong class="studio-field-error">{{ total.stuck }}</strong></a>{% else %}{{ 0 if sent else '—' }}{% endif %}</td>
+          <td>{% if sent and total.stuck %}<a href="{{ url }}?show=stuck#matches"><strong class="studio-field-error">{{ total.stuck }}</strong></a>{% else %}{{ 0 if sent else '—' }}{% endif %}</td>
           <td>{% if sent %}{{ total.claimed }} of {{ total.rewards }}{% else %}—{% endif %}</td>
           <td><details><summary aria-label="Manage {{ item.name }}">Manage</summary><div class="studio-toolbar">
             <a href="{{ url }}{% if item.status != 'draft' %}#edit-event{% endif %}">Edit</a>
@@ -674,7 +708,7 @@
           <div class="studio-grid">
             <label><span data-seat-label>Maximum participants</span> <input type="number" min="1" max="5000" data-config-path="max_users"></label>
             <label class="inline"><input type="checkbox" data-config-path="unlimited_players"> Unlimited players</label>
-            <label>Multiplayer registration minutes <input type="number" min="60" max="60" data-config-path="competition.registration_minutes"></label>
+            <label>Multiplayer registration minutes <input type="number" min="60" max="10080" data-config-path="competition.registration_minutes"></label>
             <label>Minimum human managers <input type="number" min="1" max="16" data-config-path="competition.min_humans"></label>
             <label>Maximum human managers (0 = all franchises) <input type="number" min="0" max="16" data-config-path="competition.max_humans"></label>
             <label class="inline"><input type="checkbox" data-config-path="competition.ai_fill"> Fill unclaimed franchises with AI</label>
@@ -1062,6 +1096,25 @@
         </form>
       </details>
     </section>
+    {% if config.schedule.preset == 'json' and config.objective_scope == 'tournament' %}
+    <section class="studio-panel" id="real-results"><h3>Real results</h3>
+      <p>After each real match, choose who won. Players see it next to their own result. Nothing else changes.</p>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="studio-scroll" tabindex="0"><table><thead><tr><th>Match</th><th>Opens</th><th>In real life</th></tr></thead><tbody>
+        {% for row, shown in real_rows %}{% set now_won = (config.real_results or {}).get(row.key, '') %}
+          <tr><td>{{ shown.match }}</td><td>{{ shown.opens }}</td><td><select name="real:{{ row.key }}" aria-label="Real result of {{ shown.match }}">
+            <option value="">Not played yet</option>
+            {% for team in config.teams if ':' in row.home or ':' in row.away or team.key in (row.home, row.away) %}
+            <option value="{{ team.key }}"{{ ' selected' if now_won == team.key }}>{{ team.name }} won</option>{% endfor %}
+            <option value="tie"{{ ' selected' if now_won == 'tie' }}>Tied</option>
+            <option value="no_result"{{ ' selected' if now_won == 'no_result' }}>No result</option>
+          </select></td></tr>
+        {% endfor %}</tbody></table></div>
+        <div class="studio-toolbar"><button class="btn btn-primary" name="action" value="real_results">Save real results</button></div>
+      </form>
+    </section>
+    {% endif %}
     <section class="studio-panel" id="run-again"><h3>Run it again</h3>
       <p class="studio-hint">Makes a new draft of this event. Every match moves with the start date and keeps its time of day. Players, results and rewards stay here.</p>
       <form method="post">
@@ -1180,7 +1233,7 @@
     {% if matches %}
     <section class="studio-panel" id="matches"><h3>Matches</h3>
       <form method="get" action="#matches" class="studio-toolbar">
-        <label>Show <select name="matches">{% for key, title in matches.views.items() %}<option value="{{ key }}"{% if key == matches.view %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+        <label>Show <select name="show">{% for key, title in matches.views.items() %}<option value="{{ key }}"{% if key == matches.view %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
         <label>Find <input type="search" name="find" value="{{ matches.search }}" placeholder="Player, Telegram ID or match ID"></label>
         <button class="btn btn-ghost" type="submit">Show</button>
       </form>
@@ -1194,7 +1247,7 @@
           <td>{{ row.opens }}</td><td>{{ row.deadline }}</td>
           <td>{% if row.can_move or row.can_extend or row.can_repair %}<details><summary aria-label="Manage match {{ row.id }}">Manage</summary>
             {% macro hidden() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="hidden" name="matches" value="{{ matches.view }}"><input type="hidden" name="find" value="{{ matches.search }}">
+              <input type="hidden" name="show" value="{{ matches.view }}"><input type="hidden" name="find" value="{{ matches.search }}">
               <input type="hidden" name="{{ 'game_id' if row.scope == 'campaign' else 'target_id' }}" value="{{ row.id }}">{% endmacro %}
             {% if row.can_repair %}
             <form method="post">{{ hidden() }}

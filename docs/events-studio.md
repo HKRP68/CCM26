@@ -37,6 +37,26 @@ persist across devices. Nothing is published until the last step.
 8. **Advanced** holds the whole configuration as JSON, the per-fixture overrides, and a collapsed example for every JSON field. It is the one source of truth: every control on every step reads and writes it, so an export is exactly what the steps produced. Select **Auto Build Event** at the top for schedule → objectives → rewards in one run; each records its generator version and digests, fields edited after generation are preserved by default, and fixture `locks`, reward `reward_locks` or `objectives_locked` keep them even when replacing unlocked edits.
 9. **Review.** A checklist of everything that still stops the event from being published, each with a **Fix** button that opens the right step, then a summary of the event, teams, fixtures, duration, modes, objectives, maximum stars and maximum reward expenditure. The checklist reads the last saved draft; **Validate Event** checks what is on the screen; **Publish Event** publishes the last *saved* revision, so save first. Publication snapshots the legal XI, eligible squads, engine identifier, ground reference, objectives and reward policy. Draft copies omit the published snapshot and campaign records. **Launch announcement** shows the post for the Official GC (banner, dates, format, entry, top rewards, Join button) and can send it right after publishing or when the event opens; it is off unless chosen. After publishing, the same post can be sent, tried again or cancelled from the event's page. The bot sends it once; a delivery Telegram does not confirm is reported, not repeated. **Run it again** on a published event makes a new draft with a new start date; every match, the end and imported match times move by the same amount and keep their time of day. **Player Preview** opens the event in the Mini App's own screen, as a new player sees it right after it opens; nothing is saved or sent. A published event also has **Matches** (find a player's match or the stuck ones; Retry, No Result, Extend and Save Times sit beside each) and an **Event report** (joined, played, finished, earned, claimed, and what was paid).
 
+### Real Series: a real schedule in one step
+
+On the events page choose the league the squads come from, paste the real schedule and press **Check schedule**, then **Create event**. The teams are read from the schedule, two or as many as sixteen.
+
+```json
+[
+  {"date": "2027-02-10", "time": "19:30", "home": "India", "away": "Australia", "stadium": "Wankhede Stadium"},
+  {"date": "2027-02-12", "time": "19:30", "home": "Australia", "away": "India", "stadium": "Eden Gardens"},
+  {"date": "2027-02-15", "name": "Final", "home": "1st", "away": "2nd"}
+]
+```
+
+- `time`, `stadium`, `name`, `pitch`, `match_no` and `winner` are optional. Times are India time; without one a match opens at 10:00. `"match": "India v Australia"` works in place of `home` and `away`.
+- For knockout matches write a place in the table (`1st`) or `winner of 5` / `loser of Semi-final 1`.
+- A match opens at its real time and stays open until half an hour before the next match day, seven days at most, and two days for the last one. A match that is not played in that time is lost.
+- A stadium that is not in Stadium Data is shown by name. A match without one gets a ground from Stadium Data.
+- **Move the first match to** moves an old series to new dates with the same gaps.
+- Players pick **Play solo** (AI plays the other teams) or **Play with friends**: they take one team and send an invitation. Friends can join until the first match opens, a week at most; AI takes any team that is left. Joining closes when the first match closes.
+- **Real results** on the published event, or `"winner": "India"` in the schedule, says who won in real life. Players see it beside their own result, with "You changed history!" when it differs. It changes no match, table or reward.
+
 ### Schedule types and playoff brackets
 
 A playoff slot is never a team: it is a reference the official final standings resolve
