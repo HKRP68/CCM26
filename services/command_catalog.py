@@ -121,7 +121,7 @@ COMMAND_CATEGORIES = (
         '/bossbattles - Open Boss Battles',
     )),
     ('🏆 Ranked & records', (
-        '/pitchstats /ps [pitch] - What each pitch actually does in Lets Play & League matches: runs/over, wickets/over, bat-first vs chasing win %, and which approaches earn',
+        '/pitchstats /ps [pitch] [t10|odi] - Bat or bowl first on each pitch, going by real Lets Play & League results, the totals that win, and which approaches earn',
         '/rank [@user] - Your ranked rating, division and ladder position 📈',
         "/ranked - This season's ranked ladder (paid by division at month end)",
         '/rivalry [@user] - Your rivalries, or the series with one player ⚔️',

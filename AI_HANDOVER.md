@@ -1,3 +1,23 @@
+## 2027-01-02: /pitchstats opens with the answer (COMPLETE on the branch, not on `main`)
+
+The user asked: "make /pitchstats better, or do you have a better idea".
+
+**Completed**
+- Every surface opens with "Bat first", "Bowl first", "No clear edge" or "Too early to say", going by results (`toss_edge`: 20 decided matches, about 90% sure).
+- A surface's page shows how often each size of total won and the score to aim for.
+- One match length at a time, 20 overs by default, with buttons for the four most played. Before, 5-over, Hundred and ODI totals were in one average and judged by a 20-over par.
+- From Approaches a pitch button stays in Approaches. That view no longer shows the tournament button, which did nothing there.
+- `/ps gre`, `/ps flat odi`; an unknown word is answered with the names.
+- Recorder fix: a toss was always judged by the daytime tip, because `state["day_night"]` doesn't exist. It now uses the tip of the match (`state["conditions"]`).
+
+**Modified files**: `services/pitch_stats.py`, `handlers/pitchstats.py`, `tests/test_pitch_stats.py` (7 new), `tests/test_compact_command_text.py` (fixture only), `docs/pitch-stats-command.md`, `BOT_COMMANDS.md`, `services/command_catalog.py`. No change to the database. Buttons on older cards still work.
+
+**Known limits**: old toss rows stay judged by the daytime tip (their weather isn't kept); approaches mix all match lengths, because `PitchApproachStat` has no length; an ISPL match counts as 10 overs.
+
+**Tests** (each file alone, `python -m pytest -q --asyncio-mode=auto <file>`): `test_pitch_stats` 28, `test_compact_command_text` 4, and `test_button_access`, `test_tournament_only_guard`, `test_pitch_report`, `test_pitch_registry`, `test_cricket_portal_statistics`, `test_stats_bot`, `test_retention_features` and five more related files all pass. Two old failures, the same with `git stash`: `test_bot_menu_commands` 1 (commands in no slash menu), `test_franchise_command_migration` 1 (`abestXI`). Not tried on a live Telegram chat.
+
+**Next step**: ask the user about a pull request, and about the idea offered: one line with the real record on the Pitch Report card before the toss (`handlers/challenge.py:_apply_pitch`, using `pitch_stats.toss_edge`).
+
 ## 2027-01-01: World Tour, much stronger opponents (COMPLETE on the branch, not on `main`)
 
 Pull request #737 (the first small rise) is merged. The owner then said: "make more harder. Users are winning so easily".

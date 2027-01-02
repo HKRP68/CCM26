@@ -31,7 +31,9 @@ def test_help_and_pitch_stats_use_regular_text_on_send_and_edit(monkeypatch, del
         monkeypatch.setattr(module, "get_session", MagicMock)
         monkeypatch.setattr(module.pitch_stats, "overview", lambda *a: [dict(
             pitch="Flat", par_band=(170, 190), avg_first=180, matches=3, rpo=9.5, wpo=.3,
-            par_verdict="in", bat_first_win_pct=33.3, bat_second_win_pct=66.7, ties=0)])
+            par_verdict="in", bat_first_win_pct=33.3, bat_second_win_pct=66.7, ties=0,
+            decided=3, bat_first_wins=1)])
+        monkeypatch.setattr(module.pitch_stats, "lengths", lambda *a: [("T20", 3)])
         monkeypatch.setattr(module.pitch_stats, "totals", lambda *a: (3, 97))
         monkeypatch.setattr(module.pitch_stats, "played_pitches", lambda *a: ["Flat"])
     monkeypatch.setattr(module, "schedule_button_timeout", lambda *a, **k: None)

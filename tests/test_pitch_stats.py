@@ -390,6 +390,70 @@ class PitchStatsCase(unittest.TestCase):
         self.assertEqual(toss["toss_winner_win_pct"], 50.0)
 
 
+    # ── One match length at a time ─────────────────────────────────
+
+    def _clear(self):
+        from models import PitchApproachStat, PitchMatchStat
+        self.session.query(PitchMatchStat).delete()
+        self.session.query(PitchApproachStat).delete()
+        self.session.flush()
+
+    def _played(self, pitch="Green", runs=180, winner="Home", times=1, **state):
+        for _ in range(times):
+            self.ps.record_match(self.session, self._match(pitch=pitch),
+                                 {**self._state(inn1_runs=runs), **state},
+                                 self._result(winner=winner))
+        self.session.flush()
+
+    def test_a_short_match_or_an_odi_stays_out_of_the_twenty_over_average(self):
+        self._clear()
+        self._played(runs=180, times=3)
+        self._played(runs=60, overs=5, inn1_balls=30)
+        self._played(runs=300, overs=50, ball_format="ODI", inn1_balls=300)
+        self._played(runs=150, overs=20, ball_format="The100", inn1_balls=100)
+        self.assertEqual(self.ps.lengths(self.session),
+                         [("T20", 3), ("H20", 1), ("O50", 1), ("T5", 1)])
+        for key, average in (("T20", 180), ("T5", 60), ("O50", 300), ("H20", 150)):
+            row, = self.ps.overview(self.session, None, False, key)
+            self.assertEqual(row["avg_first"], average, key)
+            # The par bands are 20-over totals: no other length is judged by them.
+            self.assertEqual(row["par_verdict"] is not None, key == "T20", key)
+
+    def test_the_results_name_a_side_only_when_there_are_enough_of_them(self):
+        edge = lambda wins, decided: self.ps.toss_edge(
+            {"bat_first_wins": wins, "decided": decided})
+        self.assertIsNone(edge(7, 7))
+        self.assertEqual(edge(11, 20), "even")
+        self.assertEqual(edge(58, 100), "even")
+        self.assertEqual(edge(60, 100), "bat")
+        self.assertEqual(edge(40, 100), "bowl")
+
+    def test_the_score_to_aim_for_is_where_batting_first_starts_to_win(self):
+        self._clear()
+        self._played(runs=150, winner="Away", times=10)
+        self._played(runs=175, winner="Away", times=8)
+        self._played(runs=175, winner="Home", times=2)
+        self._played(runs=195, winner="Home", times=10)
+        detail = self.ps.pitch_detail(self.session, "Green")
+        self.assertEqual(detail["score_bands"],
+                         [(150, 169, 0, 10), (170, 189, 2, 10), (190, None, 10, 10)])
+        self.assertEqual(detail["aim_for"], 190)
+
+    def test_no_score_to_aim_for_from_a_few_matches(self):
+        self._clear()
+        self._played(runs=195, winner="Home", times=6)
+        self.assertIsNone(self.ps.pitch_detail(self.session, "Green")["aim_for"])
+
+    def test_the_toss_is_judged_by_the_tip_of_that_match(self):
+        """Heavy dew turns Dusty's "bat" into "bowl", and that is what was shown."""
+        for conditions, book in ((None, "bat"), ({"day_night": "Night"}, "bowl"),
+                                 ({"day_night": "Day", "best_toss": "bowl"}, "bowl")):
+            row = self.ps.record_match(
+                self.session, self._match(pitch="Dusty", toss_decision="bowl"),
+                {**self._state(), "conditions": conditions}, self._result())
+            self.assertEqual(row.toss_by_the_book, book == "bowl", conditions)
+
+
 class RenderCase(unittest.TestCase):
     """The card renders from whatever the tables hold, including nothing."""
 
@@ -420,9 +484,63 @@ class RenderCase(unittest.TestCase):
         # The longest realistic payload: the longest pitch name, the longest
         # phase, a 64-bit-ish Telegram id.
         data = h._cb(h.VIEW_APPROACH, 9_999_999_999, h.MODE_ALL, h.SCOPE_TOUR,
-                     "Bouncy:powerplay")
+                     "Bouncy:powerplay", "O50")
         self.assertLessEqual(len(data.encode("utf-8")), 64, data)
         self.assertTrue(data.startswith(h.CB + h.SEP))
+
+    def test_words_after_the_command(self):
+        from handlers import pitchstats as h
+        for words, expected in (
+                ("", (h.VIEW_HOME, "", h.MODE_ALL, "", [])),
+                ("gre lp", (h.VIEW_PITCH, "Green", "letsplay", "", [])),
+                ("Flat odi", (h.VIEW_PITCH, "Flat", h.MODE_ALL, "O50", [])),
+                ("T10 cl", (h.VIEW_HOME, "", "challenge", "T10", [])),
+                ("hundred", (h.VIEW_HOME, "", h.MODE_ALL, "H20", [])),
+                ("approaches dusty", (h.VIEW_APPROACH, "Dusty:all", h.MODE_ALL, "", [])),
+                ("d", (h.VIEW_HOME, "", h.MODE_ALL, "", ["d"])),
+                ("swamp", (h.VIEW_HOME, "", h.MODE_ALL, "", ["swamp"]))):
+            self.assertEqual(h._parse_args(words.split()), expected, words)
+
+    def test_every_button_of_every_view_opens_with_matches_on_record(self):
+        from models import Match, PitchApproachStat, PitchMatchStat, User
+        from handlers import pitchstats as h
+
+        user = User(telegram_id=next(_TG), username="r", first_name="R")
+        self.session.add(user)
+        self.session.flush()
+        for n in range(24):
+            match = Match(user1_id=user.id, user2_id=user.id, status="completed",
+                          match_type="letsplay", overs=20, pitch_type="Green")
+            self.session.add(match)
+            self.session.flush()
+            self.session.add(PitchMatchStat(
+                match_id=match.id, pitch_type="Green", mode="letsplay",
+                ball_format="ODI" if n == 0 else "T20", overs=50 if n == 0 else 20,
+                inn1_runs=150 + n, inn1_balls=120, inn2_runs=140, inn2_balls=120,
+                result="bat_second"))
+        self.session.add(PitchApproachStat(
+            pitch_type="Green", mode="letsplay", phase="death", bat_approach="ultra",
+            bowl_approach="mixed", overs=9, balls=54, runs=90, wickets=3))
+        self.session.flush()
+
+        seen, todo = {}, [(h.VIEW_HOME, h.MODE_ALL, h.SCOPE_ALL, "", "")]
+        while todo:
+            state = todo.pop()
+            if state in seen or state[0] == "close":
+                continue
+            view, mode, scope, arg, length = state
+            text, keyboard = h._render(self.session, view, 42, mode, scope, arg, length)
+            self.assertLess(len(text), 4096)
+            seen[state] = text
+            for row in keyboard.inline_keyboard:
+                for b in row:
+                    self.assertLessEqual(len(b.callback_data.encode()), 64)
+                    _, view, _, mode, scope, arg, length = b.callback_data.split(h.SEP)
+                    todo.append((view, mode, scope, arg, length))
+        self.assertIn("<b>Bowl first</b>: chasing won 100% of 23",
+                      seen[(h.VIEW_HOME, h.MODE_ALL, h.SCOPE_ALL, "", "")])
+        self.assertIn("· ODI", seen[(h.VIEW_PITCH, h.MODE_ALL, h.SCOPE_ALL, "Green", "O50")])
+        self.assertIn((h.VIEW_APPROACH, h.MODE_ALL, h.SCOPE_ALL, "Green:death", "T20"), seen)
 
 
 if __name__ == "__main__":

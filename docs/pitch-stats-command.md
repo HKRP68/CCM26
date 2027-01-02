@@ -18,13 +18,32 @@ built so that disagreement is visible rather than buried.
 
 ```
 /pitchstats              every surface, one block each
-/pitchstats Green        one surface in detail
+/pitchstats Green        one surface in detail (the start of a name is enough: gre)
 /pitchstats approaches   every intent and plan, rated
-/pitchstats Flat lp      …narrowed to Lets Play
+/pitchstats Flat lp      narrowed to Lets Play
+/pitchstats Flat odi     another match length: t10, 5ov, hundred, odi
 ```
 
-Aliases: `/pstats`, `/ps`. Buttons on the card switch surface, switch view,
-filter to **Lets Play** or **Challenge League**, and toggle **tournaments only**.
+Aliases: `/pstats`, `/ps`. Buttons on the card switch surface, view and match
+length, filter to **Lets Play** or **Challenge League**, and toggle
+**tournaments only**. The card is ordinary text, not a rich message.
+
+### The answer comes first
+
+Every surface opens with what the results say at the toss:
+
+| Line | When |
+|---|---|
+| **Bat first** / **Bowl first** | 20 or more decided matches, and a lead that chance would rarely give (about 90% sure) |
+| **No clear edge** | enough matches, but too close |
+| **Too early to say** | fewer than 20 decided matches; the raw count is shown |
+
+### One match length at a time
+
+The card shows 20 overs unless another length is picked. Before this, a 5-over
+total and a 50-over total went into the same average, which was then judged
+against a 20-over par. The four most played lengths are buttons; any other can be
+typed. An ISPL match counts as 10 overs: the record doesn't tell the two apart.
 
 ## What counts
 
@@ -59,6 +78,8 @@ means The Hundred's five-ball sets count for what they are.
 | Wickets/over | both innings' wickets ÷ balls × 6 |
 | 1st inns avg | mean first-innings score, with high and low |
 | Bat 1st / Bat 2nd win % | share of **decided** matches; ties are counted and shown separately |
+| How often a total won | first-innings totals in four bands around the average, and the share of each that won |
+| Aim for | the lowest total from which batting first won at least half; needs 20 decided matches, and bands under 5 are passed over |
 | By phase | the same two rates split powerplay / middle / death |
 | Toss | what winners elected, against the surface's own recommendation |
 | Approaches | every intent and plan's run and wicket rate, plus the pairings |
@@ -70,23 +91,25 @@ surface's run rate: it is a separate contest at a length no pitch has a par for.
 
 ### The par-band verdict
 
-Each surface's measured first-innings average is printed against the par band it
-was designed for in `config/ground_conditions.yaml`, marked ✅ in band,
-🔻 under or 🔺 over. A surface sitting outside its band is either mis-tuned or
-being played in a way the design did not anticipate, and this is the only place
-in the bot that can tell you which surfaces those are.
+On a surface's own page its first-innings average is printed against the par band
+in `config/ground_conditions.yaml`: ✅ as designed, 🔻 below par or 🔺 above par.
+The bands are 20-over totals, so no other length is judged by them. A surface
+outside its band is either mis-tuned or played in a way the design did not
+expect.
 
 ### The toss record
 
-The surface's recommended call comes from `engine.pitch_registry` — the same one
-the Pitch Report card shows a captain before they choose. The card reports how
-often winners followed it, and the win rate when they did against when they did
-not, so the recommendation is falsifiable rather than just asserted.
+The page gives the surface's usual tip, from `engine.pitch_registry`, and how
+often toss winners won when they followed the tip and when they didn't. A match is
+judged by the tip on its own Pitch Report, which weighs the weather and the dew.
+Matches recorded before 2 January 2027 were judged by the daytime tip, also at
+night, and the weather of those matches isn't kept, so they stay as they are.
 
 ### Approaches
 
 Rated per six balls over every over that intent or plan was used, sliceable by
-surface and by phase. The **pairings** block is the only view that can say a
+surface, phase and mode. The rollup holds neither the match length nor whether it
+was a tournament, so this view mixes them and says so. The **pairings** block is the only view that can say a
 pick was good *against a specific reply*, which is the whole point of a
 simultaneous-move game — and the lines are named for the over they produced
 ("most productive", "cheapest") rather than credited to one captain, because

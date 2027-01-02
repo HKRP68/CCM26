@@ -10,16 +10,20 @@ Counts ``/letsplay`` and Challenge League (``/cipl``, ``/c<league>``) only,
 tournament fixtures included — see ``services.pitch_stats``. Practice matches
 against the AI captain are excluded.
 
-Three views, all sharing the same mode / tournament filters:
+Every surface opens with the answer: bat or bowl first, going by results, and
+only when there are enough of them to mean it. The numbers behind it follow.
 
-  🏟 Overview   every surface, one block each, against its designed par band
-  📍 A pitch    phase splits, the toss record, and how the two innings went
+  🏟 Overview   every surface, one block each
+  📍 A pitch    the totals that win, phase splits and the toss record
   🎯 Approaches every intent and plan rated per six balls, plus the pairings
 
-The par-band comparison is the point of the overview. A surface whose measured
-average sits outside the band it was designed for is either mis-tuned or being
-played in a way the design did not expect, and until now nothing in the bot
-could tell you which surfaces those were.
+Overview and pitch show **one match length at a time**, 20 overs unless another
+is picked: the average of a 5-over and a 50-over total describes neither. They
+share the mode and tournament filters too. The approach rollup knows neither
+length nor tournament, so that view offers only the mode.
+
+The card is ordinary HTML text, not a rich message, on purpose
+(``tests/test_compact_command_text.py``).
 """
 
 import html
@@ -33,6 +37,7 @@ from engine import pitch_registry
 from engine.approach_modifiers import BATTING_APPROACHES, BOWLING_APPROACHES
 from services import pitch_stats
 from services.button_timeout import schedule_button_timeout
+from services.match_formats import ODI_OVERS, ball_format_for_overs, extract_overs_arg
 
 logger = logging.getLogger(__name__)
 
@@ -87,29 +92,60 @@ def _pct(value, dash="—"):
     return dash if value is None else f"{value:.0f}%"
 
 
+def _plural(n, one, many=None):
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
 def _verdict_tag(verdict):
     """How the measured average sits against the designed par band."""
-    return {"in": "✅ in band",
-            "under": "🔻 under band",
-            "over": "🔺 over band"}.get(verdict, "")
+    return {"in": "✅ as designed",
+            "under": "🔻 below par",
+            "over": "🔺 above par"}.get(verdict, "")
 
 
-def _scope_line(mode, scope, matches, balls):
-    mode_text = ("Lets Play + Challenge League" if mode == MODE_ALL
-                 else pitch_stats.MODE_LABELS.get(mode, mode))
-    scope_text = "tournament matches" if scope == SCOPE_TOUR else "all matches"
-    return (f"<i>{_esc(mode_text)} · {scope_text} · "
-            f"{matches:,} match{'es' if matches != 1 else ''}, "
-            f"{balls:,} legal balls</i>")
+def _edge_line(row):
+    """Bat or bowl first, going by results: the line every surface opens with."""
+    decided, wins = row["decided"], row["bat_first_wins"]
+    if not decided:
+        return "🪙 No decided matches yet"
+    edge = pitch_stats.toss_edge(row)
+    if edge is None:
+        return (f"🪙 <b>Too early to say</b>: batting first won {wins} of {decided}, "
+                f"chasing {decided - wins}")
+    share = round(row["bat_first_win_pct"])
+    first, second = f"{share}%", f"{100 - share}%"       # always adds up to 100
+    of = f"of {decided:,}"
+    if edge == "bat":
+        return f"🪙 <b>Bat first</b>: that side won {first} {of}"
+    if edge == "bowl":
+        return f"🪙 <b>Bowl first</b>: chasing won {second} {of}"
+    return f"🪙 <b>No clear edge</b>: batting first won {first} {of}, chasing {second}"
 
 
-def _empty_text(mode, scope):
+def _length_of(session, mode, scope, length):
+    """The length to show: the one asked for, else 20 overs, else the most played."""
+    if length:
+        return length
+    played = [key for key, _ in pitch_stats.lengths(
+        session, None if mode == MODE_ALL else mode, scope == SCOPE_TOUR)]
+    if not played or pitch_stats.LENGTH_T20 in played:
+        return pitch_stats.LENGTH_T20
+    return played[0]
+
+
+def _filter_words(mode, scope):
+    words = ("Lets Play + Challenge League" if mode == MODE_ALL
+             else pitch_stats.MODE_LABELS.get(mode, mode))
+    return _esc(words) + (" · tournament matches only" if scope == SCOPE_TOUR else "")
+
+
+def _empty_text(mode, scope, length):
     return (
-        "🏟 <b>PITCH STATS</b>\n\n"
-        "No completed matches for this filter yet.\n"
-        "Switch modes or select All matches below.\n\n"
-        "Counts completed human-vs-human Lets Play and Challenge League matches. "
-        "Practice, abandoned and force-ended matches are excluded.\n\n"
+        f"🏟 <b>PITCH STATS</b> · {pitch_stats.length_label(length)}\n"
+        f"<i>{_filter_words(mode, scope)}</i>\n\n"
+        "No completed matches for this filter yet. Try another one below.\n\n"
+        "Counts completed matches between two players in Lets Play and Challenge "
+        "League. Practice, abandoned and force-ended matches are excluded.\n\n"
         "/matchhelp pitches explains each surface."
     )
 
@@ -118,106 +154,88 @@ def _empty_text(mode, scope):
 # Views
 # ════════════════════════════════════════════════════════════════════
 
-def _home_text(session, mode, scope):
-    real_mode = None if mode == MODE_ALL else mode
-    tour_only = scope == SCOPE_TOUR
-    rows = pitch_stats.overview(session, real_mode, tour_only)
+def _home_text(session, mode, scope, length):
+    filters = (None if mode == MODE_ALL else mode, scope == SCOPE_TOUR, length)
+    rows = pitch_stats.overview(session, *filters)
     if not rows:
-        return _empty_text(mode, scope)
+        return _empty_text(mode, scope, length)
 
-    matches, balls = pitch_stats.totals(session, real_mode, tour_only)
-    out = ["🏟 <b>PITCH STATS</b>", _scope_line(mode, scope, matches, balls)]
+    matches, balls = pitch_stats.totals(session, *filters)
+    out = [f"🏟 <b>PITCH STATS</b> · {pitch_stats.length_label(length)}",
+           f"<i>{_filter_words(mode, scope)}\n"
+           f"{_plural(matches, 'match', 'matches')}, {balls:,} legal balls</i>"]
     for row in rows:
         pitch = row["pitch"]
-        band = row["par_band"]
-        band_text = f" · par {band[0]}-{band[1]}" if band else ""
-        avg = row["avg_first"]
-        avg_text = "—" if avg is None else f"{avg:.0f}"
         out.append(
             f"\n{_icon(pitch)} <b>{_esc(pitch)}</b> · "
-            f"{row['matches']} match{'es' if row['matches'] != 1 else ''}"
-            f"\nRPO <b>{_num(row['rpo'])}</b> · WPO <b>{_num(row['wpo'])}</b> · "
-            f"1st avg <b>{avg_text}</b>{band_text}"
-            f"\nBat first <b>{_pct(row['bat_first_win_pct'])}</b> · "
-            f"Chasing <b>{_pct(row['bat_second_win_pct'])}</b>"
-            + (f" <i>({row['ties']} tie{'s' if row['ties'] != 1 else ''})</i>"
-               if row["ties"] else ""))
+            f"{_plural(row['matches'], 'match', 'matches')}"
+            f"\n{_edge_line(row)}"
+            f"\n1st innings avg <b>{_num(row['avg_first'], 0)}</b> · "
+            f"RPO {_num(row['rpo'])} · WPO {_num(row['wpo'])}")
     out.append(
-        "\n<i>RPO = runs per 6 legal balls; WPO = wickets per 6 legal balls. "
-        "Win percentages exclude ties. Tap a pitch for phases and toss stats.</i>")
+        "\n<i>RPO: runs per 6 balls. WPO: wickets per 6 balls. "
+        "Tap a pitch for the totals that win there.</i>")
     return "\n".join(out)
 
 
-def _pitch_text(session, pitch, mode, scope):
-    real_mode = None if mode == MODE_ALL else mode
-    tour_only = scope == SCOPE_TOUR
-    detail = pitch_stats.pitch_detail(session, pitch, real_mode, tour_only)
+def _band_words(low, high):
+    if low is None:
+        return f"Up to {high}"
+    return f"{low}+" if high is None else f"{low}-{high}"
+
+
+def _pitch_text(session, pitch, mode, scope, length):
+    detail = pitch_stats.pitch_detail(
+        session, pitch, None if mode == MODE_ALL else mode, scope == SCOPE_TOUR, length)
     profile = pitch_registry.profile(pitch)
+    head = (f"{_icon(pitch)} <b>{_esc(profile.name)}</b> · "
+            f"{pitch_stats.length_label(length)}\n<i>{_esc(profile.blurb)}</i>")
     if not detail:
-        return (f"{_icon(pitch)} <b>{_esc(profile.name)}</b>\n"
-                f"<i>{_esc(profile.blurb)}</i>\n"
-                "━━━━━━━━━━━━━━━━━━━\n\n"
+        return (f"{head}\n<i>{_filter_words(mode, scope)}</i>\n\n"
                 "No matches recorded on this surface for the current filter yet.")
 
-    band = detail["par_band"]
-    band_text = f"{band[0]}-{band[1]}" if band else "—"
-    avg = detail["avg_first"]
-    out = [
-        f"{_icon(pitch)} <b>{_esc(profile.name)}</b> — "
-        f"<i>{_esc(profile.blurb)}</i>",
-        f"<i>Designed par {band_text} · favours {profile.favours.lower()}</i>",
-        f"\n📊 <b>{detail['matches']}</b> matches · "
-        f"<b>{detail['innings']}</b> innings · "
-        f"{detail['balls']:,} legal balls",
-        f"Runs/over <b>{_num(detail['rpo'])}</b> · "
-        f"Wickets/over <b>{_num(detail['wpo'])}</b>",
-    ]
-    if avg is not None:
-        out.append(f"1st innings avg <b>{avg:.0f}</b> · "
-                   f"high {detail['high_first']} · low {detail['low_first']}  "
-                   f"{_verdict_tag(detail['par_verdict'])}")
+    out = [head,
+           f"<i>{_filter_words(mode, scope)} · "
+           f"{_plural(detail['matches'], 'match', 'matches')}</i>",
+           "", _edge_line(detail)]
+    if detail["aim_for"]:
+        out.append(f"🎯 <b>Batting first, aim for {detail['aim_for']}+</b>")
+    if detail["ties"]:
+        out.append(f"<i>{_plural(detail['ties'], 'tie')} not counted</i>")
 
-    out.append("\n⏱ <b>By phase</b>")
+    avg = detail["avg_first"]
+    if avg is not None:
+        out.append(f"\n🏏 <b>1st innings</b>\nAverage <b>{avg:.0f}</b> · "
+                   f"high {detail['high_first']} · low {detail['low_first']}")
+        band = detail["par_band"]
+        if band:
+            out.append(f"Par {band[0]}-{band[1]} · {_verdict_tag(detail['par_verdict'])}")
+    if detail["score_bands"]:
+        out.append("\n🛡 <b>How often a total won</b>")
+        for low, high, wins, played in detail["score_bands"]:
+            out.append(f"{_band_words(low, high)}: <b>{_pct(wins / played * 100)}</b> "
+                       f"({wins} of {played})")
+
+    out.append(f"\n⏱ <b>Runs and wickets per over</b>\n"
+               f"Whole match: <b>{_num(detail['rpo'])}</b> · {_num(detail['wpo'])} wkts")
     for phase in pitch_stats.PHASES:
         row = detail["phases"][phase]
-        label = pitch_stats.PHASE_LABELS[phase]
-        if not row["balls"]:
-            out.append(f"{label}: <i>no data</i>")
-            continue
-        out.append(f"{label}: <b>{_num(row['rpo'])}</b> rpo · "
-                   f"<b>{_num(row['wpo'])}</b> wkts/over")
+        if row["balls"]:
+            out.append(f"{pitch_stats.PHASE_LABELS[phase]}: <b>{_num(row['rpo'])}</b> · "
+                       f"{_num(row['wpo'])} wkts")
 
-    toss = detail["toss"]
-    out.append("\n🪙 <b>Toss</b>")
-    out.append(f"The book says <b>{toss['book_call'].upper()}</b> first here.")
+    toss, night = detail["toss"], pitch_registry.toss_call(pitch, "Night")
+    out.append(f"\n🪙 <b>Toss</b>\nUsual tip: {toss['book_call']} first"
+               + ("" if night == toss["book_call"] else f", {night} first at night"))
     if toss["recorded"]:
-        out.append(f"Winners chose bat {toss['chose_bat']} · "
-                   f"bowl {toss['chose_bowl']}")
-        if toss["followed"] or toss["against"]:
-            out.append(
-                f"Followed it: {toss['followed']} "
-                f"(won {_pct(toss['followed_win_pct'])}) · "
-                f"went against: {toss['against']} "
-                f"(won {_pct(toss['against_win_pct'])})")
-        out.append(f"Toss winner won the match {_pct(toss['toss_winner_win_pct'])}"
-                   " of the time")
-    else:
-        out.append("<i>No toss decisions recorded yet.</i>")
-
-    out.append("\n🏏 <b>Result</b>")
-    decided = detail["decided"]
-    if decided:
-        first_wins = round((detail["bat_first_win_pct"] or 0) / 100 * decided)
-        out.append(f"Batting first  <b>{_pct(detail['bat_first_win_pct'])}</b> "
-                   f"({first_wins}/{decided})")
-        out.append(f"Batting second <b>{_pct(detail['bat_second_win_pct'])}</b> "
-                   f"({decided - first_wins}/{decided})")
-    else:
-        out.append("<i>No decided matches yet.</i>")
-    if detail["ties"]:
-        out.append(f"<i>{detail['ties']} tie"
-                   f"{'s' if detail['ties'] != 1 else ''} "
-                   "(decided by Super Over or countback) excluded from the split.</i>")
+        out.append(f"Winners chose to bat {toss['chose_bat']}, "
+                   f"to bowl {toss['chose_bowl']}")
+        if toss["followed_win_pct"] is not None:
+            out.append(f"Followed the tip: won {_pct(toss['followed_win_pct'])} "
+                       f"({_plural(toss['followed'], 'match', 'matches')})")
+        if toss["against_win_pct"] is not None:
+            out.append(f"Went against it: won {_pct(toss['against_win_pct'])} "
+                       f"({_plural(toss['against'], 'match', 'matches')})")
 
     out.append(f"\n<i>{_esc(profile.character)}</i>")
     return "\n".join(out)
@@ -232,8 +250,8 @@ def _approach_text(session, pitch, mode, phase):
     where = _esc(pitch) if pitch else "every surface"
     when = "all phases" if phase == "all" else pitch_stats.PHASE_LABELS[phase]
     head = [f"🎯 <b>APPROACHES</b> — {where}",
-            f"<i>{when} · rated per six balls</i>",
-            "━━━━━━━━━━━━━━━━━━━"]
+            f"<i>{_filter_words(mode, SCOPE_ALL)} · {when}\n"
+            "All match lengths together, rated per six balls</i>"]
     if not batting:
         head.append("\nNo overs recorded for this filter yet.")
         return "\n".join(head)
@@ -293,84 +311,85 @@ def _pair_line(pair):
 # Keyboard
 # ════════════════════════════════════════════════════════════════════
 
-def _cb(view, owner, mode, scope, arg=""):
-    return SEP.join((CB, view, str(owner), mode, scope, arg))
+def _cb(view, owner, mode, scope, arg="", length=""):
+    return SEP.join((CB, view, str(owner), mode, scope, arg, length))
 
 
-def _keyboard(session, view, owner, mode, scope, arg=""):
+#: Lengths offered as buttons. Custom matches run from 1 to 50 overs, and most
+#: of those lengths have been played once.
+MAX_LENGTH_BUTTONS = 4
+
+
+def _keyboard(session, view, owner, mode, scope, arg="", length=""):
     rows = []
+    real_mode, tour_only = None if mode == MODE_ALL else mode, scope == SCOPE_TOUR
+    approaches = view == VIEW_APPROACH
+    here, _, phase = arg.partition(":")
+    phase = phase or "all"
 
-    # Surfaces that have data, so the keyboard never offers an empty page.
-    played = pitch_stats.played_pitches(
-        session, None if mode == MODE_ALL else mode, scope == SCOPE_TOUR)
-    row = []
-    for pitch in played:
-        mark = "•" if view == VIEW_PITCH and arg == pitch else ""
-        # Named, not icon-only: two pairs of surfaces share a family icon
-        # (Dusty/Dry are both turners, Even/Hard both true tracks), and a row of
-        # seven squares where two pairs look identical is a guessing game.
-        row.append(InlineKeyboardButton(
-            f"{_icon(pitch)} {pitch}{mark}",
-            callback_data=_cb(VIEW_PITCH, owner, mode, scope, pitch)))
-        if len(row) == 3:
-            rows.append(row)
-            row = []
-    if row:
-        rows.append(row)
+    def button(label, on, to_view=view, to_mode=mode, to_scope=scope, to_arg=arg,
+               to_length=length):
+        return InlineKeyboardButton(label + ("•" if on else ""), callback_data=_cb(
+            to_view, owner, to_mode, to_scope, to_arg, to_length))
 
-    # Approach view: a phase filter, carrying whichever pitch is in view.
-    if view == VIEW_APPROACH:
-        phase_row = []
-        for phase in _PHASE_ORDER:
-            mark = "•" if arg.endswith(f":{phase}") else ""
-            pitch = arg.split(":", 1)[0]
-            phase_row.append(InlineKeyboardButton(
-                f"{_PHASE_BUTTON[phase]}{mark}",
-                callback_data=_cb(VIEW_APPROACH, owner, mode, scope,
-                                  f"{pitch}:{phase}")))
-        rows.append(phase_row)
+    # Surfaces that have data, so the keyboard never offers an empty page. From
+    # the approaches, a surface narrows that view instead of leaving it.
+    played = (pitch_stats.played_pitches(session, real_mode) if approaches else
+              pitch_stats.played_pitches(session, real_mode, tour_only, length))
+    # Named, not icon-only: two pairs of surfaces share a family icon
+    # (Dusty/Dry are both turners, Even/Hard both true tracks), and a row of
+    # seven squares where two pairs look identical is a guessing game.
+    pitches = [button(f"{_icon(p)} {p}", view != VIEW_HOME and here == p,
+                      to_view=VIEW_APPROACH if approaches else VIEW_PITCH,
+                      to_arg=f"{p}:{phase}" if approaches else p) for p in played]
+    if approaches and here:
+        pitches.append(button("All pitches", False, to_arg=f":{phase}"))
+    rows += [pitches[n:n + 3] for n in range(0, len(pitches), 3)]
 
-    nav = [
-        InlineKeyboardButton("🏟 Overview" + ("•" if view == VIEW_HOME else ""),
-                             callback_data=_cb(VIEW_HOME, owner, mode, scope)),
-        InlineKeyboardButton("🎯 Approaches" + ("•" if view == VIEW_APPROACH else ""),
-                             callback_data=_cb(
-                                 VIEW_APPROACH, owner, mode, scope,
-                                 f"{arg if view == VIEW_PITCH else ''}:all")),
-    ]
-    rows.append(nav)
+    if approaches:
+        rows.append([button(_PHASE_BUTTON[p], p == phase, to_arg=f"{here}:{p}")
+                     for p in _PHASE_ORDER])
 
-    mode_row = []
-    for key, label in ((MODE_ALL, "Both"),
-                       (pitch_stats.MODE_LETSPLAY, "Lets Play"),
-                       (pitch_stats.MODE_CHALLENGE, "League")):
-        mark = "•" if mode == key else ""
-        mode_row.append(InlineKeyboardButton(
-            f"{label}{mark}", callback_data=_cb(view, owner, key, scope, arg)))
-    rows.append(mode_row)
-
-    other_scope = SCOPE_ALL if scope == SCOPE_TOUR else SCOPE_TOUR
     rows.append([
-        InlineKeyboardButton(
-            "🏆 Tournaments only" if other_scope == SCOPE_TOUR else "📋 All matches",
-            callback_data=_cb(view, owner, mode, other_scope, arg)),
-        InlineKeyboardButton("❌ Close", callback_data=_cb("close", owner, mode,
-                                                          scope)),
+        button("🏟 Overview", view == VIEW_HOME, to_view=VIEW_HOME, to_arg=""),
+        button("🎯 Approaches", approaches, to_view=VIEW_APPROACH,
+               to_arg=f"{here if view != VIEW_HOME else ''}:{phase}"),
     ])
+
+    if not approaches:
+        keys = [key for key, _ in pitch_stats.lengths(session, real_mode, tour_only)]
+        shown = keys[:MAX_LENGTH_BUTTONS]
+        if length in keys and length not in shown:
+            shown[-1] = length
+        if shown and shown != [length]:
+            rows.append([button(pitch_stats.length_label(key), key == length,
+                                to_length=key) for key in shown])
+
+    rows.append([button(label, mode == key, to_mode=key) for key, label in (
+        (MODE_ALL, "Both"), (pitch_stats.MODE_LETSPLAY, "Lets Play"),
+        (pitch_stats.MODE_CHALLENGE, "League"))])
+
+    last = []
+    if not approaches:
+        last.append(button("📋 All matches" if tour_only else "🏆 Tournaments only", False,
+                           to_scope=SCOPE_ALL if tour_only else SCOPE_TOUR))
+    last.append(button("❌ Close", False, to_view="close", to_arg=""))
+    rows.append(last)
     return InlineKeyboardMarkup(rows)
 
 
-def _render(session, view, owner, mode, scope, arg=""):
+def _render(session, view, owner, mode, scope, arg="", length=""):
     """``(text, keyboard)`` for one view."""
+    length = _length_of(session, mode, scope, length)
     if view == VIEW_PITCH and arg:
-        text = _pitch_text(session, arg, mode, scope)
+        text = _pitch_text(session, arg, mode, scope, length)
     elif view == VIEW_APPROACH:
         pitch, _, phase = arg.partition(":")
         text = _approach_text(session, pitch or None, mode, phase or "all")
     else:
-        view = VIEW_HOME
-        text = _home_text(session, mode, scope)
-    return text, _keyboard(session, view, owner, mode, scope, arg)
+        view, arg = VIEW_HOME, ""
+        text = _home_text(session, mode, scope, length)
+    return text, _keyboard(session, view, owner, mode, scope, arg, length)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -381,30 +400,61 @@ _ARG_ALIASES = {"approach": VIEW_APPROACH, "approaches": VIEW_APPROACH,
                 "duel": VIEW_APPROACH, "app": VIEW_APPROACH}
 
 
-async def pitchstats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/pitchstats [pitch|approaches] [lp|cl] — real pitch numbers."""
-    tg = update.effective_user
-    view, arg, mode = VIEW_HOME, "", MODE_ALL
-    for raw in (context.args or []):
+def _pitch_named(token):
+    """The surface a word means: its name, or a start only one of them has."""
+    found = [p for p in pitch_registry.PITCHES if p.lower().startswith(token)]
+    return found[0] if len(found) == 1 else None
+
+
+def _length_named(token):
+    """The length key a word means, or ``None``: odi, hundred, t10, 10, 10ov."""
+    if token in ("hundred", "the100", "100"):
+        return pitch_stats.length_key("The100", 20)
+    if token == "odi":
+        return pitch_stats.length_key("ODI", ODI_OVERS)
+    overs, _rest, _error = extract_overs_arg([token])
+    return pitch_stats.length_key(ball_format_for_overs(overs), overs) if overs else None
+
+
+def _parse_args(args):
+    """``(view, arg, mode, length, words nobody knows)`` from a typed command."""
+    pitch, approaches, mode, length, unknown = "", False, MODE_ALL, "", []
+    for raw in args or []:
         token = str(raw).strip().lower()
         if token in ("lp", "letsplay"):
             mode = pitch_stats.MODE_LETSPLAY
         elif token in ("cl", "cipl", "league", "challenge"):
             mode = pitch_stats.MODE_CHALLENGE
         elif token in _ARG_ALIASES:
-            view, arg = VIEW_APPROACH, ":all"
-        elif pitch_registry.is_known(token.title()):
-            view, arg = VIEW_PITCH, token.title()
+            approaches = True
+        elif token and _length_named(token):
+            length = _length_named(token)
+        elif token and _pitch_named(token):
+            pitch = _pitch_named(token)
+        elif token:
+            unknown.append(str(raw))
+    if approaches:
+        return VIEW_APPROACH, f"{pitch}:all", mode, length, unknown
+    return VIEW_PITCH if pitch else VIEW_HOME, pitch, mode, length, unknown
+
+
+async def pitchstats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/pitchstats [pitch] [approaches] [lp|cl] [t10|odi|…] — real pitch numbers."""
+    tg = update.effective_user
+    view, arg, mode, length, unknown = _parse_args(context.args)
 
     session = get_session()
     try:
-        text, keyboard = _render(session, view, tg.id, mode, SCOPE_ALL, arg)
+        text, keyboard = _render(session, view, tg.id, mode, SCOPE_ALL, arg, length)
     except Exception:
         logger.exception("/pitchstats failed")
         await update.message.reply_text("⚠️ Could not load pitch stats.")
         return
     finally:
         session.close()
+    if unknown:
+        text = (f"❓ I don't know “{_esc(' '.join(unknown)[:40])}”. "
+                f"Pitches: {', '.join(pitch_registry.PITCHES)}.\n\n{text}")
 
     sent = await update.message.reply_text(
         text, parse_mode="HTML", reply_markup=keyboard,
@@ -417,10 +467,14 @@ async def pitchstats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def pitchstats_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """``pst|<view>|<owner>|<mode>|<scope>|<arg>``"""
+    """``pst|<view>|<owner>|<mode>|<scope>|<arg>|<length>``
+
+    Cards sent before lengths existed have no last part.
+    """
     q = update.callback_query
     try:
-        _, view, owner, mode, scope, arg = q.data.split(SEP, 5)
+        _, view, owner, mode, scope, arg, *rest = q.data.split(SEP)
+        length = rest[0] if rest else ""
         owner_tg = int(owner)
     except (IndexError, ValueError):
         await q.answer("Invalid")
@@ -439,16 +493,16 @@ async def pitchstats_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             pass
         return
 
-    await q.answer()
     session = get_session()
     try:
-        text, keyboard = _render(session, view, owner_tg, mode, scope, arg)
+        text, keyboard = _render(session, view, owner_tg, mode, scope, arg, length)
     except Exception:
         logger.exception("/pitchstats callback failed (%s)", q.data)
         await q.answer("⚠️ Could not load that view.", show_alert=True)
         return
     finally:
         session.close()
+    await q.answer()
     try:
         await q.edit_message_text(text, parse_mode="HTML", reply_markup=keyboard,
                                   disable_web_page_preview=True)

@@ -274,7 +274,7 @@ All trait inventory commands answer in **DM**; `/traitlist` works anywhere.
 | `/lastmatch` | `/lm` | Your last completed match |
 | `/lastscorecard` | `/lsc` `/scorecard` | Re-send this chat's last scorecard images |
 | `/recentmatches` 💬 | `/recent` `/matches` | Your recent matches |
-| `/pitchstats` | `/pstats` `/ps` | What each pitch actually does — runs/over, wickets/over, win % |
+| `/pitchstats` | `/pstats` `/ps` | Bat or bowl first on each pitch, going by real results, and the totals that win there. Add a pitch, `approaches`, `lp`/`cl` or a length (`t10`, `odi`) |
 | `/botstatus` | `/bstatus` `/ping` | Bot ping, uptime and live health |
 
 Use commas to compare values within a filter and pipes to combine filters. Both player commands accept results (Win, Loss, Tie, No Result), pitch names, and phases (Powerplay, Middle, Death, All Phases). Phase stats use saved deliveries. The report flags missing match data.

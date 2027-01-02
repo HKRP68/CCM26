@@ -23,14 +23,21 @@ match end, while the live state still exists:
 Everything is rated **per six balls**, not per over bowled, so a partial last
 over and The Hundred's five-ball sets are both counted honestly.
 
+**One match length at a time.** A 5-over total, a Hundred and a 50-over total do
+not share an average, and the par bands describe 20 overs only. Readers pass a
+``length`` key ("T20", "T10", "O50", "H20") from :func:`lengths`.
+
 Public API:
     record_match(session, match, state, result)     — call at match end
-    overview(session, mode=None, tournament_only=False)
-    pitch_detail(session, pitch, mode=None, tournament_only=False)
-    approach_table(session, pitch=None, mode=None, phase=None, ...)
+    lengths(session, mode=None, tournament_only=False)
+    overview(session, mode=None, tournament_only=False, length=None)
+    pitch_detail(session, pitch, mode=None, tournament_only=False, length=None)
+    toss_edge(row)                                  — who the results favour
+    approach_table(session, pitch=None, mode=None, phase=None)
 """
 
 import logging
+import math
 
 from sqlalchemy import func
 
@@ -66,6 +73,18 @@ _PHASE_COLS = {"powerplay": "pp", "middle": "mid", "death": "death"}
 RESULT_BAT_FIRST = "bat_first"
 RESULT_BAT_SECOND = "bat_second"
 RESULT_TIE = "tie"
+
+# Key letter of each ball format; everything else is an ordinary short match.
+_LENGTH_LETTER = {"ODI": "O", "The100": "H"}
+_LETTER_FORMAT = {letter: fmt for fmt, letter in _LENGTH_LETTER.items()}
+
+#: The only length the registry's par bands were drawn for.
+LENGTH_T20 = "T20"
+
+#: Fewer decided matches than this say nothing about batting or chasing.
+MIN_EDGE_MATCHES = 20
+#: A score band with fewer matches than this can't set the score to aim for.
+MIN_BAND_MATCHES = 5
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -146,16 +165,20 @@ def _phase_totals(state):
 def _toss_facts(match, state, outcome):
     """``(decision, by_the_book, toss_winner_won)`` for this match.
 
-    ``by_the_book`` compares the elected decision against the surface's own
-    recommendation in engine.pitch_registry — the same call the Pitch Report
-    card shows the captain before they choose.
+    ``by_the_book`` compares the elected decision against the toss tip of this
+    match: the one its Pitch Report showed, or the surface's own recommendation
+    in engine.pitch_registry where no report was drawn up.
     """
     decision = (getattr(match, "toss_decision", None) or "").strip().lower() or None
     if decision not in ("bat", "bowl"):
         decision = None
     pitch = pitch_registry.normalise(getattr(match, "pitch_type", None))
-    day_night = (state or {}).get("day_night")
-    book = pitch_registry.toss_call(pitch, day_night)
+    # The tip on the captain's own Pitch Report when there was one: it weighs
+    # the weather and the dew, so it can differ from the surface's usual call.
+    conditions = (state or {}).get("conditions") or {}
+    book = conditions.get("best_toss")
+    if book not in ("bat", "bowl"):
+        book = pitch_registry.toss_call(pitch, conditions.get("day_night"))
     by_the_book = None if decision is None else (decision == book)
 
     toss_winner_won = None
@@ -285,12 +308,47 @@ def _apply_approach_delta(session, row, state, sign):
 # READING
 # ══════════════════════════════════════════════════════════════════════
 
-def _scope(query, model, mode=None, tournament_only=False):
+def _scope(query, mode=None, tournament_only=False, length=None):
     if mode:
-        query = query.filter(model.mode == mode)
-    if tournament_only and hasattr(model, "is_tournament"):
-        query = query.filter(model.is_tournament.is_(True))
+        query = query.filter(PitchMatchStat.mode == mode)
+    if tournament_only:
+        query = query.filter(PitchMatchStat.is_tournament.is_(True))
+    if length:
+        fmt, overs = _length_parts(length)
+        query = query.filter(func.coalesce(PitchMatchStat.ball_format, "T20") == fmt,
+                             func.coalesce(PitchMatchStat.overs, 20) == overs)
     return query
+
+
+def length_key(ball_format, overs):
+    """``"T20"``, ``"T5"``, ``"O50"`` or ``"H20"``: matches that can be averaged."""
+    return f"{_LENGTH_LETTER.get(ball_format, 'T')}{int(overs or 20)}"
+
+
+def _length_parts(key):
+    return _LETTER_FORMAT.get(key[:1], "T20"), int(key[1:])
+
+
+def length_label(key):
+    """A length in a player's words."""
+    fmt, overs = _length_parts(key)
+    if fmt == "The100":
+        return "The Hundred"
+    if fmt == "ODI" and overs == 50:
+        return "ODI"
+    return f"{overs} over{'s' if overs != 1 else ''}"
+
+
+def lengths(session, mode=None, tournament_only=False):
+    """``[(length key, matches)]`` in scope, most played first."""
+    q = _scope(session.query(PitchMatchStat.ball_format, PitchMatchStat.overs,
+                             func.count(PitchMatchStat.id)), mode, tournament_only)
+    counts = {}
+    for ball_format, overs, n in q.group_by(PitchMatchStat.ball_format,
+                                            PitchMatchStat.overs).all():
+        key = length_key(ball_format, overs)
+        counts[key] = counts.get(key, 0) + int(n)
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
 def per_six(total, balls):
@@ -306,14 +364,14 @@ def per_six(total, balls):
     return (total or 0) * 6.0 / balls
 
 
-def overview(session, mode=None, tournament_only=False):
+def overview(session, mode=None, tournament_only=False, length=None):
     """One summary row per surface that has been played on.
 
     Returns a list of dicts ordered by ``engine.pitch_registry`` (rankest
     bowling surface first), each with matches, rates, the average first-innings
     score and the two win percentages.
     """
-    q = _scope(session.query(PitchMatchStat), PitchMatchStat, mode, tournament_only)
+    q = _scope(session.query(PitchMatchStat), mode, tournament_only, length)
     rows = q.all()
     by_pitch = {}
     for r in rows:
@@ -324,11 +382,11 @@ def overview(session, mode=None, tournament_only=False):
         matches = by_pitch.get(pitch)
         if not matches:
             continue
-        out.append(_summarise(pitch, matches))
+        out.append(_summarise(pitch, matches, length))
     return out
 
 
-def _summarise(pitch, matches):
+def _summarise(pitch, matches, length=None):
     runs = sum((m.inn1_runs or 0) + (m.inn2_runs or 0) for m in matches)
     wkts = sum((m.inn1_wickets or 0) + (m.inn2_wickets or 0) for m in matches)
     balls = sum((m.inn1_balls or 0) + (m.inn2_balls or 0) for m in matches)
@@ -336,7 +394,8 @@ def _summarise(pitch, matches):
     decided = [m for m in matches if m.result != RESULT_TIE]
     bat_first_wins = sum(1 for m in decided if m.result == RESULT_BAT_FIRST)
 
-    band = pitch_registry.par_band(pitch)
+    # The bands are 20-over totals; any other length has no par to be judged by.
+    band = pitch_registry.par_band(pitch) if length in (None, LENGTH_T20) else None
     avg_first = (sum(first_scores) / len(first_scores)) if first_scores else None
     return {
         "pitch": pitch,
@@ -353,6 +412,7 @@ def _summarise(pitch, matches):
         "low_first": min(first_scores) if first_scores else None,
         "decided": len(decided),
         "ties": len(matches) - len(decided),
+        "bat_first_wins": bat_first_wins,
         "bat_first_win_pct": (bat_first_wins / len(decided) * 100) if decided else None,
         "bat_second_win_pct": ((len(decided) - bat_first_wins) / len(decided) * 100)
         if decided else None,
@@ -373,16 +433,73 @@ def _par_verdict(avg_first, band):
     return "in"
 
 
-def pitch_detail(session, pitch, mode=None, tournament_only=False):
-    """Everything :func:`overview` has for one surface, plus phases and toss."""
+def toss_edge(row):
+    """What the results say about batting or bowling first, for one summary row.
+
+    ``"bat"`` / ``"bowl"`` when one side wins more than chance explains (about
+    90% sure), ``"even"`` when it does not, and ``None`` with too few decided
+    matches to say anything.
+    """
+    decided, wins = row["decided"], row["bat_first_wins"]
+    if decided < MIN_EDGE_MATCHES:
+        return None
+    lead = wins - decided / 2
+    if abs(lead) < 1.64 * math.sqrt(decided) / 2:
+        return "even"
+    return "bat" if lead > 0 else "bowl"
+
+
+def _score_bands(matches, avg_first):
+    """How often each size of first-innings total won, lowest band first.
+
+    Four bands around the surface's own average: ``(low, high, wins, matches)``,
+    with an open end as ``None``. Ties are left out.
+    """
+    judged = [(m.inn1_runs or 0, m.result == RESULT_BAT_FIRST) for m in matches
+              if m.result != RESULT_TIE and (m.inn1_balls or 0) > 0]
+    if not judged or avg_first is None:
+        return []
+    width, step = ((40, 10) if avg_first >= 220 else (20, 10) if avg_first >= 110
+                   else (10, 5))
+    middle = int(round(avg_first / step)) * step
+    edges = (None, middle - width, middle, middle + width, None)
+    bands = []
+    for low, high in zip(edges, edges[1:]):
+        won = [w for runs, w in judged
+               if (low is None or runs >= low) and (high is None or runs < high)]
+        if won and (high is None or high > 0):
+            bands.append((low, None if high is None else high - 1, sum(won), len(won)))
+    return bands
+
+
+def _score_to_aim_for(bands):
+    """The lowest total from which batting first won at least half, or ``None``.
+
+    Bands with a handful of matches are passed over, not trusted either way.
+    """
+    aim = None
+    for low, _high, wins, played in reversed(bands):
+        if played < MIN_BAND_MATCHES:
+            continue
+        if wins * 2 < played or low is None:
+            break
+        aim = low
+    return aim
+
+
+def pitch_detail(session, pitch, mode=None, tournament_only=False, length=None):
+    """:func:`overview` for one surface, plus winning totals, phases and toss."""
     pitch = pitch_registry.normalise(pitch)
     q = _scope(session.query(PitchMatchStat).filter(PitchMatchStat.pitch_type == pitch),
-               PitchMatchStat, mode, tournament_only)
+               mode, tournament_only, length)
     matches = q.all()
     if not matches:
         return None
 
-    detail = _summarise(pitch, matches)
+    detail = _summarise(pitch, matches, length)
+    detail["score_bands"] = _score_bands(matches, detail["avg_first"])
+    detail["aim_for"] = (_score_to_aim_for(detail["score_bands"])
+                         if detail["decided"] >= MIN_EDGE_MATCHES else None)
     detail["phases"] = {
         phase: {
             "runs": sum(getattr(m, f"{prefix}_runs") or 0 for m in matches),
@@ -465,19 +582,19 @@ def approach_table(session, pitch=None, mode=None, phase=None):
     return batting, bowling, pairs
 
 
-def totals(session, mode=None, tournament_only=False):
+def totals(session, mode=None, tournament_only=False, length=None):
     """``(matches, balls)`` recorded in scope — the sample size, for headers."""
     q = _scope(session.query(func.count(PitchMatchStat.id),
                             func.sum(PitchMatchStat.inn1_balls
                                      + PitchMatchStat.inn2_balls)),
-               PitchMatchStat, mode, tournament_only)
+               mode, tournament_only, length)
     count, balls = q.one()
     return int(count or 0), int(balls or 0)
 
 
-def played_pitches(session, mode=None, tournament_only=False):
+def played_pitches(session, mode=None, tournament_only=False, length=None):
     """Surfaces that have at least one recorded match, in registry order."""
     q = _scope(session.query(PitchMatchStat.pitch_type).distinct(),
-               PitchMatchStat, mode, tournament_only)
+               mode, tournament_only, length)
     seen = {row[0] for row in q.all()}
     return [p for p in pitch_registry.PITCHES if p in seen]
