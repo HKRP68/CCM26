@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from hashlib import sha256
 import json
-import os
 import re
 
 from sqlalchemy import select, update
@@ -15,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from engine import pitch_registry
 from models import ChallengeLeague, ChallengeTeam, Player
 from models_events import StudioAudit, StudioEvent, StudioRevision
-from services import event_studio_rules as rules, event_studio_schedule as schedule
+from services import event_studio_rules as rules, event_studio_schedule as schedule, event_studio_switches as switches
 from services import event_studio_objectives as tournament_goals
 from services.challenge_team_io import team_values
 from services.xi_rules import _category_is_keeper, validate_challenge_xi_dicts
@@ -59,7 +58,7 @@ def allowed(kind, key="T20"):
 
 def missing_rollout(kind, key):
     names = ("PUBLISH", key, {"live": "LIVE", "moment": "MOMENTS", "boss": "BOSSES"}.get(kind))
-    missing = [f"EVENT_STUDIO_{name}" for name in names if name and not flag(name)]
+    missing = [name for name in names if name and not flag(name)]
     if key == "ODI":
         from engine.realism.odi import enabled
         if not enabled():
@@ -68,7 +67,7 @@ def missing_rollout(kind, key):
 
 
 def flag(key):
-    return os.getenv(f"EVENT_STUDIO_{key}", "").strip().lower() in ("1", "true", "yes")
+    return switches.on(key)
 
 
 def digest(value):
@@ -962,7 +961,7 @@ def validate_publish(db, config, now, *, problems=None):
     with guard("match"):
         if config["ai_managers"]["enabled"]:
             if not flag("AI_PERSONALITIES"):
-                raise ValueError("AI manager publication requires the staging rollout flag.")
+                raise ValueError(switches.turned_off(["AI_PERSONALITIES"], operator=True))
             from secrets import token_hex
             context["ai_manager_seed"] = token_hex(32)
     template = config["schedule"].get("template")
@@ -1047,8 +1046,8 @@ def publish_problems(db, config, now):
 
 def check_publication_rollout(config):
     if not allowed(config["kind"], config["format"]):
-        missing = missing_rollout(config["kind"], config["format"])
-        raise ValueError("Publishing is disabled until " + ", ".join(missing or ["a qualified format adapter"]) + " is enabled.")
+        raise ValueError(switches.turned_off(missing_rollout(config["kind"], config["format"]), operator=True)
+                         or "This match format can not be played here yet.")
     if tournament_goals.tournament(config):
         from services.event_studio_competition import mode_enabled, mode_reason
         if not any(mode_enabled(config, mode) for mode in ("solo", "multi")):
@@ -1058,7 +1057,7 @@ def check_publication_rollout(config):
             or any(row.get("difficulty") == "hard_plus" for row in config["fixture_overrides"].values())
             or ("own_roster" in config["mode"] and any("difficulty" in row and row["difficulty"] is None
                                                        for row in config["fixture_overrides"].values()))) and not flag("HARD_PLUS"):
-        raise ValueError("Own Roster publication requires the Hard++ staging flag. Calibration has yet to establish a tactical win-rate improvement.")
+        raise ValueError(switches.turned_off(["HARD_PLUS"], operator=True) + " Or choose another difficulty.")
 
 
 def publish(db, event, expected, actor, now):

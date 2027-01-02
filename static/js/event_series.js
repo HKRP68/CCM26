@@ -108,6 +108,7 @@
     result.replaceChildren(node('p', `${data.teams.join(', ')} · ${count} match${count === 1 ? '' : 'es'}`), scroll);
     if (data.unknown_stadiums.length) result.append(node('p',
       `Not in your Stadium Data, so only the name is shown: ${data.unknown_stadiums.join(', ')}.`));
+    if (data.switched_off) result.append(node('p', data.switched_off));
     result.hidden = create.hidden = false;
   }
 

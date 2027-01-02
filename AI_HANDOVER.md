@@ -17,7 +17,9 @@ The owner wants live events as in cricket games, "very simple": enter two or mor
 
 **Tests**: `tests/test_event_studio_series.py` (29). See the entry below for how to run the rest and for the four old failures.
 
-**Next step**: the owner tries one series. Friends need `EVENT_STUDIO_MULTIPLAYER=1` on the server (and `EVENT_STUDIO_MULTIPLAYER_ODI=1` for ODI).
+**Settings on the website** (owner: "I could configure from website"): `services/event_studio_switches.py`, table `studio_switches` (made by the normal bootstrap), route `admin_event_studio_settings`. `studio.flag(key)` reads it with a 5 second cache; a switch never saved follows `EVENT_STUDIO_<KEY>`. Tests: `tests/test_event_studio_switches.py` (5).
+
+**Next step**: Test matches in Event Studio (owner asked). Plan: `services/mtest_match.py` (four innings, same Approach picks) inside the existing event state: the innings in progress stays the ordinary flat state, the match around it goes in `state["event_test"]`. Then draws in tables and playoffs, objectives over both innings, scorecards with four innings.
 
 ## 2027-01-01: Event Studio, ten improvements
 

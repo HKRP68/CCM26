@@ -463,7 +463,7 @@ def test_multi_is_gated_and_solo_preserves_one_entry(sessions, monkeypatch):
     with sessions() as db:
         event = _new(db)
         host, _ = _users(db)
-        with pytest.raises(ValueError, match="unavailable"):
+        with pytest.raises(ValueError, match="Turned off: Play with friends"):
             competitions.create(db, host, event.id, "multi", "team-0", NOW)
         first = competitions.create(db, host, event.id, "solo", "team-0", NOW)
         assert competitions.create(db, host, event.id, "solo", "team-1", NOW).id == first.id
@@ -648,7 +648,7 @@ def test_odi_multiplayer_gate_and_one_canonical_over(sessions, monkeypatch):
     with sessions() as db:
         event = _new(db, format="ODI")
         host, guest = _users(db)
-        with pytest.raises(ValueError, match="unavailable"):
+        with pytest.raises(ValueError, match="Turned off: Play with friends"):
             competitions.create(db, host, event.id, "multi", "team-0", NOW)
         monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER_ODI", "1")
         room = competitions.create(db, host, event.id, "multi", "team-0", NOW)

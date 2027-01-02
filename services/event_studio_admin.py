@@ -20,7 +20,7 @@ from services import event_studio_competition as competitions, event_studio_obje
 from services import event_studio_operations as operations
 from services import event_studio_announce as announce, event_studio_deletion as deletion, event_studio_report as reports
 from services import event_studio_preview as player_preview, event_studio_rerun as rerun, event_studio_seats as seats
-from services import event_studio_series as series
+from services import event_studio_series as series, event_studio_switches as switches
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -235,7 +235,8 @@ def _screen(db, event=None, config=None, preview=None, error=None, raw=None, pro
                            news_preview=_news_preview(db, event, current),
                            objective_metrics=goals.METRICS, objective_max=goals.max_stars(current),
                            objective_warnings=goals.warnings(current),
-                           rollout_missing=studio.missing_rollout(current["kind"], current["format"]),
+                           rollout_missing=switches.turned_off(studio.missing_rollout(current["kind"], current["format"])),
+                           switches=switches.rows(),
                            multi_reason=competitions.mode_reason(current, "multi"),
                            multi_enabled=competitions.mode_enabled(current, "multi"))
 
@@ -437,6 +438,16 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 message = str(exc) if isinstance(exc, ValueError) else "Check the event fields and ensure the slug is unique."
                 return _screen(db, error=message), 400
 
+    @app.route("/events/studio/settings", methods=["POST"])
+    @login_required
+    def admin_event_studio_settings():
+        with get_session() as db:
+            switches.save(db, set(request.form.getlist("on")), _actor(), datetime.utcnow())
+            db.commit()
+        switches.reload()
+        flash("Settings saved. The bot follows within a few seconds.", "success")
+        return redirect(url_for("admin_event_studio") + "#studio-settings")
+
     @app.route("/events/studio/quick-tour", methods=["POST"])
     @login_required
     def admin_event_quick_tour():
@@ -512,7 +523,9 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 if len(json.dumps(config)) > MAX_CONFIG:
                     raise ValueError("This schedule is too long for one event. Split it into two.")
                 if form.get("action") != "create":
-                    return series.summary(config, rows, notes)
+                    off = switches.turned_off(studio.missing_rollout("live", config["format"]) or [
+                        key for key in competitions.friend_switches(config) if not studio.flag(key)], operator=True)
+                    return {**series.summary(config, rows, notes), "switched_off": off}
                 # Sending the same form twice opens the first draft again.
                 submission = form.get("submission", "")
                 slug = "series-" + (studio.digest({"submission": submission, "actor": _actor()})[:20]

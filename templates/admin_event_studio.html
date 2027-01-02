@@ -22,6 +22,8 @@
 .studio-toolbar {display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; margin-block: .85rem}
 .studio label.inline {display: inline-flex; align-items: center; gap: .5rem}
 .studio label.inline input {width: auto; padding: 0}
+.studio-switches {display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: .75rem 1rem; margin: .75rem 0}
+.studio .studio-switches label.inline {text-transform: none; letter-spacing: normal; font-weight: 400; font-size: .9rem; align-items: start}
 .studio label:not(.inline) {display: grid; gap: .25rem; min-width: 0}
 .studio textarea {width: 100%; min-height: 12rem; resize: vertical; font: .9rem/1.45 ui-monospace, monospace; tab-size: 2}
 .studio .short {min-height: 5rem; font: inherit}
@@ -166,6 +168,19 @@
       </form>
     </section>
   {% elif not event %}
+    {% set off = switches | rejectattr('on') | list %}
+    <details class="studio-panel" id="studio-settings"{% if off|selectattr('key','in',['PUBLISH','LIVE','T20','MULTIPLAYER'])|list %} open{% endif %}>
+      <summary><strong>Settings</strong> · {{ switches|length - off|length }} of {{ switches|length }} on</summary>
+      <form method="post" action="{{ url_for('admin_event_studio_settings') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="studio-switches">{% for row in switches %}
+          <label class="inline"><input type="checkbox" name="on" value="{{ row.key }}"{{ ' checked' if row.on }}>
+            <span><strong>{{ row.name }}</strong><br>{{ row.about }}</span></label>{% endfor %}
+        </div>
+        <p class="studio-hint">Turning something off stops new events, joining and new matches. Matches being played can be finished.</p>
+        <button class="btn btn-primary" type="submit">Save settings</button>
+      </form>
+    </details>
     <form class="studio-panel" id="real-series" method="post" action="{{ url_for('admin_event_series') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Real Series</h3>
@@ -1021,7 +1036,7 @@
           </section>
           {% endif %}
           {% if rollout_missing %}
-          <p role="status">Enable the following deployment settings to publish this event · {{ rollout_missing | join(', ') }}</p>
+          <p role="status">{{ rollout_missing }} <a href="{{ url_for('admin_event_studio') }}#studio-settings">Open settings</a></p>
           {% endif %}
           <div class="studio-scroll" role="region" aria-label="Event summary" tabindex="0">
             <table><tbody data-studio-summary></tbody></table>

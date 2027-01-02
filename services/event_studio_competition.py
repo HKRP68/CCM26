@@ -46,11 +46,15 @@ class CompetitionUnavailable(ValueError):
     """A saved link or worker item points to something removed from play."""
 
 
+def friend_switches(config):
+    """The switches that playing with friends needs."""
+    return ("MULTIPLAYER", "MULTIPLAYER_ODI") if config["format"] == "ODI" else ("MULTIPLAYER",)
+
+
 def mode_enabled(config, mode):
     if not goals.tournament(config) or mode not in config["competition"]["modes"]:
         return False
-    return mode == "solo" or (studio.flag("MULTIPLAYER") and
-                              (config["format"] != "ODI" or studio.flag("MULTIPLAYER_ODI")))
+    return mode == "solo" or all(studio.flag(key) for key in friend_switches(config))
 
 
 def mode_reason(config, mode):
@@ -59,12 +63,10 @@ def mode_reason(config, mode):
         return f"{name} is disabled in this event’s published settings."
     missing = studio.missing_rollout("live", config["format"])
     if mode == "multi":
-        missing.extend(f"EVENT_STUDIO_{key}" for key in
-                       (("MULTIPLAYER", "MULTIPLAYER_ODI") if config["format"] == "ODI" else ("MULTIPLAYER",))
-                       if not studio.flag(key))
+        missing.extend(key for key in friend_switches(config) if not studio.flag(key))
         if config["schedule"]["preset"] == "survival":
             return "Survival League is available in Solo."
-    return f"{name} is unavailable until {', '.join(missing)} is enabled." if missing else None
+    return studio.switches.turned_off(missing)
 
 
 def _human_capacity(config):

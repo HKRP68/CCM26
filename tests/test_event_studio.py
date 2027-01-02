@@ -503,7 +503,7 @@ def test_publish_is_disabled_and_revisions_are_optimistic(sessions, monkeypatch)
         with pytest.raises(studio.Conflict):
             studio.save(db, event, 1, config, "operator")
         monkeypatch.delenv("EVENT_STUDIO_PUBLISH")
-        with pytest.raises(ValueError, match="disabled"):
+        with pytest.raises(ValueError, match="Turned off: Event Studio"):
             studio.publish(db, event, 2, "operator", NOW)
         assert event.published_number is None
 

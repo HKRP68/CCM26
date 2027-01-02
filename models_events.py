@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy import event as sqlalchemy_event, func, select, update
 
 from database import Base
@@ -45,6 +45,16 @@ class StudioAdminState(Base):
     completed = Column(JSON, nullable=False, default=list)
     incomplete = Column(JSON, nullable=False, default=dict)
     presentation = Column(JSON, nullable=False, default=dict)
+
+
+class StudioSwitch(Base):
+    """One Event Studio on/off switch set on the website."""
+    __tablename__ = "studio_switches"
+
+    key = Column(String(40), primary_key=True)
+    enabled = Column(Boolean, nullable=False)
+    changed_by = Column(String(100), nullable=False)
+    changed_at = Column(DateTime, nullable=False)
 
 
 class StudioRemovedEvent(Base):
